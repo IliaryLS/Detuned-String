@@ -1,0 +1,86 @@
+plugins {
+    id 'java'
+}
+
+group = 'atomicstates'
+version = property('modVersion')
+
+def mindustryVersion = property('mindustryVersion')
+def arcVersion = property('arcVersion')
+
+def localCacheRoot = file("${System.getProperty('user.home')}/.gradle/caches/modules-2/files-2.1")
+def findCachedJar = { String groupDir, String artifact, String ver ->
+    def base = new File(localCacheRoot, "${groupDir}/${artifact}/${ver}")
+    if (!base.exists()) return null
+    def hit = null
+    base.eachFileRecurse { f ->
+        if (hit == null && f.isFile() && f.name.endsWith('.jar') && !f.name.endsWith('-sources.jar') && !f.name.endsWith('-javadoc.jar')) {
+            hit = f
+        }
+    }
+    return hit
+}
+
+def localCore = findCachedJar('com.github.Anuken.Mindustry', 'core', mindustryVersion)
+def localArcDeps = ['arc-core', 'arcnet', 'backend-headless', 'flabel', 'freetype', 'fx', 'g3d']
+    .collect { findCachedJar('com.github.Anuken.Arc', it, arcVersion) }
+    .findAll { it != null }
+def localRhino = findCachedJar('com.github.Anuken', 'rhino', '32395f942976a6d1d21ec9877664554cd5762306')
+def useLocalCache = (localCore != null && !localArcDeps.isEmpty())
+
+repositories {
+    mavenCentral()
+    maven { url 'https://jitpack.io' }
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+sourceSets {
+    main {
+        java.srcDirs = ['src']
+    }
+    test {
+        java.srcDirs = ['test']
+    }
+}
+
+dependencies {
+    if (useLocalCache) {
+        def localFiles = [localCore] + localArcDeps + (localRhino != null ? [localRhino] : [])
+        compileOnly files(localFiles)
+        testImplementation files(localFiles)
+    } else {
+        compileOnly "com.github.Anuken.Arc:arc-core:$arcVersion"
+        compileOnly "com.github.Anuken.Mindustry:core:$mindustryVersion"
+        testImplementation "com.github.Anuken.Arc:arc-core:$arcVersion"
+        testImplementation "com.github.Anuken.Mindustry:core:$mindustryVersion"
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+}
+
+jar {
+    archiveFileName = "AtomicStatesMod.jar"
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+
+    from('mod.hjson')
+    from('assets') {
+        include '**'
+        exclude 'sprites/generated/**'
+    }
+}
+
+tasks.register('verifyMod', JavaExec) {
+    dependsOn tasks.named('jar'), tasks.named('compileTestJava')
+    group = 'verification'
+    description = 'Runs headless Mindustry v160.8 mod loader verification against AtomicStatesMod.jar'
+    classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
+    mainClass = 'atomicstates.HeadlessModVerify'
+    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
+}

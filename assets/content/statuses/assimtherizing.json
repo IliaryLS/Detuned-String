@@ -1,0 +1,79 @@
+{
+  "opposites": [
+    "atomic-states-resonancing"
+  ],
+  "dynamic": false,
+  "reactive": "false",
+  "intervalDamagePierce": "true",
+  "permanent": "true",
+  "buildSpeedMultiplier": 0.2,
+  "affinities": [
+    "wet",
+    "burning",
+    "blasted"
+  ],
+  "applyExtend": false,
+  "parentizeApplyEffect": "true",
+  "healthMultiplier": 1.8,
+  "effectChance": 0.012,
+  "parentizeEffect": "true",
+  "transitionDamage": 60.0,
+  "dragMultiplier": 3.0,
+  "color": "4fb648ff",
+  "speedMultiplier": 0.79674,
+  "intervalDamageTime": 10800.0,
+  "intervalDamage": 102000.0,
+  "hideDetails": "false",
+  "credit": "DP-原子物态",
+  "applyEffect": {
+    "type": "MultiEffect",
+    "effects": [
+      {
+        "type": "WaveEffect",
+        "lifetime": 14,
+        "sizeFrom": 1,
+        "sizeTo": 8,
+        "strokeFrom": 1.1,
+        "strokeTo": 0,
+        "colorFrom": "79d45da0",
+        "colorTo": "4fb64800",
+        "interp": "pow2Out",
+        "lightOpacity": 0
+      },
+      {
+        "type": "ParticleEffect",
+        "particles": 3,
+        "region": "atomic-states-doralia",
+        "lifetime": 32,
+        "length": 5,
+        "sizeFrom": 0,
+        "sizeTo": 1.8,
+        "sizeInterp": "slope",
+        "interp": "pow2Out",
+        "colorFrom": "eac34fff",
+        "colorTo": "4fb64800",
+        "lightOpacity": 0
+      }
+    ]
+  },
+  "damage": 0.05,
+  "reloadMultiplier": 0.8,
+  "effect": {
+    "type": "ParticleEffect",
+    "region": "atomic-states-doralia",
+    "particles": 1,
+    "lifetime": 180,
+    "length": 1.2,
+    "sizeFrom": 0,
+    "sizeTo": 2.5,
+    "sizeInterp": "slope",
+    "colorFrom": "4fb648b0",
+    "colorTo": "eac34fc0",
+    "rotWithParent": true,
+    "lightOpacity": 0,
+    "layer": 115
+  },
+  "shownPlanets": [
+    "serpulo"
+  ]
+}
