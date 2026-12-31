@@ -137,10 +137,16 @@ public class TidalSystemBehaviorTest {
         Class<?> genClass = loaded.loader.loadClass("detunedstring.world.planet.TideworldPlanetGenerator");
         Object gen = genClass.getConstructor().newInstance();
         genClass.getField("seed").setInt(gen, 42);
+        Method isLoaded = genClass.getMethod("isBakedGridLoaded");
+        Method sampleElev = genClass.getMethod("sampleElevationMeters", Vec3.class);
         Method isOcean = genClass.getMethod("isOcean", Vec3.class);
 
-        int samples = 2000;
+        assertTrue((boolean) isLoaded.invoke(null), "T4: baked AOT geology_v14 grid failed to load");
+
+        int samples = 4000;
         int ocean = 0;
+        float minElev = Float.MAX_VALUE;
+        float maxElev = -Float.MAX_VALUE;
         float goldenAngle = (float) (Math.PI * (3.0 - Math.sqrt(5.0)));
         Vec3 v = new Vec3();
         for (int i = 0; i < samples; i++) {
@@ -148,14 +154,20 @@ public class TidalSystemBehaviorTest {
             float radius = Mathf.sqrt(Math.max(0f, 1f - y * y));
             float theta = goldenAngle * i;
             v.set(Mathf.cos(theta) * radius, y, Mathf.sin(theta) * radius);
+            float e = (float) sampleElev.invoke(gen, v);
+            if (e < minElev) minElev = e;
+            if (e > maxElev) maxElev = e;
             if ((boolean) isOcean.invoke(gen, v)) {
                 ocean++;
             }
         }
         float pct = (ocean * 100f) / samples;
-        assertTrue(pct >= 72f && pct <= 96f,
-            "T4: Tideworld ocean coverage should be high (~88%), got " + pct + "%");
-        System.out.printf("[PASS] Test 4: TideworldPlanetGenerator ocean coverage = %.1f%% (n=%d)%n", pct, samples);
+        assertTrue(pct >= 84f && pct <= 92f,
+            "T4: AOT Tideworld ocean coverage must match ~88%, got " + pct + "%");
+        assertTrue(minElev < -5000f, "T4: expected deep oceanic trenches (< -5000m), got " + minElev + "m");
+        assertTrue(maxElev > 1200f, "T4: expected continental highlands (> 1200m), got " + maxElev + "m");
+        System.out.printf("[PASS] Test 4: AOT geology_v14 loaded (ocean=%.1f%%, elev=[%.0fm, %.0fm], n=%d)%n",
+            pct, minElev, maxElev, samples);
     }
 
     private static void assertTrue(boolean cond, String msg) {

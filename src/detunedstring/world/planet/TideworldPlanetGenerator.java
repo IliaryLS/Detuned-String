@@ -3,76 +3,173 @@ package detunedstring.world.planet;
 import arc.graphics.Color;
 import arc.math.Mathf;
 import arc.math.geom.Vec3;
+import arc.util.Log;
 import arc.util.noise.Simplex;
 import mindustry.content.Blocks;
 import mindustry.game.Schematics;
 import mindustry.maps.generators.PlanetGenerator;
-import mindustry.world.Block;
 import mindustry.world.TileGen;
 
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
+import java.io.InputStream;
+import java.util.zip.GZIPInputStream;
+
 /**
- * High-ocean archipelago planet generator tuned to ~88% ocean coverage
- * (matching the Age of Tides modern sea-level baseline in GEOLOGY_AND_OCEAN.md).
+ * 1:1 Age of Tides planet generator backed by the baked {@code geology_v14} modern sea-level
+ * (+600 m) global bathymetry and land elevation dataset ({@code /planets/tideworld-geo.bin.gz},
+ * 360x720 @ 0.5 deg resolution, ~88.0% ocean coverage).
  */
 public class TideworldPlanetGenerator extends PlanetGenerator {
-    private static final Color DEEP_OCEAN = Color.valueOf("0e233b");
-    private static final Color MID_OCEAN = Color.valueOf("194163");
-    private static final Color SHALLOW_SEA = Color.valueOf("2e7e99");
-    private static final Color WET_SHORE = Color.valueOf("4f646d");
-    private static final Color SAND_BEACH = Color.valueOf("b5ab8f");
-    private static final Color COASTAL_PLAIN = Color.valueOf("4a6e59");
-    private static final Color HIGHLAND = Color.valueOf("5f6866");
-    private static final Color POLAR_ICE = Color.valueOf("cfe6f2");
+    private static final String GEO_RESOURCE = "/planets/tideworld-geo.bin.gz";
 
-    private static final float SEA_THRESHOLD = 0.595f;
+    // Depth and elevation palette aligned with Age of Tides modern_world.png
+    private static final Color TRENCH = Color.valueOf("0c2038");
+    private static final Color ABYSSAL_PLAIN = Color.valueOf("1c4768");
+    private static final Color OCEAN_BASIN = Color.valueOf("2f6a8a");
+    private static final Color SLOPE_SHELF = Color.valueOf("79b0c0");
+    private static final Color SHALLOW_SHELF = Color.valueOf("cde4de");
+    private static final Color COASTAL_SAND = Color.valueOf("c9c698");
+    private static final Color LOWLAND = Color.valueOf("9fb081");
+    private static final Color HIGHLAND = Color.valueOf("b5a085");
+    private static final Color PEAK = Color.valueOf("ccb59d");
+    private static final Color POLAR_ICE = Color.valueOf("dcebf4");
 
-    public float rawHeight(Vec3 position) {
-        float n1 = (float) Simplex.noise3d(seed + 13, 6, 0.54, 1.35, position.x, position.y, position.z);
-        float n2 = (float) Simplex.noise3d(seed + 71, 3, 0.45, 3.2, position.x, position.y, position.z);
-        float latBoost = Math.abs(position.y) > 0.86f ? (Math.abs(position.y) - 0.86f) * 0.45f : 0f;
-        return n1 * 0.78f + n2 * 0.22f + latBoost;
+    private static volatile boolean gridLoaded = false;
+    private static short[] elevGrid = null;
+    private static int gridH = 0;
+    private static int gridW = 0;
+
+    private static synchronized void ensureGridLoaded() {
+        if (gridLoaded) return;
+        gridLoaded = true;
+        try (InputStream raw = TideworldPlanetGenerator.class.getResourceAsStream(GEO_RESOURCE)) {
+            if (raw == null) {
+                Log.warn("[detuned-string] Baked AOT geology resource missing: @ (falling back to noise)", GEO_RESOURCE);
+                return;
+            }
+            try (DataInputStream in = new DataInputStream(new BufferedInputStream(new GZIPInputStream(raw)))) {
+                int h = in.readUnsignedShort();
+                int w = in.readUnsignedShort();
+                short[] data = new short[h * w];
+                for (int i = 0; i < data.length; i++) {
+                    data[i] = in.readShort();
+                }
+                gridH = h;
+                gridW = w;
+                elevGrid = data;
+                Log.info("[detuned-string] Loaded AOT geology_v14 grid (@x@).", w, h);
+            }
+        } catch (Throwable t) {
+            Log.err("[detuned-string] Failed to load AOT geology grid " + GEO_RESOURCE, t);
+            elevGrid = null;
+            gridH = 0;
+            gridW = 0;
+        }
+    }
+
+    public static boolean isBakedGridLoaded() {
+        ensureGridLoaded();
+        return elevGrid != null && gridH > 0 && gridW > 0;
+    }
+
+    /**
+     * Returns elevation in meters relative to AOT modern sea level (+600 m),
+     * bilinearly interpolated across the 0.5-deg global equirectangular grid.
+     */
+    public float sampleElevationMeters(Vec3 position) {
+        ensureGridLoaded();
+        if (elevGrid == null) {
+            float n1 = (float) Simplex.noise3d(seed + 13, 6, 0.54, 1.35, position.x, position.y, position.z);
+            float n2 = (float) Simplex.noise3d(seed + 71, 3, 0.45, 3.2, position.x, position.y, position.z);
+            return (n1 * 0.78f + n2 * 0.22f - 0.635f) * 8000f;
+        }
+
+        float len = position.len();
+        float nx = len > 0.00001f ? position.x / len : 0f;
+        float ny = len > 0.00001f ? position.y / len : 0f;
+        float nz = len > 0.00001f ? position.z / len : 1f;
+
+        float lat = (float) Math.asin(Mathf.clamp(ny, -1f, 1f));
+        float lon = (float) Math.atan2(nz, nx);
+
+        // v in [0, gridH - 1] (south -> north)
+        float v = Mathf.clamp((lat / Mathf.PI + 0.5f) * (gridH - 1), 0f, gridH - 1);
+        // u in [0, gridW) (west -> east, seamlessly wrapped at +/-180 deg)
+        float u = ((lon / Mathf.PI2 + 0.5f) * gridW) % gridW;
+        if (u < 0f) u += gridW;
+
+        int y0 = (int) Math.floor(v);
+        int y1 = Math.min(y0 + 1, gridH - 1);
+        float ty = v - y0;
+
+        int x0 = (int) Math.floor(u) % gridW;
+        int x1 = (x0 + 1) % gridW;
+        float tx = u - (float) Math.floor(u);
+
+        float e00 = elevGrid[y0 * gridW + x0];
+        float e10 = elevGrid[y0 * gridW + x1];
+        float e01 = elevGrid[y1 * gridW + x0];
+        float e11 = elevGrid[y1 * gridW + x1];
+
+        float top = e00 + (e10 - e00) * tx;
+        float bot = e01 + (e11 - e01) * tx;
+        return top + (bot - top) * ty;
     }
 
     public boolean isOcean(Vec3 position) {
-        return rawHeight(position) <= SEA_THRESHOLD;
+        return sampleElevationMeters(position) <= 0f;
     }
 
     @Override
     public float getHeight(Vec3 position) {
-        float h = rawHeight(position);
-        if (h <= SEA_THRESHOLD) {
+        float elev = sampleElevationMeters(position);
+        if (elev <= 0f) {
             return 0f;
         }
-        return Mathf.clamp((h - SEA_THRESHOLD) / (1f - SEA_THRESHOLD), 0f, 1f) * 0.55f;
+        return Mathf.clamp(elev / 2400f, 0f, 1f) * 0.42f;
     }
 
     @Override
     public void getColor(Vec3 position, Color out) {
-        float h = rawHeight(position);
+        float elev = sampleElevationMeters(position);
         float absLat = Math.abs(position.y);
 
-        if (absLat > 0.90f && h > SEA_THRESHOLD - 0.08f) {
-            out.set(POLAR_ICE);
-            return;
-        }
-
-        if (h <= SEA_THRESHOLD) {
-            float depth = Mathf.clamp((SEA_THRESHOLD - h) / 0.45f, 0f, 1f);
-            if (depth > 0.58f) {
-                out.set(DEEP_OCEAN).lerp(MID_OCEAN, (1f - depth) / 0.42f);
+        if (elev <= 0f) {
+            if (elev < -6000f) {
+                float t = Mathf.clamp((elev + 9200f) / 3200f, 0f, 1f);
+                out.set(TRENCH).lerp(ABYSSAL_PLAIN, t * 0.45f);
+            } else if (elev < -4000f) {
+                float t = Mathf.clamp((elev + 6000f) / 2000f, 0f, 1f);
+                out.set(TRENCH).lerp(ABYSSAL_PLAIN, 0.45f + t * 0.55f);
+            } else if (elev < -1000f) {
+                float t = Mathf.clamp((elev + 4000f) / 3000f, 0f, 1f);
+                out.set(ABYSSAL_PLAIN).lerp(OCEAN_BASIN, t);
+            } else if (elev < -200f) {
+                float t = Mathf.clamp((elev + 1000f) / 800f, 0f, 1f);
+                out.set(OCEAN_BASIN).lerp(SLOPE_SHELF, t);
             } else {
-                out.set(MID_OCEAN).lerp(SHALLOW_SEA, 1f - depth / 0.58f);
+                float t = Mathf.clamp((elev + 200f) / 200f, 0f, 1f);
+                out.set(SLOPE_SHELF).lerp(SHALLOW_SHELF, t);
+            }
+            if (absLat > 0.93f) {
+                out.lerp(POLAR_ICE, Mathf.clamp((absLat - 0.93f) / 0.07f, 0f, 0.55f));
             }
             return;
         }
 
-        float elev = Mathf.clamp((h - SEA_THRESHOLD) / 0.28f, 0f, 1f);
-        if (elev < 0.14f) {
-            out.set(SAND_BEACH).lerp(WET_SHORE, elev / 0.14f);
-        } else if (elev < 0.52f) {
-            out.set(COASTAL_PLAIN).lerp(HIGHLAND, (elev - 0.14f) / 0.38f);
+        if (elev < 120f) {
+            out.set(COASTAL_SAND).lerp(LOWLAND, elev / 120f);
+        } else if (elev < 750f) {
+            out.set(LOWLAND).lerp(HIGHLAND, (elev - 120f) / 630f);
+        } else if (elev < 1500f) {
+            out.set(HIGHLAND).lerp(PEAK, (elev - 750f) / 750f);
         } else {
-            out.set(HIGHLAND).lerp(POLAR_ICE, Mathf.clamp((elev - 0.52f) / 0.48f, 0f, 0.7f));
+            out.set(PEAK);
+        }
+
+        if (absLat > 0.88f) {
+            out.lerp(POLAR_ICE, Mathf.clamp((absLat - 0.88f) / 0.12f, 0f, 0.65f));
         }
     }
 
@@ -83,28 +180,24 @@ public class TideworldPlanetGenerator extends PlanetGenerator {
 
     @Override
     protected void genTile(Vec3 position, TileGen tile) {
-        float h = rawHeight(position);
-        if (h <= SEA_THRESHOLD - 0.24f) {
+        float elev = sampleElevationMeters(position);
+        if (elev <= -1000f) {
             tile.floor = Blocks.deepwater;
-        } else if (h <= SEA_THRESHOLD - 0.06f) {
+        } else if (elev <= -200f) {
             tile.floor = Blocks.water;
-        } else if (h <= SEA_THRESHOLD) {
+        } else if (elev <= 0f) {
             tile.floor = Blocks.sandWater;
-        } else if (h <= SEA_THRESHOLD + 0.04f) {
+        } else if (elev <= 160f) {
             tile.floor = Blocks.sand;
-        } else if (h <= SEA_THRESHOLD + 0.09f) {
+        } else if (elev <= 650f) {
             tile.floor = Blocks.darksand;
-        } else if (h <= SEA_THRESHOLD + 0.17f) {
+        } else if (elev <= 1250f) {
             tile.floor = Blocks.basalt;
         } else {
             tile.floor = Blocks.stone;
         }
 
-        if (h > SEA_THRESHOLD + 0.24f) {
-            tile.block = Blocks.stoneWall;
-        } else {
-            tile.block = Blocks.air;
-        }
+        tile.block = elev > 1550f ? Blocks.stoneWall : Blocks.air;
     }
 
     @Override
