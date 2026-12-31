@@ -49,3 +49,19 @@
   - `detunedstring.graphics.McvFx`：提供原生 `packEffect` / `deployEffect`（无头服务端通过 `Call.effect` 广播）、展开占地预览框与蓄力进度环。
 - **单位配置调整**：`aleph.json`、`bet.json`、`gimel.json` 加入 `"detuned-string-mcv-deploy"` 指令、原生 `crushDamage`（2.5 / 4.0 / 6.0），并设置 `"useUnitCap": false` 防止满人口打包核心时 MCV 被单位上限直接销毁。
 - **验证覆盖**：`McvBehaviorTest`（`./gradlew.bat testMcv`）覆盖全部 6 项无头行为测试（指令注册、保底核心保护与血量/溢出物资守恒、原地 CommandAI 展开与库存恢复、地形/障碍/敌方建筑/单位占位检测、远距 6 格移动展开、三阶核心双向往返），并同步通过 `verifyMod` 与 `testEntangle`。无头测试不等同于桌面客户端渲染与实机联机验收。
+
+### 已完成：多诺莉安泰伯利亚生态与采矿原生 Java 化
+
+- **替换脚本**：`doralia-ecology-wp.mlog`（v2.4）与 `doralia-mining-wp.mlog`（取消原 1..6 队伍上限，改为遍历全活跃阵营）。
+- **核心类**：
+  - `detunedstring.world.doralia.DoraliaSystem`：
+    - 日晷晶种回收（`harvestSeeds`）：回收任意阵营 `doralia-seed`，跳过深水/太空/空地板，铺设十字 5 格 `ore-doralia` 与 1 格 `activated-doralia`（默认 `Team.green`）。
+    - 全局单位同化（`stepGlobalUnitAssimilation`）：濒死（≤20% HP）且带 `assimtherizing` 的非玩家、非采矿机单位转为 `doraliaTeam`（50% HP 并清除同化/腐蚀状态），豁免 `lilium`、`nelumbo`、`lycoris`。
+    - 晶体生态（`stepEcology` / `stepBuildingEcology`）：拥挤度消散（1×1 孤立节点）、共振塔压制（活跃 `resonance` 将扩散降至 0.22）、治疗电弧链（8 格最多 3 跳）、敌方核心趋化、近场感染/同化、矿脉腐化与渗出、长距跃迁（6..9 格）。
+    - 建筑同化与保护（`strikeBuilding`）：低血量敌方建筑被同化为 `doraliaTeam`，核心（`CoreBuild`）与共振塔（`resonance`）免疫同化。
+  - `detunedstring.world.doralia.DoraliaMiningSystem`：
+    - 采矿枯竭：三款晶矿采集机按 `cluster -> normal -> poor -> trace -> air` 阶梯消耗矿脉（0.5s 周期，1/16 概率）。
+    - 悬停解离：晶矿采集机在 `activated-doralia` 5 格内静止悬停两次观测（`lilium-dwell`）后将晶簇解离为 `ore-doralia` 矿脉（1/8 概率）。
+    - 后台矿脉再生：按地图面积与时间均匀采样升级枯竭矿脉，跳过被建筑覆盖或正被开采的格子。
+  - `detunedstring.graphics.DoraliaFx`：提供原生 `assimilationWave`、`crystalPulse`（无头服务端通过 `Call.effect` 广播）及治疗弧/跃迁瞬态光束。
+- **验证覆盖**：`DoraliaBehaviorTest`（`./gradlew.bat testDoralia`）覆盖全部 6 项无头行为测试（晶种十字种矿与深水跳过、全局单位同化与采矿机豁免、建筑同化与核心/共振塔免疫、采矿枯竭四阶梯队、双次观测悬停解离、矿脉再生与在采保护），并同步通过 `verifyMod`、`testEntangle` 与 `testMcv`。无头测试不等同于桌面客户端渲染与实机联机验收。

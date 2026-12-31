@@ -8,6 +8,7 @@ import detunedstring.world.blocks.entangle.EntangleAnchorBlock;
 import detunedstring.world.blocks.entangle.EntangleNetwork;
 import detunedstring.world.blocks.entangle.EntangleVaultBlock;
 import detunedstring.world.blocks.entangle.OperatorSynthesizerBlock;
+import detunedstring.world.doralia.DoraliaSystem;
 import detunedstring.world.mcv.McvSystem;
 import mindustry.game.EventType;
 import mindustry.mod.ClassMap;
@@ -28,6 +29,7 @@ public class DetunedStringMod extends Mod {
         });
         EntangleNetwork.registerEvents();
         McvSystem.registerEvents();
+        DoraliaSystem.registerEvents();
     }
 
     @Override

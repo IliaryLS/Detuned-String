@@ -105,3 +105,12 @@ tasks.register('testMcv', JavaExec) {
     mainClass = 'detunedstring.McvBehaviorTest'
     args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
 }
+
+tasks.register('testDoralia', JavaExec) {
+    dependsOn tasks.named('jar'), tasks.named('compileTestJava')
+    group = 'verification'
+    description = 'Runs headless behavioral tests for native Java Doralia Tiberium ecology and mining'
+    classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
+    mainClass = 'detunedstring.DoraliaBehaviorTest'
+    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
+}
