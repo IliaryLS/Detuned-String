@@ -130,7 +130,7 @@
       "rangeChange": 210,
       "reloadMultiplier": 2,
       "ammoMultiplier": 1,
-      "type": "BasicBulletType"
+      "type": "DetunedSpawnBulletType"
     },
     "detuned-string-crystal-thorium": {
       "shootSound": "detuned-string-as-peregrine-eject",
@@ -163,6 +163,7 @@
       },
       "spawnBullets": [
         {
+          "type": "DetunedSpawnBulletType",
           "spawnUnit": "detuned-string-peregrine-missile-requiem"
         }
       ],
@@ -238,7 +239,7 @@
       "rangeChange": 0,
       "reloadMultiplier": 1.5625,
       "ammoMultiplier": 1,
-      "type": "BasicBulletType"
+      "type": "DetunedSpawnBulletType"
     }
   },
   "generateIcons": false,

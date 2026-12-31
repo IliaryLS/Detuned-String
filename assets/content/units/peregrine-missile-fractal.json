@@ -1,6 +1,6 @@
 {
   "type": "missile",
-  "controller": "MissileAI",
+  "controller": "DetunedMissileAI",
   "shownPlanets": [
     "serpulo"
   ],
@@ -107,6 +107,19 @@
       "y": -10,
       "rotateEffect": true,
       "rotation": 180
+    },
+    {
+      "type": "MissileFuseAbility",
+      "mode": "guided",
+      "detonateRadius": 20,
+      "armTime": 20,
+      "armDistance": 32,
+      "overshootFuse": true,
+      "impactFuse": false,
+      "seekRange": 320,
+      "seekAir": false,
+      "seekGround": true,
+      "seekMissilesOnly": false
     }
   ],
   "parts": [

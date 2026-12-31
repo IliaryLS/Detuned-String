@@ -115,3 +115,16 @@
   - `peregrine.json` 钛弹切换为 `DetunedSpawnBulletType`。
   - `peregrine-missile-counterpoint.json` 移除旧 `ShieldArcAbility` 护盾顶导弹方案，改为 `DetunedMissileAI` + `MissileFuseAbility(mode="guided", seekMissilesOnly=true)` + `DetunedExplosionBulletType(disarmMissiles=true, interceptBullets=true, disarmRadius=40, antiMissileDamageMultiplier=250)`。
 - **验证覆盖**：`AntiMissileBehaviorTest` 扩充至 7 项测试（新增全链路配置校验、静默解除镇魂曲核爆与 `destroy()` 对照起爆、普通可吸收敌方子弹拦截与 `absorbable=false` 保护）；`./gradlew.bat clean checkMod` 全部 7 项任务、**34 项行为测试**通过。
+
+### 已完成：全系列导弹制导引信装配与发射井适配
+
+- **全 5 枚导弹统一接入 `DetunedMissileAI` + `MissileFuseAbility(mode="guided", impactFuse=false)`**：
+  - `peregrine-missile-counterpoint`（对位拦截弹，`seekMissilesOnly=true`）
+  - `peregrine-missile-fractal`（分形，`detonateRadius=20`、`armTime=20`、`armDistance=32`、`seekRange=320`、仅对地）
+  - `peregrine-missile-photolysis`（光解，`detonateRadius=20`、`armTime=20`、`armDistance=32`、`seekRange=320`、对空对地）
+  - `peregrine-missile-requiem`（镇魂曲，`detonateRadius=24`、`armTime=25`、`armDistance=48`、`seekRange=360`、仅对地，加大保险距离避免中立伤害误伤发射井）
+  - `meridian-missile-oblivion`（寂灭，`detonateRadius=28`、`armTime=30`、`armDistance=64`、`seekRange=400`、仅对地，加大保险距离避免中立伤害误伤发射井）
+- **发射井同步切换为 `DetunedSpawnBulletType`**：
+  - `peregrine.json`：钛弹（已有）、銰（光解）、多诺晶簇（分形）及晶体钍 `spawnBullets[0]`（镇魂曲）。
+  - `meridian.json`：晶体钍（寂灭）。
+- **验证覆盖**：`MissileFuseBehaviorTest` 新增 Test 6 校验全部 5 枚导弹加载后均挂载 `DetunedMissileAI` 与 `guided` 模式 `MissileFuseAbility`（共 35 项行为测试）。

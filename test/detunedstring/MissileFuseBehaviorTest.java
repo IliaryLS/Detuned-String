@@ -44,8 +44,9 @@ public class MissileFuseBehaviorTest {
         test3ArmingGuardPreventsImmediateSelfDetonation();
         test4OvershootFuseDetonatesAfterClosestApproach();
         test5GuidedFuseTracksMovingTargetAndDetonates();
+        test6AllModMissilesHaveGuidedFuse();
 
-        System.out.println("ALL 5 MISSILE FUSE BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 6 MISSILE FUSE BEHAVIORAL TESTS PASSED!");
     }
 
     private static UnitType createTestMissileType(String name, String mode, float detonateRadius,
@@ -214,6 +215,37 @@ public class MissileFuseBehaviorTest {
         assertTrue(missile.dst(enemy) <= 24f, "T5: guided detonation must happen near enemy's moved position (dst=" + missile.dst(enemy) + ")");
         assertTrue(missile.y > 20 * 8f + 10f, "T5: missile must have steered upward to track moving enemy (y=" + missile.y + ")");
         System.out.println("[PASS] Test 5: Guided fuse tracks moving enemy and proximity-detonates");
+    }
+
+    private static void test6AllModMissilesHaveGuidedFuse() throws Exception {
+        String[] missiles = {
+            "detuned-string-peregrine-missile-counterpoint",
+            "detuned-string-peregrine-missile-fractal",
+            "detuned-string-peregrine-missile-photolysis",
+            "detuned-string-peregrine-missile-requiem",
+            "detuned-string-meridian-missile-oblivion"
+        };
+        for (String name : missiles) {
+            UnitType type = Vars.content.unit(name);
+            assertTrue(type != null, "T6: missile UnitType missing: " + name);
+            Unit sample = type.create(Team.sharded);
+            assertTrue(aiClass.isInstance(sample.controller()),
+                "T6: " + name + " controller must be DetunedMissileAI, got " + sample.controller().getClass().getName());
+
+            Ability found = null;
+            for (Ability ab : type.abilities) {
+                if (fuseClass.isInstance(ab)) {
+                    found = ab;
+                    break;
+                }
+            }
+            assertTrue(found != null, "T6: " + name + " missing MissileFuseAbility");
+            String mode = (String) fuseClass.getField("mode").get(found);
+            boolean impactFuse = fuseClass.getField("impactFuse").getBoolean(found);
+            assertTrue("guided".equals(mode), "T6: " + name + " mode must be guided, got " + mode);
+            assertTrue(!impactFuse, "T6: " + name + " impactFuse must be false");
+        }
+        System.out.println("[PASS] Test 6: All 5 mod missiles load with DetunedMissileAI + guided MissileFuseAbility");
     }
 
     private static void assertTrue(boolean cond, String msg) {

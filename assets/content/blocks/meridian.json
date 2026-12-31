@@ -3,6 +3,7 @@
   "size": "5",
   "ammoTypes": {
     "detuned-string-crystal-thorium": {
+      "type": "DetunedSpawnBulletType",
       "spawnUnit": "detuned-string-meridian-missile-oblivion",
       "ammoMultiplier": 1.0
     }
