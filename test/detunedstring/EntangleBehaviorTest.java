@@ -135,8 +135,9 @@ public class EntangleBehaviorTest {
         test4MergedAnchorToOrdinaryVaultAndDoubleCost();
         test5OperatorSynthesizerComputeAndPow();
         test6VaultSaveLoadPersistence();
+        test7DirectOperatorSynthesizerPow();
 
-        System.out.println("ALL 6 ENTANGLE BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 7 ENTANGLE BEHAVIORAL TESTS PASSED!");
     }
 
     private static void resetWorld() throws Exception {
@@ -362,6 +363,57 @@ public class EntangleBehaviorTest {
         assertEq(a2.size, 2L, "T6: activeItems size preserved across save/load");
         assertTrue(a2.contains(Items.lead) && a2.contains(Items.titanium), "T6: activeItems contents preserved across save/load");
         System.out.println("[PASS] Test 6: EntangleVaultBuild save/load persistence (by item name)");
+    }
+
+    private static void test7DirectOperatorSynthesizerPow() throws Exception {
+        resetWorld();
+        Team t = Team.sharded;
+        // NO MemoryCell placed — processor talks directly to the Operator Synthesizer!
+        Building synth = place(synthBlock, 10, 10, t);
+        synth.items.set(Items.phaseFabric, 10);
+        Building.class.getField("efficiency").setFloat(synth, 1f);
+
+        assertTrue(synth instanceof mindustry.logic.LReadable, "T7: synthesizer must implement LReadable");
+        assertTrue(synth instanceof mindustry.logic.LWritable, "T7: synthesizer must implement LWritable");
+        mindustry.logic.LReadable readable = (mindustry.logic.LReadable) synth;
+        mindustry.logic.LWritable writable = (mindustry.logic.LWritable) synth;
+
+        LVar addr = new LVar("addr");
+        LVar val = new LVar("val");
+        addr.setnum(63);
+        readable.read(addr, val);
+        assertEq((int) val.num(), 36, "T7: direct read slot[63] must be 36");
+
+        addr.setnum(0);
+        readable.read(addr, val);
+        int expected = (int) val.num();
+        addr.setnum(1);
+        readable.read(addr, val);
+        int seed = (int) val.num();
+        assertTrue(expected >= 1 && expected <= 61 && seed >= 1 && seed <= 60, "T7: valid direct challenge");
+
+        // Wrong nonce does not pay out or rotate seed
+        int wrong = 1;
+        while (hashPow(wrong, seed) == expected) wrong++;
+        int opsBefore = synth.items.get(opItem);
+        addr.setnum(2);
+        val.setnum(wrong);
+        writable.write(addr, val);
+        assertEq(synth.items.get(opItem), opsBefore, "T7: wrong direct nonce must not grant ops");
+
+        // Valid nonce grants +8 operators directly and rotates seed
+        int valid = 1;
+        while (valid <= 60 && hashPow(valid, seed) != expected) valid++;
+        assertTrue(valid <= 60, "T7: solvable direct challenge must exist");
+        addr.setnum(2);
+        val.setnum(valid);
+        writable.write(addr, val);
+        assertEq(synth.items.get(opItem), opsBefore + 8, "T7: valid direct nonce must grant +8 operators");
+
+        addr.setnum(1);
+        readable.read(addr, val);
+        assertTrue((int) val.num() != seed, "T7: seed must rotate after direct payout");
+        System.out.println("[PASS] Test 7: Direct LReadable/LWritable PoW on Operator Synthesizer (no MemoryCell needed)");
     }
 
     private static int hashPow(int k, int seed) {

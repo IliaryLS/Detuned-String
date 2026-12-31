@@ -216,7 +216,16 @@ public final class DetunedTechTree {
         if (parent == null) return null;
         ItemStack[] reqs = child.researchRequirements();
         if (reqs == null) reqs = ItemStack.empty;
-        return attachRaw(index, parent, child, reqs, null, false);
+
+        // Every first Mod node attached directly under a vanilla node requires landing on Broken Moon Islands.
+        Seq<Objectives.Objective> objectives = null;
+        boolean parentIsVanilla = parent.content != null && parent.content.name != null
+            && !parent.content.name.startsWith(DetunedStringMod.MOD_NAME + "-");
+        if (parentIsVanilla && !(child instanceof SectorPreset) && DetunedSectors.brokenMoonIslands != null) {
+            objectives = Seq.with(new Objectives.OnSector(DetunedSectors.brokenMoonIslands));
+        }
+
+        return attachRaw(index, parent, child, reqs, objectives, false);
     }
 
     private static TechTree.TechNode attachRaw(ObjectMap<UnlockableContent, TechTree.TechNode> index,

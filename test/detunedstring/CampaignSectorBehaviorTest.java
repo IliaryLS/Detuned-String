@@ -144,6 +144,40 @@ public class CampaignSectorBehaviorTest {
 
         TechTree.TechNode n1 = findChild(root, s1);
         assertTrue(n1 != null, "T2: broken-moon-islands missing under root");
+        boolean hasAccelReq = false;
+        for (mindustry.game.Objectives.Objective obj : n1.objectives) {
+            if (obj instanceof mindustry.game.Objectives.Research r
+                && r.content == mindustry.content.Blocks.interplanetaryAccelerator) {
+                hasAccelReq = true;
+                break;
+            }
+        }
+        assertTrue(hasAccelReq, "T2: broken-moon-islands must require Objectives.Research(interplanetaryAccelerator)");
+
+        int[] gatedEntries = {0};
+        root.each(parentNode -> {
+            if (parentNode.content == null || parentNode.content.name == null) return;
+            if (parentNode.content.name.startsWith("detuned-string-")) return;
+            for (TechTree.TechNode childNode : parentNode.children) {
+                if (childNode.content == null || childNode.content.name == null) continue;
+                if (!childNode.content.name.startsWith("detuned-string-")) continue;
+                if (childNode.content instanceof SectorPreset) continue;
+                boolean hasOnSector = false;
+                for (mindustry.game.Objectives.Objective obj : childNode.objectives) {
+                    if (obj instanceof mindustry.game.Objectives.OnSector os && os.preset == s1) {
+                        hasOnSector = true;
+                        break;
+                    }
+                }
+                assertTrue(hasOnSector,
+                    "T2: entry mod TechNode " + childNode.content.name + " under vanilla "
+                        + parentNode.content.name + " must require OnSector(broken-moon-islands)");
+                gatedEntries[0]++;
+            }
+        });
+        assertTrue(gatedEntries[0] > 15,
+            "T2: expected > 15 vanilla->mod gated entry nodes, got " + gatedEntries[0]);
+
         TechTree.TechNode n2 = findChild(n1, s2);
         assertTrue(n2 != null, "T2: after-the-ebb must follow broken-moon-islands");
         TechTree.TechNode n3 = findChild(n2, s3);
@@ -151,7 +185,8 @@ public class CampaignSectorBehaviorTest {
         TechTree.TechNode n4 = findChild(n3, s4);
         assertTrue(n4 != null, "T2: everlasting-city must follow eclipse-shoal");
 
-        System.out.printf("[PASS] Test 2: Shared Serpulo+Chorda TechTree verified (%d mod nodes + vanilla + 4-sector chain)%n", modNodeCount[0]);
+        System.out.printf("[PASS] Test 2: Shared Serpulo+Chorda TechTree verified (%d mod nodes, %d entry nodes gated on Broken Moon Islands)%n",
+            modNodeCount[0], gatedEntries[0]);
     }
 
     private static TechTree.TechNode findChild(TechTree.TechNode parent, SectorPreset target) {

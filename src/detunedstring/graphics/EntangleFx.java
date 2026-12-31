@@ -1,5 +1,6 @@
 package detunedstring.graphics;
 
+import arc.graphics.Blending;
 import arc.graphics.Color;
 import arc.graphics.g2d.Draw;
 import arc.graphics.g2d.Fill;
@@ -14,32 +15,74 @@ import mindustry.gen.Call;
 import mindustry.graphics.Layer;
 
 /**
- * Lightweight native visuals for Entangle Logistics and Operator Synthesizer.
+ * Native quantum-entanglement & Detuned String visuals for the Operator Synthesizer
+ * and Entangle Logistics factory series.
  */
 public final class EntangleFx {
     public static final Color COLOR_PURPLE = Color.valueOf("b67dff");
     public static final Color COLOR_PURPLE_SOFT = Color.valueOf("b67dffaa");
+    public static final Color COLOR_CYAN = Color.valueOf("7ad1f5");
+    public static final Color COLOR_GOLD = Color.valueOf("ffda85");
     public static final Color COLOR_YELLOW = Color.valueOf("ffd37f");
     public static final Color COLOR_RED = Color.valueOf("ff6b6b");
     public static final Color COLOR_GRAY = Color.valueOf("989aa4");
 
-    public static final Effect transferPulse = new Effect(18f, e -> {
-        Draw.color(COLOR_PURPLE, Color.white, e.fin() * 0.25f);
-        Lines.stroke(1.4f * e.fout());
-        Lines.square(e.x, e.y, 2f + e.fin(Interp.pow2Out) * 7f, 45f);
+    /** Dual counter-rotating nested diamonds + micro sparks on entanglement transfer. */
+    public static final Effect transferPulse = new Effect(24f, e -> {
+        float fin = e.fin();
+        float fout = e.fout();
+        Draw.blend(Blending.additive);
+
+        Draw.color(COLOR_PURPLE, Color.white, fin * 0.3f);
+        Lines.stroke(1.7f * fout);
+        Lines.square(e.x, e.y, 2.5f + e.fin(Interp.pow2Out) * 9.5f, 45f + fin * 30f);
+
+        Draw.color(COLOR_CYAN, COLOR_PURPLE, fin);
+        Lines.stroke(1.1f * fout);
+        Lines.square(e.x, e.y, 1.8f + e.fin(Interp.pow3Out) * 6.5f, -fin * 45f);
+
+        Draw.color(COLOR_CYAN, Color.white, fout * 0.5f);
+        for (int i = 0; i < 4; i++) {
+            float ang = i * 90f + 45f + fin * 22f;
+            float dist = 2.5f + e.fin(Interp.pow2Out) * 10.5f;
+            Fill.square(e.x + Mathf.cosDeg(ang) * dist, e.y + Mathf.sinDeg(ang) * dist, 1.25f * fout, ang);
+        }
+        Draw.blend();
     });
 
-    public static final Effect powReward = new Effect(24f, e -> {
-        Draw.color(COLOR_PURPLE, Color.white, e.fin() * 0.35f);
-        Lines.stroke(1.6f * e.fout());
-        Lines.circle(e.x, e.y, 2.8f + e.fin(Interp.pow2Out) * 9f);
-        float a = e.fout();
-        Draw.alpha(a * 0.8f);
-        for (int i = 0; i < 4; i++) {
-            float ang = i * 90f + 45f + e.fin() * 35f;
-            float dist = 3f + e.fin(Interp.pow2Out) * 10f;
-            Fill.square(e.x + Mathf.cosDeg(ang) * dist, e.y + Mathf.sinDeg(ang) * dist, 1.3f * a, ang);
+    /** Subtle harmonic diamond pulse emitted when Track A synthesizes operators. */
+    public static final Effect synthPulse = new Effect(18f, e -> {
+        float fout = e.fout();
+        Draw.blend(Blending.additive);
+        Draw.color(COLOR_CYAN, COLOR_PURPLE, e.fin());
+        Lines.stroke(1.3f * fout);
+        Lines.poly(e.x, e.y, 4, 3.2f + e.fin(Interp.pow2Out) * 9f, 45f + e.fin() * 18f);
+        Draw.color(Color.white, fout * 0.55f);
+        Fill.poly(e.x, e.y, 4, 2.4f * fout, 45f);
+        Draw.blend();
+    });
+
+    /** Gold-violet harmonic shockwave + 8 orbiting lattice shards on Track B PoW block solve. */
+    public static final Effect powReward = new Effect(34f, e -> {
+        float fin = e.fin();
+        float fout = e.fout();
+        Draw.blend(Blending.additive);
+
+        Draw.color(COLOR_GOLD, COLOR_PURPLE, fin * 0.7f);
+        Lines.stroke(2.4f * fout);
+        Lines.circle(e.x, e.y, 4f + e.fin(Interp.pow3Out) * 16f);
+
+        Draw.color(COLOR_PURPLE, Color.white, fin * 0.4f);
+        Lines.stroke(1.4f * fout);
+        Lines.square(e.x, e.y, 3.5f + e.fin(Interp.pow2Out) * 12f, 45f + fin * 50f);
+
+        for (int i = 0; i < 8; i++) {
+            float ang = i * 45f + fin * 65f;
+            float dist = 4f + e.fin(Interp.pow2Out) * 15f;
+            Draw.color(i % 2 == 0 ? COLOR_GOLD : COLOR_CYAN, fout * 0.9f);
+            Fill.square(e.x + Mathf.cosDeg(ang) * dist, e.y + Mathf.sinDeg(ang) * dist, 1.55f * fout, ang + 45f);
         }
+        Draw.blend();
     });
 
     private static final Seq<TransferBeam> beams = new Seq<>();
@@ -60,13 +103,20 @@ public final class EntangleFx {
         if (beams.size >= MAX_BEAMS) {
             beams.remove(0);
         }
-        beams.add(new TransferBeam(x1, y1, x2, y2, Time.time, 18f, color.cpy()));
+        beams.add(new TransferBeam(x1, y1, x2, y2, Time.time, 26f, color.cpy()));
     }
 
+    /**
+     * Draws active entanglement transfer beams as vibrating standing-wave quantum strings
+     * with a glowing packet orb traveling from source to destination.
+     */
     public static void drawBeams() {
         if (Vars.headless || beams.isEmpty()) return;
         float now = Time.time;
         Draw.z(Layer.effect - 0.1f);
+        Draw.blend(Blending.additive);
+        int segs = 8;
+
         for (int i = beams.size - 1; i >= 0; i--) {
             TransferBeam b = beams.get(i);
             float prog = (now - b.startTime) / b.duration;
@@ -74,12 +124,41 @@ public final class EntangleFx {
                 beams.remove(i);
                 continue;
             }
-            float alpha = (1f - prog) * 0.45f;
-            Draw.color(b.color);
-            Draw.alpha(alpha);
-            Lines.stroke(1.1f * (1f - prog * 0.5f));
-            Lines.line(b.x1, b.y1, b.x2, b.y2);
+            float dx = b.x2 - b.x1;
+            float dy = b.y2 - b.y1;
+            float len = Mathf.dst(dx, dy);
+            if (len < 0.01f) continue;
+            float nx = -dy / len;
+            float ny = dx / len;
+            float env = (1f - prog);
+            float amp = Math.min(5.2f, len * 0.06f) * env;
+            float phase = now * 0.55f + b.startTime;
+
+            Draw.color(b.color, env * 0.52f);
+            Lines.stroke(1.4f * (0.4f + env * 0.6f));
+            Lines.beginLine();
+            for (int s = 0; s <= segs; s++) {
+                float u = s / (float) segs;
+                float taper = Mathf.sin(u * Mathf.PI);
+                float wave = Mathf.sin(u * Mathf.PI * 3f + phase) * amp * taper;
+                Lines.linePoint(b.x1 + dx * u + nx * wave, b.y1 + dy * u + ny * wave);
+            }
+            Lines.endLine();
+
+            // Traveling quantum packet orb along the wave
+            float pkt = Interp.pow2.apply(prog);
+            float pTaper = Mathf.sin(pkt * Mathf.PI);
+            float pWave = Mathf.sin(pkt * Mathf.PI * 3f + phase) * amp * pTaper;
+            float px = b.x1 + dx * pkt + nx * pWave;
+            float py = b.y1 + dy * pkt + ny * pWave;
+            Draw.color(COLOR_CYAN, b.color, pkt);
+            Draw.alpha(env * 0.9f);
+            Fill.circle(px, py, 2.2f * (0.5f + 0.5f * env));
+            Draw.color(Color.white, env * 0.85f);
+            Fill.circle(px, py, 1.0f * (0.5f + 0.5f * env));
         }
+
+        Draw.blend();
         Draw.reset();
     }
 
@@ -88,19 +167,61 @@ public final class EntangleFx {
     }
 
     /**
-     * Draws the soft rotating status diamond matching legacy WP Layer 35 indicator.
+     * Draws a pulsed additive compute/PoW energy tether from an adjacent processor or MemoryCell
+     * into the Operator Synthesizer, with 2 flowing data orbs moving inward.
+     */
+    public static void drawComputeTether(float fromX, float fromY, float toX, float toY,
+                                         Color color, float intensity, float phaseOffset) {
+        if (Vars.headless || intensity <= 0.01f) return;
+        float now = Time.time;
+        float prevZ = Draw.z();
+        Draw.z(Layer.blockOver + 0.1f);
+        Draw.blend(Blending.additive);
+
+        Draw.color(color, 0.28f * intensity);
+        Lines.stroke(1.4f + 0.6f * intensity);
+        Lines.line(fromX, fromY, toX, toY);
+
+        for (int k = 0; k < 2; k++) {
+            float u = ((now * 0.022f + phaseOffset + k * 0.5f) % 1f);
+            float px = Mathf.lerp(fromX, toX, u);
+            float py = Mathf.lerp(fromY, toY, u);
+            float fade = Mathf.sin(u * Mathf.PI);
+            Draw.color(color, 0.78f * intensity * fade);
+            Fill.circle(px, py, 1.7f);
+            Draw.color(Color.white, 0.65f * intensity * fade);
+            Fill.circle(px, py, 0.8f);
+        }
+
+        Draw.blend();
+        Draw.reset();
+        Draw.z(prevZ);
+    }
+
+    /**
+     * Draws the rotating quantum status diamond with a soft additive outer halo
+     * and counter-rotating frame (breathing pulse when active/purple).
      */
     public static void drawStatusDiamond(float x, float y, float radius, float rotation, Color color) {
         if (Vars.headless) return;
         float prevZ = Draw.z();
         Draw.z(Layer.blockOver);
-        Draw.color(color);
-        Draw.alpha(0.75f);
-        Fill.poly(x, y, 4, radius, rotation);
-        Draw.color(Color.white);
-        Draw.alpha(0.45f);
+        float pulse = color == COLOR_PURPLE ? (1f + Mathf.sin(Time.time, 10f, 0.14f)) : 1f;
+        float r = radius * pulse;
+
+        Draw.blend(Blending.additive);
+        Draw.color(color, 0.26f);
+        Fill.circle(x, y, r * 1.9f);
+        Lines.stroke(0.9f);
+        Draw.color(color, 0.55f);
+        Lines.poly(x, y, 4, r * 1.48f, -rotation * 0.75f);
+        Draw.blend();
+
+        Draw.color(color, 0.82f);
+        Fill.poly(x, y, 4, r, rotation);
+        Draw.color(Color.white, 0.55f);
         Lines.stroke(0.8f);
-        Lines.poly(x, y, 4, radius, rotation);
+        Lines.poly(x, y, 4, r, rotation);
         Draw.reset();
         Draw.z(prevZ);
     }

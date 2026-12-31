@@ -1,8 +1,14 @@
 package detunedstring.world.blocks.entangle;
 
 import arc.Core;
+import arc.graphics.Blending;
+import arc.graphics.Color;
+import arc.graphics.g2d.Draw;
+import arc.graphics.g2d.Fill;
+import arc.graphics.g2d.Lines;
 import arc.math.Mathf;
 import arc.struct.ObjectIntMap;
+import arc.util.Time;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
 import detunedstring.DetunedStringMod;
@@ -11,8 +17,13 @@ import mindustry.Vars;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
 import mindustry.gen.Building;
+import mindustry.graphics.Drawf;
+import mindustry.graphics.Layer;
 import mindustry.logic.LAccess;
+import mindustry.logic.LExecutor;
+import mindustry.logic.LReadable;
 import mindustry.logic.LVar;
+import mindustry.logic.LWritable;
 import mindustry.type.Item;
 import mindustry.world.Block;
 import mindustry.world.blocks.logic.MemoryBlock;
@@ -67,12 +78,15 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
         hasItems = true;
     }
 
-    public class OperatorSynthesizerBuild extends GenericCrafterBuild {
+    public class OperatorSynthesizerBuild extends GenericCrafterBuild implements LReadable, LWritable {
         public float scanTimer = 0f;
         public float passiveAccum = 0f;
         public int powSeed = 0;
         public int powExpected = 0;
         public boolean powInitialized = false;
+        public int lastRawCompute = 0;
+        public float visualWarmup = 0f;
+        public float powFlash = 0f;
         private int msgCounter = 0;
 
         private final LVar tmpAddr = new LVar("addr");
@@ -81,6 +95,10 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
         @Override
         public void updateTile() {
             super.updateTile();
+            float targetWarm = (enabled && efficiency > 0f && items.get(Items.phaseFabric) > 0) ? 1f : 0f;
+            visualWarmup = Mathf.approachDelta(visualWarmup, targetWarm, 0.045f);
+            powFlash = Mathf.approachDelta(powFlash, 0f, 0.032f);
+
             if (Vars.net.client()) return;
 
             scanTimer += delta();
@@ -144,7 +162,13 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
                 }
             }
 
+            lastRawCompute = rawCompute;
+
             // Track A: Logarithmic passive compute generation (requires enabled, efficiency > 0, Phase Fabric > 0)
+            if (enabled && efficiency > 0f && items.get(Items.phaseFabric) > 0) {
+                ensureDirectPowInitialized();
+            }
+
             if (enabled && efficiency > 0f && items.get(Items.phaseFabric) > 0 && rawCompute > 0) {
                 int curOps = items.get(opItem);
                 if (curOps < block.itemCapacity) {
@@ -157,6 +181,7 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
                             int actual = Math.min(grant, block.itemCapacity - curOps);
                             if (actual > 0) {
                                 EntangleNetwork.setItemSynced(this, opItem, curOps + actual);
+                                EntangleFx.playEffect(EntangleFx.synthPulse, x, y);
                             }
                         }
                     }
@@ -217,6 +242,7 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
             int actual = Math.min(BLOCK_REWARD, block.itemCapacity - curOps);
             if (actual > 0) {
                 EntangleNetwork.setItemSynced(this, opItem, curOps + actual);
+                powFlash = 1f;
                 EntangleFx.playEffect(EntangleFx.powReward, x, y);
             }
             issueChallenge(cell);
@@ -231,11 +257,83 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
             powInitialized = true;
         }
 
-        private void issueChallenge(MemoryBlock.MemoryBuild cell) {
+        private void ensureDirectPowInitialized() {
+            if (!powInitialized) {
+                powSeed = (powSeed % 60) + 1;
+                int salt = Mathf.random(1, 60);
+                int ht = (salt + powSeed) * salt;
+                powExpected = ((ht * 37 + 11) % 61) + 1;
+                powInitialized = true;
+            }
+        }
+
+        private void rollNextChallenge() {
             powSeed = (powSeed % 60) + 1;
             int salt = Mathf.random(1, 60);
             int ht = (salt + powSeed) * salt;
             powExpected = ((ht * 37 + 11) % 61) + 1;
+            powInitialized = true;
+        }
+
+        @Override
+        public boolean readable(LExecutor exec) {
+            return isValid() && (exec.team == team || exec.privileged);
+        }
+
+        @Override
+        public void read(LVar position, LVar output) {
+            ensureDirectPowInitialized();
+            int addr = position.numi();
+            if (addr == 0) {
+                output.setnum(powExpected);
+            } else if (addr == 1) {
+                output.setnum(powSeed);
+            } else if (addr == 2) {
+                output.setnum(0);
+            } else if (addr >= 3 && addr <= 63) {
+                int idx = addr - 3;
+                output.setnum(((idx * 37 + 11) % 61) + 1);
+            } else {
+                output.setnum(0);
+            }
+        }
+
+        @Override
+        public boolean writable(LExecutor exec) {
+            return isValid() && (exec.team == team || exec.privileged);
+        }
+
+        @Override
+        public void write(LVar position, LVar value) {
+            if (Vars.net.client()) return;
+            if (position.numi() != 2) return;
+            if (!enabled || efficiency <= 0f || items.get(Items.phaseFabric) <= 0) return;
+
+            Item opItem = EntangleNetwork.getOperatorItem();
+            if (opItem == null) return;
+            int curOps = items.get(opItem);
+            if (curOps >= block.itemCapacity) return;
+
+            ensureDirectPowInitialized();
+            double submitted = value.num();
+            if (submitted < 1.0 || submitted != Math.floor(submitted)) return;
+
+            long k = ((long) submitted) % 61L;
+            long ht = (k + powSeed) * k;
+            long hv = ((ht * 37L + 11L) % 61L) + 1L;
+            if (hv != powExpected) return;
+
+            int actual = Math.min(BLOCK_REWARD, block.itemCapacity - curOps);
+            if (actual > 0) {
+                EntangleNetwork.setItemSynced(this, opItem, curOps + actual);
+                powFlash = 1f;
+                EntangleFx.playEffect(EntangleFx.powReward, x, y);
+            }
+            rollNextChallenge();
+        }
+
+        private void issueChallenge(MemoryBlock.MemoryBuild cell) {
+            rollNextChallenge();
             restoreChallenge(cell);
         }
 
@@ -256,6 +354,133 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
             tmpAddr.setnum(addr);
             tmpVal.setnum(val);
             cell.write(tmpAddr, tmpVal);
+        }
+
+        @Override
+        public void draw() {
+            super.draw();
+            if (Vars.headless) return;
+            ensureProcessorWeights();
+
+            int sx = tileX();
+            int sy = tileY();
+            int liveCompute = 0;
+            Building prevAdj = null;
+            float tetherBase = 0.25f + 0.75f * visualWarmup;
+
+            // Draw live energy tethers from adjacent processors & MemoryCells
+            for (int pi = 0; pi < 12; pi++) {
+                Building adj = Vars.world.build(sx + PERIM_DX[pi], sy + PERIM_DY[pi]);
+                if (adj == null || adj == prevAdj) {
+                    prevAdj = adj;
+                    continue;
+                }
+                prevAdj = adj;
+                if (adj.team != team) continue;
+
+                if (adj instanceof MemoryBlock.MemoryBuild) {
+                    float boost = Math.min(1f, tetherBase + powFlash * 0.65f);
+                    Color tc = powFlash > 0.1f ? EntangleFx.COLOR_GOLD : EntangleFx.COLOR_PURPLE;
+                    EntangleFx.drawComputeTether(adj.x, adj.y, x, y, tc, boost, pi * 0.13f);
+                } else {
+                    int w = processorWeights.get(adj.block, 0);
+                    if (w > 0) {
+                        liveCompute += w;
+                        float weightScale = Mathf.clamp((float) (Math.log(w + 1.0) / Math.log(61.0)), 0.35f, 1f);
+                        Color tc = w >= 60 ? EntangleFx.COLOR_GOLD : (w >= 25 ? EntangleFx.COLOR_PURPLE : EntangleFx.COLOR_CYAN);
+                        EntangleFx.drawComputeTether(adj.x, adj.y, x, y, tc, tetherBase * weightScale, pi * 0.19f);
+                    }
+                }
+            }
+            int effCompute = Math.max(liveCompute, lastRawCompute);
+
+            // Central Harmonic Operator Core
+            if (visualWarmup > 0.01f || powFlash > 0.01f) {
+                float w = Math.max(visualWarmup, powFlash * 0.6f);
+                float speed = 0.8f + (float) Math.log(effCompute + 1.0) * 0.45f;
+                float now = Time.time;
+                float prevZ = Draw.z();
+                Draw.z(Layer.blockOver + 0.15f);
+                Draw.blend(Blending.additive);
+
+                // Soft violet core glow
+                Draw.color(EntangleFx.COLOR_PURPLE, 0.24f * w);
+                Fill.circle(x, y, 7.5f + 3.0f * w + powFlash * 4.5f);
+
+                // Dual counter-rotating phase arcs
+                Lines.stroke(1.4f * w);
+                Draw.color(EntangleFx.COLOR_PURPLE, 0.78f * w);
+                Lines.arc(x, y, 8.2f, 0.28f, now * speed);
+                Lines.arc(x, y, 8.2f, 0.22f, now * speed + 180f);
+
+                Lines.stroke(1.1f * w);
+                Draw.color(EntangleFx.COLOR_CYAN, 0.76f * w);
+                Lines.arc(x, y, 6.0f, 0.30f, -now * speed * 1.35f + 45f);
+                Lines.arc(x, y, 6.0f, 0.24f, -now * speed * 1.35f + 225f);
+
+                // Inner pulsing diamond lattice
+                float dRad = 3.2f * w * (1f + Mathf.sin(now, 9f, 0.15f));
+                Draw.color(Color.white, 0.68f * w);
+                Fill.poly(x, y, 4, dRad, now * speed * 0.6f);
+                Draw.color(EntangleFx.COLOR_CYAN, 0.72f * w);
+                Lines.stroke(0.9f * w);
+                Lines.poly(x, y, 4, dRad * 1.5f, -now * speed * 0.9f);
+
+                // PoW golden shock ring
+                if (powFlash > 0.02f) {
+                    float pr = 8f + (1f - powFlash) * 14f;
+                    Draw.color(EntangleFx.COLOR_GOLD, powFlash * 0.9f);
+                    Lines.stroke(2.2f * powFlash);
+                    Lines.circle(x, y, pr);
+                }
+
+                Draw.blend();
+                Draw.reset();
+                Draw.z(prevZ);
+            }
+        }
+
+        @Override
+        public void drawLight() {
+            super.drawLight();
+            if (Vars.headless) return;
+            float intensity = Math.max(visualWarmup * 0.32f, powFlash * 0.55f);
+            if (intensity <= 0.01f) return;
+            Color lc = powFlash > 0.2f ? EntangleFx.COLOR_GOLD : EntangleFx.COLOR_PURPLE;
+            Drawf.light(x, y, 42f + 18f * visualWarmup + powFlash * 20f, lc, intensity);
+        }
+
+        @Override
+        public void drawSelect() {
+            super.drawSelect();
+            if (Vars.headless) return;
+            ensureProcessorWeights();
+            int sx = tileX();
+            int sy = tileY();
+
+            Draw.blend(Blending.additive);
+            for (int pi = 0; pi < 12; pi++) {
+                int tx = sx + PERIM_DX[pi];
+                int ty = sy + PERIM_DY[pi];
+                float wx = tx * Vars.tilesize;
+                float wy = ty * Vars.tilesize;
+                Building adj = Vars.world.build(tx, ty);
+                if (adj != null && adj.team == team && adj instanceof MemoryBlock.MemoryBuild) {
+                    Draw.color(EntangleFx.COLOR_GOLD, 0.85f);
+                    Lines.stroke(1.4f);
+                    Lines.square(wx, wy, 4.2f);
+                } else if (adj != null && adj.team == team && processorWeights.get(adj.block, 0) > 0) {
+                    Draw.color(EntangleFx.COLOR_CYAN, 0.82f);
+                    Lines.stroke(1.3f);
+                    Lines.square(wx, wy, 4.2f);
+                } else if (adj == null) {
+                    Draw.color(EntangleFx.COLOR_PURPLE, 0.24f);
+                    Lines.stroke(0.9f);
+                    Lines.square(wx, wy, 3.5f);
+                }
+            }
+            Draw.blend();
+            Draw.reset();
         }
 
         @Override
