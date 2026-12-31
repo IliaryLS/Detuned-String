@@ -29,6 +29,7 @@ import mindustry.world.Block;
 import mindustry.world.blocks.logic.MemoryBlock;
 import mindustry.world.blocks.logic.MessageBlock;
 import mindustry.world.blocks.production.GenericCrafter;
+import mindustry.world.meta.Stat;
 
 /**
  * Native Java implementation of the Operator Synthesizer (entangle-operator-wp.mlog v1.3).
@@ -78,6 +79,20 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
         hasItems = true;
     }
 
+    @Override
+    public void setStats() {
+        super.setStats();
+        Item opItem = EntangleNetwork.getOperatorItem();
+        if (opItem != null) {
+            stats.add(Stat.output, table -> {
+                table.left();
+                table.image(opItem.uiIcon).size(Vars.iconMed).padRight(5f);
+                table.add(Core.bundle.get("stat.detuned-string-operator-output",
+                    opItem.localizedName + " (ln(1+compute) / PoW +8)")).left().wrap().width(320f);
+            });
+        }
+    }
+
     public class OperatorSynthesizerBuild extends GenericCrafterBuild implements LReadable, LWritable {
         public float scanTimer = 0f;
         public float passiveAccum = 0f;
@@ -101,11 +116,21 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
 
             if (Vars.net.client()) return;
 
+            Item opItem = EntangleNetwork.getOperatorItem();
+            if (opItem != null && timer(timerDump, dumpTime / Math.max(0.01f, timeScale()))) {
+                dump(opItem);
+            }
+
             scanTimer += delta();
             if (scanTimer < CYCLE_TICKS) return;
             scanTimer -= CYCLE_TICKS;
 
             runCycle();
+        }
+
+        @Override
+        public boolean acceptItem(Building source, Item item) {
+            return item == Items.phaseFabric && items.get(item) < getMaximumAccepted(item);
         }
 
         /**

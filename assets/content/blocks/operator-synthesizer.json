@@ -22,24 +22,10 @@
         {
           "item": "phase-fabric",
           "amount": 1
-        },
-        {
-          "item": "detuned-string-entangle-operator",
-          "amount": 0
         }
       ]
     }
   },
-  "outputItems": [
-    {
-      "item": "detuned-string-entangle-operator",
-      "amount": 0
-    },
-    {
-      "item": "detuned-string-entangle-operator",
-      "amount": 0
-    }
-  ],
   "updateEffect": {
     "type": "ParticleEffect",
     "particles": 2,
