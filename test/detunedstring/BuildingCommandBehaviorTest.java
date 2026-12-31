@@ -53,7 +53,10 @@ public class BuildingCommandBehaviorTest {
     private static Method stepMethod;
     private static Method clearAllMethod;
     private static Method getOrderMethod;
+    private static Method isForceEnabledMethod;
     private static Field orderModeField;
+    private static Vec2 cmdEnableForce;
+    private static Vec2 cmdDisableForce;
 
     public static void main(String[] args) throws Exception {
         if (args.length < 1) {
@@ -124,7 +127,10 @@ public class BuildingCommandBehaviorTest {
         stepMethod = sysClass.getMethod("step");
         clearAllMethod = sysClass.getMethod("clearAll");
         getOrderMethod = sysClass.getMethod("getTurretOrder", Turret.TurretBuild.class);
+        isForceEnabledMethod = sysClass.getMethod("isForceAttackEnabled", Turret.TurretBuild.class);
         orderModeField = orderClass.getField("mode");
+        cmdEnableForce = (Vec2) sysClass.getField("CMD_ENABLE_FORCE_ATTACK").get(null);
+        cmdDisableForce = (Vec2) sysClass.getField("CMD_DISABLE_FORCE_ATTACK").get(null);
 
         test1CommandableFlags();
         test2CorePackCommand();
@@ -167,7 +173,8 @@ public class BuildingCommandBehaviorTest {
         return String.valueOf(orderModeField.get(order));
     }
 
-    private static void test1CommandableFlags() {
+    private static void test1CommandableFlags() throws Exception {
+        resetWorld();
         assertTrue(Blocks.coreShard.commandable, "coreShard must be commandable");
         assertTrue(Blocks.coreFoundation.commandable, "coreFoundation must be commandable");
         assertTrue(Blocks.coreNucleus.commandable, "coreNucleus must be commandable");
@@ -175,7 +182,13 @@ public class BuildingCommandBehaviorTest {
         assertTrue(Blocks.spectre.commandable, "vanilla spectre must be commandable");
         assertTrue(Vars.content.block("detuned-string-cutstream").commandable, "mod cutstream must be commandable");
         assertTrue(Vars.content.block("detuned-string-peregrine").commandable, "mod peregrine must be commandable");
-        System.out.println("[PASS] Test 1: Cores and vanilla/mod turrets have commandable=true");
+
+        // Crucially verify placed friendly core returns isCommandable()==true during normal gameplay (not editor)
+        Vars.state.rules.defaultTeam = Team.sharded;
+        Vars.state.rules.editor = false;
+        CoreBlock.CoreBuild core = (CoreBlock.CoreBuild) place(Blocks.coreShard, 10, 10, Team.sharded);
+        assertTrue(core.isCommandable(), "Placed friendly coreShard must return isCommandable()==true in gameplay");
+        System.out.println("[PASS] Test 1: Cores (including CoreBuild.isCommandable()) and turrets are commandable");
     }
 
     private static void test2CorePackCommand() throws Exception {
@@ -272,9 +285,18 @@ public class BuildingCommandBehaviorTest {
         resetWorld();
         Turret.TurretBuild turret = (Turret.TurretBuild) place(Blocks.duo, 10, 10, Team.sharded);
 
-        // In-range empty ground
+        // In default Auto/Focus mode, commanding on empty ground must NOT force-fire
         float tx = 16 * Vars.tilesize;
         float ty = 12 * Vars.tilesize;
+        issueCommand(turret, tx, ty);
+        assertTrue(orderMode(turret) == null && !turret.logicShooting,
+            "T5: default mode must NOT force-fire empty ground");
+
+        // Enable Force Attack command explicitly via sentinel
+        issueCommand(turret, cmdEnableForce.x, cmdEnableForce.y);
+        assertTrue((boolean) isForceEnabledMethod.invoke(null, turret), "T5: Force Attack mode must be enabled");
+
+        // In-range empty ground -> FORCE_POSITION and fires
         issueCommand(turret, tx, ty);
         assertTrue("FORCE_POSITION".equals(orderMode(turret)), "T5: must enter FORCE_POSITION mode");
         assertTrue(turret.target == null && turret.logicShooting && turret.targetPos.within(tx, ty, 0.5f),
@@ -287,12 +309,21 @@ public class BuildingCommandBehaviorTest {
         assertTrue(!turret.logicShooting && turret.targetPos.within(fx, fy, 0.5f),
             "T5: out-of-range FORCE_POSITION must aim without firing");
 
-        // Self-tap clears manual order and restores auto-targeting
-        issueCommand(turret, turret.x, turret.y);
-        assertTrue(orderMode(turret) == null && turret.logicControlTime == 0f && !turret.logicShooting,
-            "T5: self-tap must clear turret order");
+        // Disable Force Attack via sentinel -> clears mode and order
+        issueCommand(turret, cmdDisableForce.x, cmdDisableForce.y);
+        assertTrue(!((boolean) isForceEnabledMethod.invoke(null, turret))
+            && orderMode(turret) == null && turret.logicControlTime == 0f && !turret.logicShooting,
+            "T5: CMD_DISABLE_FORCE_ATTACK must clear force-attack mode and manual order");
 
-        System.out.println("[PASS] Test 5: Turret FORCE_POSITION in/out of range and self-tap clear");
+        // Self-tap also clears force-attack mode and order
+        issueCommand(turret, cmdEnableForce.x, cmdEnableForce.y);
+        issueCommand(turret, tx, ty);
+        issueCommand(turret, turret.x, turret.y);
+        assertTrue(!((boolean) isForceEnabledMethod.invoke(null, turret))
+            && orderMode(turret) == null && turret.logicControlTime == 0f && !turret.logicShooting,
+            "T5: self-tap must clear force-attack mode and turret order");
+
+        System.out.println("[PASS] Test 5: Force-attack strictly gated by explicit command, in/out range, disable & self-tap clear");
     }
 
     private static void assertTrue(boolean cond, String msg) {
