@@ -1,9 +1,5 @@
 package detunedstring.content;
 
-import arc.struct.Seq;
-import mindustry.content.Blocks;
-import mindustry.content.TechTree;
-import mindustry.game.Objectives;
 import mindustry.type.SectorPreset;
 
 /**
@@ -12,6 +8,8 @@ import mindustry.type.SectorPreset;
  * 2. After the Ebb       (退潮以后) — Sector 15 (lon  -90.0, lat +20.9, elev -84 m, flooded tidal bay east of #41)
  * 3. Eclipse Shoal       (蚀月沙洲) — Sector  2 (lon  +58.3, lat   0.0, elev -139 m, equatorial eclipse shoal)
  * 4. Everlasting City    (恒存城)   — Sector 63 (lon  -74.2, lat +40.1, elev +95 m, NW continent east bay)
+ *
+ * Tech tree linkage onto the shared Serpulo / Chorda tree is wired in {@link DetunedTechTree#attach()}.
  */
 public class DetunedSectors {
     public static SectorPreset brokenMoonIslands;
@@ -47,19 +45,5 @@ public class DetunedSectors {
             isLastSector = true;
             showSectorLandInfo = true;
         }};
-
-        // Native TechTree chain on Chorda (replaces legacy tech-unlock World Processors)
-        DetunedPlanets.chorda.techTree = TechTree.nodeRoot("chorda", Blocks.coreShard, () -> {
-            TechTree.node(brokenMoonIslands, () -> {
-                TechTree.node(afterTheEbb,
-                    Seq.with(new Objectives.SectorComplete(brokenMoonIslands)), () -> {
-                        TechTree.node(eclipseShoal,
-                            Seq.with(new Objectives.SectorComplete(afterTheEbb)), () -> {
-                                TechTree.node(everlastingCity,
-                                    Seq.with(new Objectives.SectorComplete(eclipseShoal)), () -> {});
-                            });
-                    });
-            });
-        });
     }
 }

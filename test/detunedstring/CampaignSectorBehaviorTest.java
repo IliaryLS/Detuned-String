@@ -76,8 +76,52 @@ public class CampaignSectorBehaviorTest {
 
     private static void test2TechTreeUnlockChain() {
         Planet chorda = Vars.content.planet("detuned-string-chorda");
+        Planet serpulo = mindustry.content.Planets.serpulo;
         TechTree.TechNode root = chorda.techTree;
         assertTrue(root != null, "T2: Chorda techTree root missing");
+        assertTrue(root == serpulo.techTree, "T2: Chorda must share full vanilla Serpulo techTree");
+
+        // Verify representative vanilla nodes are preserved and visible on Chorda
+        arc.struct.ObjectSet<mindustry.ctype.UnlockableContent> seen = new arc.struct.ObjectSet<>();
+        int[] modNodeCount = {0};
+        root.each(n -> {
+            if (n.content != null) {
+                seen.add(n.content);
+                if (n.content.name != null && n.content.name.startsWith("detuned-string-")) {
+                    modNodeCount[0]++;
+                }
+            }
+        });
+        assertTrue(seen.contains(mindustry.content.Blocks.duo), "T2: vanilla Blocks.duo missing from Chorda techTree");
+        assertTrue(seen.contains(mindustry.content.Blocks.conveyor), "T2: vanilla Blocks.conveyor missing from Chorda techTree");
+        assertTrue(seen.contains(mindustry.content.Blocks.steamGenerator), "T2: vanilla Blocks.steamGenerator missing from Chorda techTree");
+        assertTrue(mindustry.content.Blocks.duo.shownPlanets.contains(chorda), "T2: vanilla Blocks.duo must show Chorda planet");
+
+        // Verify representative mod branches attached into the shared tree
+        String[] sampleModNames = {
+            "detuned-string-crystal-thorium",
+            "detuned-string-doralia",
+            "detuned-string-entangle-anchor",
+            "detuned-string-peregrine",
+            "detuned-string-meridian",
+            "detuned-string-canticle",
+            "detuned-string-resonance",
+            "detuned-string-combustion-boiler",
+            "detuned-string-wake",
+            "detuned-string-lilium",
+            "detuned-string-aleph"
+        };
+        for (String name : sampleModNames) {
+            boolean found = false;
+            for (mindustry.ctype.UnlockableContent uc : seen) {
+                if (name.equals(uc.name)) {
+                    found = true;
+                    break;
+                }
+            }
+            assertTrue(found, "T2: mod content missing from techTree: " + name);
+        }
+        assertTrue(modNodeCount[0] >= 70, "T2: expected >= 70 mod TechNodes attached, got " + modNodeCount[0]);
 
         SectorPreset s1 = Vars.content.sector("detuned-string-broken-moon-islands");
         SectorPreset s2 = Vars.content.sector("detuned-string-after-the-ebb");
@@ -93,7 +137,7 @@ public class CampaignSectorBehaviorTest {
         TechTree.TechNode n4 = findChild(n3, s4);
         assertTrue(n4 != null, "T2: everlasting-city must follow eclipse-shoal");
 
-        System.out.println("[PASS] Test 2: TechTree chain verified: broken-moon-islands -> after-the-ebb -> eclipse-shoal -> everlasting-city");
+        System.out.printf("[PASS] Test 2: Shared Serpulo+Chorda TechTree verified (%d mod nodes + vanilla + 4-sector chain)%n", modNodeCount[0]);
     }
 
     private static TechTree.TechNode findChild(TechTree.TechNode parent, SectorPreset target) {

@@ -6,6 +6,7 @@ import detunedstring.ai.DetunedMissileAI;
 import detunedstring.ai.McvDeployCommand;
 import detunedstring.content.DetunedPlanets;
 import detunedstring.content.DetunedSectors;
+import detunedstring.content.DetunedTechTree;
 import detunedstring.core.VanillaPatchLoader;
 import detunedstring.entities.abilities.DoraliaDissolveAbility;
 import detunedstring.entities.abilities.MissileFuseAbility;
@@ -37,6 +38,7 @@ public class DetunedStringMod extends Mod {
 
         Events.on(EventType.ContentInitEvent.class, e -> {
             VanillaPatchLoader.applyBundledPatches();
+            DetunedTechTree.attach();
         });
         EntangleNetwork.registerEvents();
         McvSystem.registerEvents();
