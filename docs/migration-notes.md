@@ -18,3 +18,24 @@
 ## 阶段二规划（世处原生 Java 化）
 
 `docs/legacy-wp-scripts/` 已归档原 DP 的 83 份世界处理器脚本供阶段二逐项原生 Java 化（核心机制涵盖纠缠物流、多诺莉安泰伯利亚生态与采矿、MCV 基地车变形核心、反导拦截、辐射病事件、恒存城叙事与地貌/潮汐等）。
+
+### 已完成：项目结构与跨 Mod 兼容性对齐（参考 New Horizon / Saturation Firepower）
+
+- **包结构对齐 Mindustry V8 Mod 惯例**：
+  - `detunedstring.DetunedStringMod`：新增 `name(String suffix)` 命名辅助方法（统一拼接 `detuned-string-` 前缀）。
+  - `detunedstring.core.VanillaPatchLoader`：对 `DataPatcher.apply(...)` 增加异常捕获，避免第三方 Mod 补丁冲突中断启动。
+  - `detunedstring.graphics.EntangleFx`：修正独立无头服务端（dedicated server）下 `Call.effect(...)` 的广播判断。
+  - `detunedstring.world.blocks.entangle.*`：纠缠物流与算子合成器独立成包，镜像 `mindustry.world.blocks.*`。
+- **命名空间与资源打包**：
+  - `ClassMap.classes` 使用带 Mod 前缀的键名（`DetunedEntangleAnchor`、`DetunedEntangleVault`、`DetunedOperatorSynthesizer`），同步更新对应方块 JSON `"type"`，防止与其他 Mod 冲突。
+  - `build.gradle` 的 `jar` 任务支持在根目录存在 `icon.png` 时自动打包 Mod 图标。
+
+### 已完成：纠缠物流与算子合成器原生 Java 化
+
+- **替换脚本**：`entangle-logistics-wp.mlog`（v0.17）与 `entangle-operator-wp.mlog`（v1.3）。
+- **核心类**：
+  - `EntangleAnchorBlock` / `EntangleVaultBlock`（继承 `StorageBlock`）：通过 `add()`/`remove()` 与 `changeTeam(Team)` 钩子实时维护队伍索引，支持核心合并判断（`linkedCore != null`）及状态菱形绘制。
+  - `EntangleVaultBlock` 跨 Mod 与存档安全：使用 `ObjectSet<Item>`（`sampledItems` / `activeItems`）替代 `long` 64 位位掩码，避免与大型 Mod 同装时总物品数超过 64 导致失效；存档序列化（`version = 1`）按物品 `name` 读写，免疫 Mod 加载顺序或 `item.id` 漂移。
+  - `EntangleNetwork`：全 256 队伍 20 Hz 调度，无世界单元及 96/208 建筑上限；完整保留 Pass 1（普通锚点 >30 → 普通仓库 100→200 / 通配符采样→消耗→激活批量→禁用重置 → 兜底核心回收并保留 30 算子与开关阻断）、Pass 2（核心锚点 → 普通仓库双倍算子消耗）、Pass 3 状态指示与 `Call.setItem` 联机同步；使用 `ObjectSet<Item>` 存储卸载器过滤集。
+  - `OperatorSynthesizerBlock`（继承 `GenericCrafter`）：保留 Track A 对数被动算力（禁用紧邻同阵营处理器）与 Track B 61 槽迷你区块链 PoW（紧邻 `MemoryCell`，正确解奖励 `+8` 算子）双轨逻辑与 `MessageBlock` 指南文本填充。
+- **验证覆盖**：`EntangleBehaviorTest`（`./gradlew.bat testEntangle`）覆盖全部 6 项无头行为测试（普通定向传输与 30/31 阈值、通配符采样/批量/重置、核心回收与 30 算子保留/开关阻断、核心锚点双倍算子消耗与禁止核心↔核心、算子合成器双轨独立验证、仓库按物品名存档读档），并通过 `verifyMod` 全量校验（141 项内容、6 份补丁 0 错误、681 张贴图）。无头测试不等同于桌面客户端渲染与实机联机验收。

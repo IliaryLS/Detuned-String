@@ -10,6 +10,7 @@ import arc.graphics.g2d.TextureRegion;
 import arc.mock.MockApplication;
 import arc.mock.MockFiles;
 import arc.struct.Seq;
+import detunedstring.core.VanillaPatchLoader;
 import mindustry.Vars;
 import mindustry.core.ContentLoader;
 import mindustry.core.FileTree;
@@ -136,7 +137,7 @@ public class HeadlessModVerify {
         }
         // Query VanillaPatchLoader on the mod's own classloader (Vars.mods isolates mod classes)
         Class<?> patchLoaderClass = loaded.loader != null
-            ? loaded.loader.loadClass("detunedstring.VanillaPatchLoader")
+            ? loaded.loader.loadClass("detunedstring.core.VanillaPatchLoader")
             : VanillaPatchLoader.class;
         int appliedCount = (int) patchLoaderClass.getMethod("getLastAppliedCount").invoke(null);
         int errorCount = (int) patchLoaderClass.getMethod("getLastErrorCount").invoke(null);

@@ -2,11 +2,21 @@ package detunedstring;
 
 import arc.Events;
 import arc.util.Log;
+import detunedstring.core.VanillaPatchLoader;
+import detunedstring.world.blocks.entangle.EntangleAnchorBlock;
+import detunedstring.world.blocks.entangle.EntangleNetwork;
+import detunedstring.world.blocks.entangle.EntangleVaultBlock;
+import detunedstring.world.blocks.entangle.OperatorSynthesizerBlock;
 import mindustry.game.EventType;
+import mindustry.mod.ClassMap;
 import mindustry.mod.Mod;
 
 public class DetunedStringMod extends Mod {
     public static final String MOD_NAME = "detuned-string";
+
+    public static String name(String suffix) {
+        return MOD_NAME + "-" + suffix;
+    }
 
     public DetunedStringMod() {
         Log.info("[@] Constructing Detuned String Mod.", MOD_NAME);
@@ -14,11 +24,19 @@ public class DetunedStringMod extends Mod {
         Events.on(EventType.ContentInitEvent.class, e -> {
             VanillaPatchLoader.applyBundledPatches();
         });
+        EntangleNetwork.registerEvents();
     }
 
     @Override
     public void loadContent() {
-        Log.info("[@] Java content hooks initialized (JSON content loaded by Mindustry ContentParser).", MOD_NAME);
+        registerCustomClasses();
+        Log.info("[@] Registered native Java content classes.", MOD_NAME);
+    }
+
+    public static void registerCustomClasses() {
+        ClassMap.classes.put("DetunedEntangleAnchor", EntangleAnchorBlock.class);
+        ClassMap.classes.put("DetunedEntangleVault", EntangleVaultBlock.class);
+        ClassMap.classes.put("DetunedOperatorSynthesizer", OperatorSynthesizerBlock.class);
     }
 
     @Override

@@ -1,6 +1,6 @@
 {
   "alwaysUnlocked": true,
-  "type": "StorageBlock",
+  "type": "DetunedEntangleVault",
   "category": "distribution",
   "databaseTag": "distribution",
   "buildVisibility": "shown",

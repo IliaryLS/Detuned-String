@@ -70,6 +70,9 @@ jar {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 
     from('mod.hjson')
+    if (file('icon.png').exists()) {
+        from('icon.png')
+    }
     from('assets') {
         include '**'
         exclude 'sprites/generated/**'
@@ -82,5 +85,14 @@ tasks.register('verifyMod', JavaExec) {
     description = 'Runs headless Mindustry v160.8 mod loader verification against DetunedString.jar'
     classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
     mainClass = 'detunedstring.HeadlessModVerify'
+    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
+}
+
+tasks.register('testEntangle', JavaExec) {
+    dependsOn tasks.named('jar'), tasks.named('compileTestJava')
+    group = 'verification'
+    description = 'Runs headless behavioral tests for native Java Entangle Logistics and Operator Synthesizer'
+    classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
+    mainClass = 'detunedstring.EntangleBehaviorTest'
     args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
 }

@@ -1,8 +1,9 @@
-package detunedstring;
+package detunedstring.core;
 
 import arc.files.Fi;
 import arc.struct.Seq;
 import arc.util.Log;
+import detunedstring.DetunedStringMod;
 import mindustry.Vars;
 import mindustry.mod.DataPatcher;
 import mindustry.mod.Mods;
@@ -59,11 +60,16 @@ public final class VanillaPatchLoader {
 
         if (patches.isEmpty()) return;
 
-        DataPatcher patcher = new DataPatcher();
-        patcher.apply(patches, new Seq<ContentAsset>());
-
         int errors = 0;
         int warnings = 0;
+        DataPatcher patcher = new DataPatcher();
+        try {
+            patcher.apply(patches, new Seq<ContentAsset>());
+        } catch (Throwable t) {
+            errors++;
+            Log.err("[@] Failed to apply bundled vanilla patches (continuing startup).", DetunedStringMod.MOD_NAME, t);
+        }
+
         for (PatchAsset p : patches) {
             if (p.error) {
                 errors++;

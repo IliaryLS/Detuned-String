@@ -1,6 +1,6 @@
 {
   "alwaysUnlocked": true,
-  "type": "GenericCrafter",
+  "type": "DetunedOperatorSynthesizer",
   "category": "logic",
   "databaseTag": "logic",
   "buildVisibility": "shown",
