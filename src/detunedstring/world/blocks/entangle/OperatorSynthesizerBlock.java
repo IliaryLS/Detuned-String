@@ -2,6 +2,7 @@ package detunedstring.world.blocks.entangle;
 
 import arc.Core;
 import arc.math.Mathf;
+import arc.struct.ObjectIntMap;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
 import detunedstring.DetunedStringMod;
@@ -39,6 +40,26 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
     // Cardinal side tie-breaker order (S, W, N, E) matching WP cell_owner check
     private static final int[] DIR_DX = {0, -1, 0, 1};
     private static final int[] DIR_DY = {-1, 0, 1, 0};
+
+    private static final ObjectIntMap<Block> processorWeights = new ObjectIntMap<>();
+    private static boolean weightsResolved = false;
+
+    public static void registerProcessorWeight(Block block, int weight) {
+        if (block != null && weight > 0) {
+            processorWeights.put(block, weight);
+        }
+    }
+
+    private static void ensureProcessorWeights() {
+        if (weightsResolved) return;
+        weightsResolved = true;
+        registerProcessorWeight(Blocks.microProcessor, 2);
+        registerProcessorWeight(Blocks.logicProcessor, 8);
+        registerProcessorWeight(Blocks.hyperProcessor, 25);
+        if (Vars.content != null) {
+            registerProcessorWeight(Vars.content.block(DetunedStringMod.name("quantum-processor")), 60);
+        }
+    }
 
     public OperatorSynthesizerBlock(String name) {
         super(name);
@@ -79,7 +100,7 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
 
             int sx = tileX();
             int sy = tileY();
-            Block quantumProc = Vars.content.block(DetunedStringMod.name("quantum-processor"));
+            ensureProcessorWeights();
 
             int rawCompute = 0;
             Building prevAdj = null;
@@ -116,7 +137,7 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
                     continue;
                 }
 
-                int weight = processorWeight(adj.block, quantumProc);
+                int weight = processorWeights.get(adj.block, 0);
                 if (weight > 0) {
                     adj.control(LAccess.enabled, 0, 0, 0, 0);
                     rawCompute += weight;
@@ -141,14 +162,6 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
                     }
                 }
             }
-        }
-
-        private int processorWeight(Block b, Block quantumProc) {
-            if (b == Blocks.microProcessor) return 2;
-            if (b == Blocks.logicProcessor) return 8;
-            if (b == Blocks.hyperProcessor) return 25;
-            if (quantumProc != null && b == quantumProc) return 60;
-            return 0;
         }
 
         private boolean ownsMemoryCell(MemoryBlock.MemoryBuild cell, int pi) {

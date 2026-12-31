@@ -123,3 +123,9 @@ tasks.register('testAntiMissile', JavaExec) {
     mainClass = 'detunedstring.AntiMissileBehaviorTest'
     args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
 }
+
+tasks.register('checkMod') {
+    group = 'verification'
+    description = 'Runs mod verification and all headless behavioral test suites'
+    dependsOn 'verifyMod', 'testEntangle', 'testMcv', 'testDoralia', 'testAntiMissile'
+}

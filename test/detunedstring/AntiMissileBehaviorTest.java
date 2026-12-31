@@ -1,52 +1,25 @@
 package detunedstring;
 
-import arc.Core;
-import arc.Events;
-import arc.Settings;
-import arc.files.Fi;
-import arc.graphics.g2d.TextureAtlas;
-import arc.graphics.g2d.TextureRegion;
-import arc.mock.MockApplication;
-import arc.mock.MockFiles;
-import arc.util.Time;
 import mindustry.Vars;
-import mindustry.ai.BlockIndexer;
-import mindustry.ai.ControlPathfinder;
-import mindustry.ai.Pathfinder;
-import mindustry.content.Blocks;
 import mindustry.content.Items;
 import mindustry.content.Liquids;
 import mindustry.content.UnitTypes;
-import mindustry.core.ContentLoader;
-import mindustry.core.FileTree;
-import mindustry.core.GameState;
-import mindustry.core.World;
-import mindustry.entities.EntityCollisions;
-import mindustry.game.EventType;
 import mindustry.game.Team;
-import mindustry.game.Teams;
 import mindustry.gen.Building;
-import mindustry.gen.Groups;
 import mindustry.gen.Unit;
-import mindustry.graphics.CacheLayer;
-import mindustry.logic.GlobalVars;
 import mindustry.mod.Mods;
-import mindustry.net.Net;
 import mindustry.type.Item;
 import mindustry.type.UnitType;
 import mindustry.world.Block;
 import mindustry.world.Tile;
-import mindustry.world.Tiles;
 import mindustry.world.blocks.defense.turrets.Turret;
 
 import java.io.File;
 import java.lang.reflect.Method;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 
 /**
  * Headless Mindustry v160.8 behavioral test suite for native Java Peregrine Counterpoint
- * anti-missile interception (replacing scathe-antimissile-wp.mlog v2.8).
+ * anti-missile interception (JSON-driven interceptTargetNames & interceptAmmo).
  */
 public class AntiMissileBehaviorTest {
     private static Block peregrine;
@@ -61,66 +34,7 @@ public class AntiMissileBehaviorTest {
         if (args.length < 1) {
             throw new IllegalArgumentException("Usage: AntiMissileBehaviorTest <path-to-DetunedString.jar>");
         }
-        File jarFile = new File(args[0]);
-        File tempData = new File(jarFile.getParentFile(), "headless-antimissile-test-data");
-        File modsDir = new File(tempData, "mods");
-        if (modsDir.exists()) {
-            File[] existing = modsDir.listFiles();
-            if (existing != null) {
-                for (File f : existing) {
-                    if (f.isFile()) f.delete();
-                }
-            }
-        }
-        modsDir.mkdirs();
-        Files.copy(jarFile.toPath(), new File(modsDir, jarFile.getName()).toPath(), StandardCopyOption.REPLACE_EXISTING);
-
-        Core.app = new MockApplication();
-        Core.audio = new arc.audio.Audio() {
-            @Override
-            public void initialize() {}
-        };
-        Core.files = new MockFiles();
-        Core.settings = new Settings();
-        Core.settings.setDataDirectory(new Fi(tempData));
-        Core.atlas = new TextureAtlas() {
-            @Override
-            public AtlasRegion find(String name) {
-                AtlasRegion r = new AtlasRegion();
-                r.name = name;
-                return r;
-            }
-            @Override
-            public TextureRegion find(String name, TextureRegion def) {
-                return find(name);
-            }
-        };
-
-        Vars.headless = true;
-        Vars.net = new Net(null);
-        Vars.state = new GameState();
-        Vars.world = new World();
-        Vars.tree = new FileTree();
-        Vars.dataDirectory = new Fi(tempData);
-        Vars.modDirectory = new Fi(modsDir);
-        Vars.content = new ContentLoader();
-        Vars.mods = new Mods();
-        Vars.logicVars = new GlobalVars();
-        Vars.collisions = new EntityCollisions();
-        Vars.indexer = new BlockIndexer();
-        Vars.pathfinder = new Pathfinder();
-        Vars.controlPath = new ControlPathfinder();
-        Groups.init();
-        CacheLayer.init();
-
-        Vars.mods.load();
-        Vars.content.createBaseContent();
-        Vars.content.createModContent();
-        Vars.content.init();
-        Events.fire(new EventType.ContentInitEvent());
-
-        Mods.LoadedMod loaded = Vars.mods.locateMod(DetunedStringMod.MOD_NAME);
-        assertTrue(loaded != null && !loaded.hasContentErrors(), "Mod must load with 0 content errors");
+        Mods.LoadedMod loaded = HeadlessTestEnv.bootstrap(new File(args[0]), "headless-antimissile-test-data");
 
         peregrine = Vars.content.block("detuned-string-peregrine");
         einsteinium = Vars.content.item("detuned-string-einsteinium");
@@ -129,7 +43,7 @@ public class AntiMissileBehaviorTest {
         fractalMissile = Vars.content.unit("detuned-string-peregrine-missile-fractal");
 
         Class<?> turretClass = loaded.loader.loadClass("detunedstring.world.blocks.defense.PeregrineTurretBlock");
-        isInterceptableMethod = turretClass.getMethod("isInterceptableMissile", UnitType.class);
+        isInterceptableMethod = turretClass.getMethod("isInterceptable", UnitType.class);
         interceptableCountMethod = turretClass.getMethod("interceptableCount");
 
         test1MissileRegistry(turretClass);
@@ -138,22 +52,6 @@ public class AntiMissileBehaviorTest {
         test4EinsteiniumDoesNotAutoIntercept();
 
         System.out.println("ALL 4 ANTI-MISSILE BEHAVIORAL TESTS PASSED!");
-    }
-
-    private static void resetWorld() {
-        Groups.clear();
-        Vars.state.teams = new Teams();
-        Vars.state.rules.unitCap = 32;
-        Time.delta = 1f;
-        int w = 32, h = 32;
-        Vars.world.tiles = new Tiles(w, h);
-        for (int x = 0; x < w; x++) {
-            for (int y = 0; y < h; y++) {
-                Vars.world.tiles.set(x, y, new Tile(x, y, Blocks.stone, Blocks.air, Blocks.air));
-            }
-        }
-        Events.fire(new EventType.WorldLoadEvent());
-        Vars.state.set(GameState.State.playing);
     }
 
     private static Turret.TurretBuild placeTurret(int x, int y, Team team) {
@@ -169,12 +67,12 @@ public class AntiMissileBehaviorTest {
     }
 
     private static boolean isInterceptable(UnitType t) throws Exception {
-        return (boolean) isInterceptableMethod.invoke(null, t);
+        return (boolean) isInterceptableMethod.invoke(peregrine, t);
     }
 
     private static void test1MissileRegistry(Class<?> turretClass) throws Exception {
         assertTrue(turretClass.isInstance(peregrine), "T1: peregrine must be instance of PeregrineTurretBlock");
-        assertEq((int) interceptableCountMethod.invoke(null), 7, "T1: must register all 7 strategic missile types");
+        assertEq((int) interceptableCountMethod.invoke(peregrine), 7, "T1: must register all 7 strategic missile types from JSON");
 
         String[] expected = {
             "scathe-missile",
@@ -191,11 +89,11 @@ public class AntiMissileBehaviorTest {
         }
         assertTrue(!isInterceptable(UnitTypes.dagger), "T1: dagger must NOT be interceptable");
         assertTrue(!isInterceptable(counterpointMissile), "T1: counterpoint interceptor must NOT be interceptable");
-        System.out.println("[PASS] Test 1: PeregrineTurretBlock type & all 7 strategic missile registrations");
+        System.out.println("[PASS] Test 1: PeregrineTurretBlock JSON-driven interceptTargetNames (7 missiles)");
     }
 
     private static void test2TargetsNearestEnemyMissile() throws Exception {
-        resetWorld();
+        HeadlessTestEnv.resetWorld(32, 32);
         Turret.TurretBuild gun = placeTurret(10, 10, Team.sharded);
         loadItem(gun, Items.titanium, 20);
         gun.liquids.set(Liquids.oil, 50f);
@@ -231,7 +129,7 @@ public class AntiMissileBehaviorTest {
     }
 
     private static void test3ValidateTargetLifecycle() throws Exception {
-        resetWorld();
+        HeadlessTestEnv.resetWorld(32, 32);
         Turret.TurretBuild gun = placeTurret(10, 10, Team.sharded);
         loadItem(gun, Items.titanium, 20);
         gun.liquids.set(Liquids.oil, 50f);
@@ -273,7 +171,7 @@ public class AntiMissileBehaviorTest {
     }
 
     private static void test4EinsteiniumDoesNotAutoIntercept() throws Exception {
-        resetWorld();
+        HeadlessTestEnv.resetWorld(32, 32);
         Turret.TurretBuild gun = placeTurret(10, 10, Team.sharded);
         loadItem(gun, einsteinium, 25);
         gun.liquids.set(Liquids.oil, 50f);

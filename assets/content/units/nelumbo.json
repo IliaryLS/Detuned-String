@@ -102,6 +102,9 @@
       "activeEffect": "overdriveWave",
       "effectSizeParam": true,
       "applyEffect": "none"
+    },
+    {
+      "type": "DoraliaDissolveAbility"
     }
   ],
   "healColor": "ffc15dff",

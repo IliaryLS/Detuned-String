@@ -74,3 +74,12 @@
   - 识别全部 7 种战略导弹：`scathe-missile`、`scathe-missile-phase`、`scathe-missile-surge`、`meridian-missile-oblivion`、`peregrine-missile-requiem`、`peregrine-missile-photolysis`、`peregrine-missile-fractal`；忽略己方导弹、超射程导弹、普通单位与反导拦截弹本身。
   - `updateTile()` 在空闲且装填钛弹时每 3 tick（20 Hz）自动扫描最近敌方战略导弹；`validateTarget()` 在目标失效、超射程或弹药清空/切换时立即失锁。
 - **验证覆盖**：`AntiMissileBehaviorTest`（`./gradlew.bat testAntiMissile`）覆盖全部 4 项无头行为测试（类类型与 7 种导弹注册、最近敌方导弹锁定与忽略友方/步兵/超距目标、`validateTarget` 生命周期、銰弹头不自动反导），并同步通过 `verifyMod`、`testEntangle`、`testMcv` 与 `testDoralia`。无头测试不等同于桌面客户端渲染与实机联机验收。
+
+### 已完成：数据驱动与可维护性重构
+
+- **免疫同化改为原生属性判定**：`DoraliaSystem.isImmuneToAssimilation(Unit)` 不再写死 `lilium` / `nelumbo` / `lycoris` 单位名，统一读取单位原生 `immunities`（`u.isImmune(assimStatus)`）。任何在 JSON 中声明免疫 `detuned-string-assimtherizing` 的单位（包括 `resonance-crystal` 及后续新增/第三方单位）均自动豁免同化。
+- **悬停解离改为声明式技能 `DoraliaDissolveAbility`**：由于 Mindustry v160.8 的 `ContentParser.unitType()` 不通过 `ClassMap` 解析自定义 `UnitType`，改为注册 `Ability` 子类 `detunedstring.entities.abilities.DoraliaDissolveAbility`（可配置 `range` 与 `settleSpeed`），直接在 `lilium.json`、`nelumbo.json`、`lycoris.json` 的 `"abilities"` 中声明，并补充中英文技能名。
+- **采矿枯竭放开硬编码**：任何非 `doraliaTeam` 单位在开采多诺晶矿时均遵循 `cluster -> normal -> poor -> trace -> air` 阶梯枯竭。
+- **游隼反导参数 JSON 化**：`PeregrineTurretBlock` 新增可配置字段 `interceptAmmo`、`interceptScanInterval`、`interceptTargetNames`（默认 7 种导弹仅作为未配置时的兜底），由 `peregrine.json` 驱动。
+- **MCV 与算子合成器注册表化**：`McvSystem` 提供 `registerPair(core, unit)` 映射表；`OperatorSynthesizerBlock` 提供 `registerProcessorWeight(block, weight)` 权重表，便于后续扩展新核心或新处理器。
+- **测试基础设施**：新增共享 `HeadlessTestEnv`（统一无头启动与世界重置）与聚合任务 `./gradlew.bat checkMod`（一键跑通 `verifyMod` + `testEntangle` + `testMcv` + `testDoralia` + `testAntiMissile`）。

@@ -5,10 +5,12 @@ import arc.math.Mathf;
 import arc.struct.Seq;
 import arc.util.Time;
 import detunedstring.DetunedStringMod;
+import detunedstring.entities.abilities.DoraliaDissolveAbility;
 import detunedstring.graphics.DoraliaFx;
 import mindustry.Vars;
 import mindustry.content.Blocks;
 import mindustry.content.StatusEffects;
+import mindustry.entities.abilities.Ability;
 import mindustry.game.EventType;
 import mindustry.game.Team;
 import mindustry.game.Teams;
@@ -63,9 +65,6 @@ public final class DoraliaSystem {
     public static Block resonanceTower;
 
     public static UnitType doraliaSeedUnit;
-    public static UnitType liliumUnit;
-    public static UnitType nelumboUnit;
-    public static UnitType lycorisUnit;
 
     public static StatusEffect assimStatus;
     public static StatusEffect resonancingStatus;
@@ -105,9 +104,6 @@ public final class DoraliaSystem {
         resonanceTower = Vars.content.block(DetunedStringMod.name("resonance"));
 
         doraliaSeedUnit = Vars.content.unit(DetunedStringMod.name("doralia-seed"));
-        liliumUnit = Vars.content.unit(DetunedStringMod.name("lilium"));
-        nelumboUnit = Vars.content.unit(DetunedStringMod.name("nelumbo"));
-        lycorisUnit = Vars.content.unit(DetunedStringMod.name("lycoris"));
 
         assimStatus = Vars.content.statusEffect(DetunedStringMod.name("assimtherizing"));
         resonancingStatus = Vars.content.statusEffect(DetunedStringMod.name("resonancing"));
@@ -162,10 +158,23 @@ public final class DoraliaSystem {
         return ore;
     }
 
-    public static boolean isCrystalMiner(UnitType type) {
+    public static boolean isImmuneToAssimilation(Unit u) {
         ensureResolved();
-        return type != null
-            && (type == liliumUnit || type == nelumboUnit || type == lycorisUnit);
+        return u == null || (assimStatus != null && u.isImmune(assimStatus));
+    }
+
+    public static DoraliaDissolveAbility findDissolveAbility(Unit u) {
+        if (u == null || u.type == null || u.type.abilities == null) return null;
+        for (Ability ab : u.type.abilities) {
+            if (ab instanceof DoraliaDissolveAbility d) {
+                return d;
+            }
+        }
+        return null;
+    }
+
+    public static boolean canDissolveDoralia(Unit u) {
+        return findDissolveAbility(u) != null;
     }
 
     public static void setOreSynced(Tile tile, Block ore) {
@@ -268,7 +277,7 @@ public final class DoraliaSystem {
         for (Unit u : Groups.unit) {
             if (u == null || u.dead || u.health <= 0f) continue;
             if (u.team == doraliaTeam) continue;
-            if (u.isPlayer() || isCrystalMiner(u.type)) continue;
+            if (u.isPlayer() || isImmuneToAssimilation(u)) continue;
             if (u.health <= u.maxHealth * 0.2f && u.hasEffect(assimStatus)) {
                 tmpUnits.add(u);
             }
@@ -490,7 +499,7 @@ public final class DoraliaSystem {
         tmpUnits.clear();
         for (Unit u : Groups.unit) {
             if (u == null || u.dead || u.health <= 0f) continue;
-            if (u.team == doraliaTeam || u.isPlayer() || isCrystalMiner(u.type)) continue;
+            if (u.team == doraliaTeam || u.isPlayer() || isImmuneToAssimilation(u)) continue;
             if (source.dst2(u) <= range2) {
                 tmpUnits.add(u);
             }

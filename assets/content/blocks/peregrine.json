@@ -1,6 +1,17 @@
 {
   "alwaysUnlocked": true,
   "type": "DetunedPeregrineTurret",
+  "interceptAmmo": "titanium",
+  "interceptScanInterval": 3,
+  "interceptTargetNames": [
+    "scathe-missile",
+    "scathe-missile-phase",
+    "scathe-missile-surge",
+    "detuned-string-meridian-missile-oblivion",
+    "detuned-string-peregrine-missile-requiem",
+    "detuned-string-peregrine-missile-photolysis",
+    "detuned-string-peregrine-missile-fractal"
+  ],
   "category": "turret",
   "databaseTag": "turret",
   "buildVisibility": "shown",

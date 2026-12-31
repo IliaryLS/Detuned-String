@@ -1,50 +1,24 @@
 package detunedstring;
 
-import arc.Core;
-import arc.Events;
-import arc.Settings;
-import arc.files.Fi;
-import arc.graphics.g2d.TextureAtlas;
-import arc.graphics.g2d.TextureRegion;
-import arc.mock.MockApplication;
-import arc.mock.MockFiles;
-import arc.util.Time;
 import mindustry.Vars;
-import mindustry.ai.BlockIndexer;
-import mindustry.ai.ControlPathfinder;
-import mindustry.ai.Pathfinder;
 import mindustry.content.Blocks;
 import mindustry.content.UnitTypes;
-import mindustry.core.ContentLoader;
-import mindustry.core.FileTree;
-import mindustry.core.GameState;
-import mindustry.core.World;
-import mindustry.entities.EntityCollisions;
-import mindustry.game.EventType;
 import mindustry.game.Team;
-import mindustry.game.Teams;
 import mindustry.gen.Building;
-import mindustry.gen.Groups;
 import mindustry.gen.Unit;
-import mindustry.graphics.CacheLayer;
-import mindustry.logic.GlobalVars;
 import mindustry.mod.Mods;
-import mindustry.net.Net;
 import mindustry.type.StatusEffect;
 import mindustry.type.UnitType;
 import mindustry.world.Block;
 import mindustry.world.Tile;
-import mindustry.world.Tiles;
 import mindustry.world.blocks.environment.Floor;
 
 import java.io.File;
 import java.lang.reflect.Method;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 
 /**
  * Headless Mindustry v160.8 behavioral test suite for native Java Doralia Tiberium
- * Ecology & Mining (replacing doralia-ecology-wp.mlog & doralia-mining-wp.mlog).
+ * Ecology & Mining (attribute-driven assimilation immunity & hover dissolve).
  */
 public class DoraliaBehaviorTest {
     private static Block activatedDoralia;
@@ -55,6 +29,7 @@ public class DoraliaBehaviorTest {
     private static Block resonanceTower;
     private static UnitType doraliaSeed;
     private static UnitType lilium;
+    private static UnitType resonanceCrystal;
     private static StatusEffect assimStatus;
     private static StatusEffect dwellStatus;
 
@@ -62,6 +37,7 @@ public class DoraliaBehaviorTest {
     private static Method stepGlobalAssimMethod;
     private static Method strikeBuildingMethod;
     private static Method clearAllMethod;
+    private static Method canDissolveMethod;
     private static Method stepMinersMethod;
     private static Method tryRegrowTileMethod;
 
@@ -69,66 +45,7 @@ public class DoraliaBehaviorTest {
         if (args.length < 1) {
             throw new IllegalArgumentException("Usage: DoraliaBehaviorTest <path-to-DetunedString.jar>");
         }
-        File jarFile = new File(args[0]);
-        File tempData = new File(jarFile.getParentFile(), "headless-doralia-test-data");
-        File modsDir = new File(tempData, "mods");
-        if (modsDir.exists()) {
-            File[] existing = modsDir.listFiles();
-            if (existing != null) {
-                for (File f : existing) {
-                    if (f.isFile()) f.delete();
-                }
-            }
-        }
-        modsDir.mkdirs();
-        Files.copy(jarFile.toPath(), new File(modsDir, jarFile.getName()).toPath(), StandardCopyOption.REPLACE_EXISTING);
-
-        Core.app = new MockApplication();
-        Core.audio = new arc.audio.Audio() {
-            @Override
-            public void initialize() {}
-        };
-        Core.files = new MockFiles();
-        Core.settings = new Settings();
-        Core.settings.setDataDirectory(new Fi(tempData));
-        Core.atlas = new TextureAtlas() {
-            @Override
-            public AtlasRegion find(String name) {
-                AtlasRegion r = new AtlasRegion();
-                r.name = name;
-                return r;
-            }
-            @Override
-            public TextureRegion find(String name, TextureRegion def) {
-                return find(name);
-            }
-        };
-
-        Vars.headless = true;
-        Vars.net = new Net(null);
-        Vars.state = new GameState();
-        Vars.world = new World();
-        Vars.tree = new FileTree();
-        Vars.dataDirectory = new Fi(tempData);
-        Vars.modDirectory = new Fi(modsDir);
-        Vars.content = new ContentLoader();
-        Vars.mods = new Mods();
-        Vars.logicVars = new GlobalVars();
-        Vars.collisions = new EntityCollisions();
-        Vars.indexer = new BlockIndexer();
-        Vars.pathfinder = new Pathfinder();
-        Vars.controlPath = new ControlPathfinder();
-        Groups.init();
-        CacheLayer.init();
-
-        Vars.mods.load();
-        Vars.content.createBaseContent();
-        Vars.content.createModContent();
-        Vars.content.init();
-        Events.fire(new EventType.ContentInitEvent());
-
-        Mods.LoadedMod loaded = Vars.mods.locateMod(DetunedStringMod.MOD_NAME);
-        assertTrue(loaded != null && !loaded.hasContentErrors(), "Mod must load with 0 content errors");
+        Mods.LoadedMod loaded = HeadlessTestEnv.bootstrap(new File(args[0]), "headless-doralia-test-data");
 
         activatedDoralia = Vars.content.block("detuned-string-activated-doralia");
         oreDoralia = Vars.content.block("detuned-string-ore-doralia");
@@ -138,6 +55,7 @@ public class DoraliaBehaviorTest {
         resonanceTower = Vars.content.block("detuned-string-resonance");
         doraliaSeed = Vars.content.unit("detuned-string-doralia-seed");
         lilium = Vars.content.unit("detuned-string-lilium");
+        resonanceCrystal = Vars.content.unit("detuned-string-resonance-crystal");
         assimStatus = Vars.content.statusEffect("detuned-string-assimtherizing");
         dwellStatus = Vars.content.statusEffect("detuned-string-lilium-dwell");
 
@@ -148,14 +66,15 @@ public class DoraliaBehaviorTest {
         stepGlobalAssimMethod = sysClass.getMethod("stepGlobalUnitAssimilation");
         strikeBuildingMethod = sysClass.getMethod("strikeBuilding", Building.class, Building.class, boolean.class);
         clearAllMethod = sysClass.getMethod("clearAll");
+        canDissolveMethod = sysClass.getMethod("canDissolveDoralia", Unit.class);
         stepMinersMethod = mineClass.getMethod("stepMiners", boolean.class);
         tryRegrowTileMethod = mineClass.getMethod("tryRegrowTile", Tile.class);
 
         test1SeedHarvester();
-        test2GlobalUnitAssimilationAndMinerExemption();
+        test2GlobalUnitAssimilationAndImmunityAttribute();
         test3BuildingAssimilationAndProtections();
         test4MiningDepletionLadder();
-        test5HoverDissolve();
+        test5HoverDissolveAttribute();
         test6OreRegrowthAndMinerProtection();
 
         System.out.println("ALL 6 DORALIA BEHAVIORAL TESTS PASSED!");
@@ -163,19 +82,7 @@ public class DoraliaBehaviorTest {
 
     private static void resetWorld() throws Exception {
         clearAllMethod.invoke(null);
-        Groups.clear();
-        Vars.state.teams = new Teams();
-        Vars.state.rules.unitCap = 32;
-        Time.delta = 1f;
-        int w = 32, h = 32;
-        Vars.world.tiles = new Tiles(w, h);
-        for (int x = 0; x < w; x++) {
-            for (int y = 0; y < h; y++) {
-                Vars.world.tiles.set(x, y, new Tile(x, y, Blocks.stone, Blocks.air, Blocks.air));
-            }
-        }
-        Events.fire(new EventType.WorldLoadEvent());
-        Vars.state.set(GameState.State.playing);
+        HeadlessTestEnv.resetWorld(32, 32);
     }
 
     private static Building place(Block block, int x, int y, Team team) {
@@ -215,7 +122,7 @@ public class DoraliaBehaviorTest {
         System.out.println("[PASS] Test 1: Seed Harvester plants 5-tile cross skipping deepwater + 1 node");
     }
 
-    private static void test2GlobalUnitAssimilationAndMinerExemption() throws Exception {
+    private static void test2GlobalUnitAssimilationAndImmunityAttribute() throws Exception {
         resetWorld();
         Unit victim = UnitTypes.dagger.create(Team.sharded);
         victim.set(10 * Vars.tilesize, 10 * Vars.tilesize);
@@ -223,20 +130,27 @@ public class DoraliaBehaviorTest {
         victim.apply(assimStatus, 600f);
         victim.add();
 
+        // Any unit declaring immunities containing assimtherizing is automatically exempt
         Unit miner = lilium.create(Team.sharded);
         miner.set(12 * Vars.tilesize, 10 * Vars.tilesize);
         miner.health = miner.maxHealth * 0.15f;
         miner.apply(assimStatus, 600f);
         miner.add();
 
+        Unit crystal = resonanceCrystal.create(Team.sharded);
+        crystal.set(14 * Vars.tilesize, 10 * Vars.tilesize);
+        crystal.health = crystal.maxHealth * 0.15f;
+        crystal.apply(assimStatus, 600f);
+        crystal.add();
+
         int converted = (int) stepGlobalAssimMethod.invoke(null);
-        assertEq(converted, 1, "T2: only 1 non-miner unit should convert");
+        assertEq(converted, 1, "T2: only 1 non-immune unit should convert");
         assertTrue(victim.team == Team.green, "T2: low-HP afflicted dagger must convert to Team.green");
         assertTrue(Math.abs(victim.health - victim.maxHealth * 0.5f) < 1f, "T2: converted HP must be 50%");
-        // unapply() removes the StatusEntry immediately; applied Bits cache refreshes on Unit.update()
         assertTrue(victim.getDuration(assimStatus) == 0f, "T2: assimtherizing must be cleared after conversion");
-        assertTrue(miner.team == Team.sharded, "T2: crystal miner lilium must be exempt from assimilation");
-        System.out.println("[PASS] Test 2: Global unit assimilation converts dagger and exempts crystal miner");
+        assertTrue(miner.team == Team.sharded, "T2: lilium (immunities includes assimtherizing) must be exempt");
+        assertTrue(crystal.team == Team.sharded, "T2: resonance-crystal (immunities includes assimtherizing) must be exempt");
+        System.out.println("[PASS] Test 2: Attribute-driven assimilation immunity (lilium & resonance-crystal exempt)");
     }
 
     private static void test3BuildingAssimilationAndProtections() throws Exception {
@@ -281,13 +195,20 @@ public class DoraliaBehaviorTest {
         System.out.println("[PASS] Test 4: Mining depletion ladder (cluster -> normal -> poor -> trace -> air)");
     }
 
-    private static void test5HoverDissolve() throws Exception {
+    private static void test5HoverDissolveAttribute() throws Exception {
         resetWorld();
         Building crystal = place(activatedDoralia, 10, 10, Team.green);
         Unit miner = lilium.create(Team.sharded);
         miner.set(12 * Vars.tilesize, 10 * Vars.tilesize); // 2 tiles away (within 5)
         miner.vel.setZero();
         miner.add();
+
+        Unit dagger = UnitTypes.dagger.create(Team.sharded);
+        dagger.set(11 * Vars.tilesize, 10 * Vars.tilesize);
+        dagger.add();
+
+        assertTrue((boolean) canDissolveMethod.invoke(null, miner), "T5: lilium must expose DoraliaDissolveAbility");
+        assertTrue(!(boolean) canDissolveMethod.invoke(null, dagger), "T5: dagger must NOT have DoraliaDissolveAbility");
 
         // First observation: marks dwell status, does NOT dissolve yet
         stepMinersMethod.invoke(null, true);
@@ -298,7 +219,7 @@ public class DoraliaBehaviorTest {
         stepMinersMethod.invoke(null, true);
         assertTrue(Vars.world.tile(10, 10).block() == Blocks.air, "T5: 2nd hover step must dissolve crystal block");
         assertTrue(Vars.world.tile(10, 10).overlay() == oreDoralia, "T5: dissolved crystal must leave ore-doralia");
-        System.out.println("[PASS] Test 5: Hover dissolve (2-observation dwell -> air + ore-doralia)");
+        System.out.println("[PASS] Test 5: DoraliaDissolveAbility hover dissolve");
     }
 
     private static void test6OreRegrowthAndMinerProtection() throws Exception {

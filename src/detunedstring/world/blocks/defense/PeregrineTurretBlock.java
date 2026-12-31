@@ -1,80 +1,98 @@
 package detunedstring.world.blocks.defense;
 
 import arc.struct.ObjectSet;
+import arc.struct.Seq;
 import detunedstring.DetunedStringMod;
 import mindustry.Vars;
 import mindustry.content.Items;
 import mindustry.entities.bullet.BulletType;
 import mindustry.gen.Groups;
 import mindustry.gen.Unit;
+import mindustry.type.Item;
 import mindustry.type.UnitType;
 import mindustry.world.blocks.defense.turrets.ItemTurret;
 
 /**
  * Native Java turret subclass for Peregrine Counterpoint Anti-Missile interception
  * (replacing scathe-antimissile-wp.mlog v2.8).
- * When loaded with titanium (counterpoint interceptor ammo), natively locks onto
- * incoming enemy strategic missiles at 20 Hz without world-processor control claims.
+ * Ammo type, scan cadence, and intercept target list are configurable from JSON,
+ * and any DetunedUnitType with interceptableMissile=true is automatically included.
  */
 public class PeregrineTurretBlock extends ItemTurret {
-    private static final float INTERCEPT_SCAN_INTERVAL = 3f; // 20 Hz
+    public Item interceptAmmo = Items.titanium;
+    public float interceptScanInterval = 3f; // 20 Hz default
+    public Seq<String> interceptTargetNames = new Seq<>();
+    public final ObjectSet<UnitType> interceptTargets = new ObjectSet<>();
 
-    private static final ObjectSet<UnitType> interceptableMissiles = new ObjectSet<>();
-    private static boolean missilesResolved = false;
+    private boolean targetsResolved = false;
 
     public PeregrineTurretBlock(String name) {
         super(name);
     }
 
-    public static void resolveMissiles() {
-        interceptableMissiles.clear();
+    @Override
+    public void init() {
+        super.init();
+        resolveInterceptTargets();
+    }
+
+    public void resolveInterceptTargets() {
+        interceptTargets.clear();
         if (Vars.content == null) return;
 
-        addIfPresent("scathe-missile");
-        addIfPresent("scathe-missile-phase");
-        addIfPresent("scathe-missile-surge");
-        addIfPresent(DetunedStringMod.name("meridian-missile-oblivion"));
-        addIfPresent(DetunedStringMod.name("peregrine-missile-requiem"));
-        addIfPresent(DetunedStringMod.name("peregrine-missile-photolysis"));
-        addIfPresent(DetunedStringMod.name("peregrine-missile-fractal"));
-        missilesResolved = true;
+        for (String name : interceptTargetNames) {
+            addTargetByName(name);
+        }
+
+        // Fallback defaults if a turret instance didn't configure interceptTargetNames
+        if (interceptTargets.isEmpty()) {
+            addTargetByName("scathe-missile");
+            addTargetByName("scathe-missile-phase");
+            addTargetByName("scathe-missile-surge");
+            addTargetByName(DetunedStringMod.name("meridian-missile-oblivion"));
+            addTargetByName(DetunedStringMod.name("peregrine-missile-requiem"));
+            addTargetByName(DetunedStringMod.name("peregrine-missile-photolysis"));
+            addTargetByName(DetunedStringMod.name("peregrine-missile-fractal"));
+        }
+        targetsResolved = true;
     }
 
-    private static void addIfPresent(String name) {
+    private void addTargetByName(String name) {
+        if (name == null || name.isEmpty() || Vars.content == null) return;
         UnitType u = Vars.content.unit(name);
         if (u != null) {
-            interceptableMissiles.add(u);
+            interceptTargets.add(u);
         }
     }
 
-    public static boolean isInterceptableMissile(UnitType type) {
+    public boolean isInterceptable(UnitType type) {
         if (type == null) return false;
-        if (!missilesResolved && Vars.content != null) {
-            resolveMissiles();
+        if (!targetsResolved && Vars.content != null) {
+            resolveInterceptTargets();
         }
-        return interceptableMissiles.contains(type);
+        return interceptTargets.contains(type);
     }
 
-    public static int interceptableCount() {
-        if (!missilesResolved && Vars.content != null) {
-            resolveMissiles();
+    public int interceptableCount() {
+        if (!targetsResolved && Vars.content != null) {
+            resolveInterceptTargets();
         }
-        return interceptableMissiles.size;
+        return interceptTargets.size;
     }
 
     public class PeregrineTurretBuild extends ItemTurretBuild {
         private float interceptScanTimer = 0f;
 
         public boolean isCounterpointLoaded() {
-            BulletType titaniumAmmo = ammoTypes.get(Items.titanium);
-            return hasAmmo() && titaniumAmmo != null && peekAmmo() == titaniumAmmo;
+            BulletType ammoType = interceptAmmo != null ? ammoTypes.get(interceptAmmo) : null;
+            return hasAmmo() && ammoType != null && peekAmmo() == ammoType;
         }
 
         @Override
         public void updateTile() {
             if (!controlled() && !logicControlled() && isCounterpointLoaded() && target == null) {
                 interceptScanTimer += delta();
-                if (interceptScanTimer >= INTERCEPT_SCAN_INTERVAL) {
+                if (interceptScanTimer >= interceptScanInterval) {
                     interceptScanTimer = 0f;
                     findTarget();
                 }
@@ -91,7 +109,7 @@ public class PeregrineTurretBlock extends ItemTurret {
                 if (Groups.unit != null) {
                     for (Unit u : Groups.unit) {
                         if (u == null || u.dead || !u.isAdded() || u.health <= 0f) continue;
-                        if (u.team == team || !isInterceptableMissile(u.type)) continue;
+                        if (u.team == team || !isInterceptable(u.type)) continue;
                         float d2 = dst2(u);
                         if (d2 <= bestD2) {
                             bestD2 = d2;
@@ -107,7 +125,7 @@ public class PeregrineTurretBlock extends ItemTurret {
 
         @Override
         public boolean validateTarget() {
-            if (target instanceof Unit u && isInterceptableMissile(u.type)) {
+            if (target instanceof Unit u && isInterceptable(u.type)) {
                 return isCounterpointLoaded()
                     && !u.dead
                     && u.isAdded()

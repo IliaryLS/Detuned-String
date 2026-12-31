@@ -120,6 +120,9 @@
       "unit": "detuned-string-bulbil",
       "spawnTime": 1800,
       "spawnY": -27
+    },
+    {
+      "type": "DoraliaDissolveAbility"
     }
   ],
   "healColor": "f57b77ff",

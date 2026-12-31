@@ -1,6 +1,7 @@
 package detunedstring.world.doralia;
 
 import arc.math.Mathf;
+import detunedstring.entities.abilities.DoraliaDissolveAbility;
 import detunedstring.graphics.DoraliaFx;
 import mindustry.Vars;
 import mindustry.content.Blocks;
@@ -55,9 +56,8 @@ public final class DoraliaMiningSystem {
         for (Unit u : Groups.unit) {
             if (u == null || u.dead || u.health <= 0f) continue;
             if (u.team == DoraliaSystem.doraliaTeam) continue;
-            if (!DoraliaSystem.isCrystalMiner(u.type)) continue;
 
-            // Mining depletion
+            // Mining depletion (applies to any non-doraliaTeam unit mining Doralia ore)
             if (u.mining() && u.mineTile() != null) {
                 Tile mt = u.mineTile();
                 if (mt.block() == Blocks.air && DoraliaSystem.isDoraliaOre(mt.overlay())) {
@@ -67,10 +67,11 @@ public final class DoraliaMiningSystem {
                 }
             }
 
-            // Hover dissolve (stationary crystal miner within 5 tiles of activated-doralia)
-            if (DoraliaSystem.liliumDwellStatus != null) {
-                if (u.vel.len() <= SETTLE_SPEED) {
-                    Building crystal = findNearestCrystal(u.x, u.y, DISSOLVE_RANGE_WORLD);
+            // Hover dissolve (applies to units carrying DoraliaDissolveAbility)
+            DoraliaDissolveAbility dissolve = DoraliaSystem.findDissolveAbility(u);
+            if (DoraliaSystem.liliumDwellStatus != null && dissolve != null) {
+                if (u.vel.len() <= dissolve.settleSpeed) {
+                    Building crystal = findNearestCrystal(u.x, u.y, dissolve.range);
                     if (crystal != null) {
                         boolean wasDwelling = u.hasEffect(DoraliaSystem.liliumDwellStatus);
                         u.apply(DoraliaSystem.liliumDwellStatus, 54f);

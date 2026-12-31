@@ -48,9 +48,9 @@ public final class McvSystem {
     private static final Rect tmpRect = new Rect();
     private static final boolean[] tmpBlocked = new boolean[1];
 
-    private static UnitType alephUnit;
-    private static UnitType betUnit;
-    private static UnitType gimelUnit;
+    private static final ObjectMap<Block, UnitType> coreToUnit = new ObjectMap<>();
+    private static final ObjectMap<UnitType, Block> unitToCore = new ObjectMap<>();
+    private static boolean defaultsRegistered = false;
     private static float refillAccum = 0f;
     private static boolean eventsRegistered = false;
 
@@ -78,13 +78,20 @@ public final class McvSystem {
 
     public static void resolveUnits() {
         if (Vars.content == null) return;
-        alephUnit = Vars.content.unit(DetunedStringMod.name("aleph"));
-        betUnit = Vars.content.unit(DetunedStringMod.name("bet"));
-        gimelUnit = Vars.content.unit(DetunedStringMod.name("gimel"));
+        registerPair(Blocks.coreShard, Vars.content.unit(DetunedStringMod.name("aleph")));
+        registerPair(Blocks.coreFoundation, Vars.content.unit(DetunedStringMod.name("bet")));
+        registerPair(Blocks.coreNucleus, Vars.content.unit(DetunedStringMod.name("gimel")));
+        defaultsRegistered = !coreToUnit.isEmpty();
+    }
+
+    public static void registerPair(Block core, UnitType unit) {
+        if (core == null || unit == null) return;
+        coreToUnit.put(core, unit);
+        unitToCore.put(unit, core);
     }
 
     private static void ensureResolved() {
-        if ((alephUnit == null || betUnit == null || gimelUnit == null) && Vars.content != null) {
+        if (!defaultsRegistered && Vars.content != null) {
             resolveUnits();
         }
     }
@@ -105,19 +112,12 @@ public final class McvSystem {
 
     public static UnitType unitForCore(Block coreBlock) {
         ensureResolved();
-        if (coreBlock == Blocks.coreShard) return alephUnit;
-        if (coreBlock == Blocks.coreFoundation) return betUnit;
-        if (coreBlock == Blocks.coreNucleus) return gimelUnit;
-        return null;
+        return coreBlock != null ? coreToUnit.get(coreBlock) : null;
     }
 
     public static Block coreForUnit(UnitType unitType) {
         ensureResolved();
-        if (unitType == null) return null;
-        if (unitType == alephUnit) return Blocks.coreShard;
-        if (unitType == betUnit) return Blocks.coreFoundation;
-        if (unitType == gimelUnit) return Blocks.coreNucleus;
-        return null;
+        return unitType != null ? unitToCore.get(unitType) : null;
     }
 
     public static boolean isMcv(UnitType unitType) {

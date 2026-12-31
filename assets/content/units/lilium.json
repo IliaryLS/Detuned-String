@@ -85,6 +85,9 @@
     {
       "type": "RegenAbility",
       "amount": 0.2
+    },
+    {
+      "type": "DoraliaDissolveAbility"
     }
   ],
   "healColor": "ffed9eff",
