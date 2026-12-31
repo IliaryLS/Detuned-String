@@ -1,0 +1,170 @@
+package detunedstring;
+
+import arc.math.Mathf;
+import arc.math.geom.Vec3;
+import mindustry.Vars;
+import mindustry.mod.Mods;
+import mindustry.type.Planet;
+
+import java.io.File;
+import java.lang.reflect.Method;
+
+/**
+ * Headless Mindustry v160.8 behavioral test suite for the Age of Tides binary star system,
+ * three-tier shattered SkyRingMesh geometry, and ~88% ocean TideworldPlanetGenerator.
+ */
+public class TidalSystemBehaviorTest {
+    private static Mods.LoadedMod loaded;
+
+    public static void main(String[] args) throws Exception {
+        if (args.length < 1) {
+            throw new IllegalArgumentException("Usage: TidalSystemBehaviorTest <path-to-DetunedString.jar>");
+        }
+        loaded = HeadlessTestEnv.bootstrap(new File(args[0]), "headless-tidal-system-test-data");
+
+        test1PlanetsRegisteredAndSolarSystemRoot();
+        test2OrbitalRatiosMatchAgeOfTidesBaseline();
+        test3SkyRingGeometryValidWithFractureGaps();
+        test4TideworldGeneratorOceanCoverage();
+
+        System.out.println("ALL 4 TIDAL SYSTEM BEHAVIORAL TESTS PASSED!");
+    }
+
+    private static Planet findPlanet(String baseName) {
+        Planet p = Vars.content.planet("detuned-string-" + baseName);
+        if (p == null) {
+            p = Vars.content.planet(baseName);
+        }
+        return p;
+    }
+
+    private static void test1PlanetsRegisteredAndSolarSystemRoot() {
+        Planet bary = findPlanet("tidal-barycenter");
+        Planet yaoyang = findPlanet("yaoyang");
+        Planet chaoyang = findPlanet("chaoyang");
+        Planet tideworld = findPlanet("tideworld");
+        Planet tideMoon = findPlanet("tide-moon");
+        Planet frostMoon = findPlanet("frost-moon");
+
+        assertTrue(bary != null, "T1: tidal-barycenter missing");
+        assertTrue(yaoyang != null, "T1: yaoyang missing");
+        assertTrue(chaoyang != null, "T1: chaoyang missing");
+        assertTrue(tideworld != null, "T1: tideworld missing");
+        assertTrue(tideMoon != null, "T1: tide-moon missing");
+        assertTrue(frostMoon != null, "T1: frost-moon missing");
+
+        assertTrue(bary.visible, "T1: barycenter must be visible=true so PlanetRenderer traverses children");
+        assertTrue(!bary.accessible, "T1: barycenter must not be accessible");
+        assertTrue(!bary.drawOrbit, "T1: barycenter must not draw an orbit");
+
+        assertTrue(yaoyang.solarSystem == bary, "T1: yaoyang solarSystem must be barycenter");
+        assertTrue(chaoyang.solarSystem == bary, "T1: chaoyang solarSystem must be barycenter");
+        assertTrue(tideworld.solarSystem == bary, "T1: tideworld solarSystem must be barycenter");
+        assertTrue(tideMoon.parent == tideworld, "T1: tide-moon parent must be tideworld");
+        assertTrue(frostMoon.parent == tideworld, "T1: frost-moon parent must be tideworld");
+        assertTrue(tideworld.clipRadius >= 2.0f, "T1: tideworld clipRadius must fit broken ring (got " + tideworld.clipRadius + ")");
+        assertTrue(tideworld.accessible, "T1: tideworld must be accessible");
+
+        System.out.println("[PASS] Test 1: All 6 celestial bodies registered with valid barycenter hierarchy");
+    }
+
+    private static void test2OrbitalRatiosMatchAgeOfTidesBaseline() {
+        Planet yaoyang = findPlanet("yaoyang");
+        Planet chaoyang = findPlanet("chaoyang");
+        Planet tideworld = findPlanet("tideworld");
+        Planet tideMoon = findPlanet("tide-moon");
+        Planet frostMoon = findPlanet("frost-moon");
+
+        assertNear(yaoyang.orbitTime, chaoyang.orbitTime, 0.01f, "T2: binary stars must share mutual orbit period");
+        float offsetDiff = Math.abs(Mathf.mod(chaoyang.orbitOffset - yaoyang.orbitOffset, 360f));
+        assertNear(offsetDiff, 180f, 0.1f, "T2: binary stars must be 180 degrees opposite");
+        assertNear(yaoyang.orbitRadius / chaoyang.orbitRadius, 0.8f, 0.01f, "T2: star orbit radius ratio must match inverse mass ratio (4:5 = 0.8)");
+        assertNear(tideworld.orbitTime / yaoyang.orbitTime, 7.65f, 0.05f, "T2: tideworld period / binary period must be ~7.65");
+        assertNear(frostMoon.orbitRadius / tideMoon.orbitRadius, 1.83f, 0.02f, "T2: moon radius ratio must be ~1.83");
+        assertNear(frostMoon.orbitTime / tideMoon.orbitTime, 2.49f, 0.02f, "T2: moon period ratio must be ~2.49");
+
+        System.out.println("[PASS] Test 2: Binary star, P-type planet, and twin moon orbital ratios match baseline");
+    }
+
+    private static void test3SkyRingGeometryValidWithFractureGaps() throws Exception {
+        Class<?> ringClass = loaded.loader.loadClass("detunedstring.graphics.g3d.SkyRingMesh");
+        int floatsPerVertex = ringClass.getField("FLOATS_PER_VERTEX").getInt(null);
+        int floatsPerTri = ringClass.getField("FLOATS_PER_TRIANGLE").getInt(null);
+        Method build = ringClass.getMethod("buildGeometry", float.class);
+        Method isGap = ringClass.getMethod("isGap", float.class, int.class);
+
+        float[] verts = (float[]) build.invoke(null, 1.0f);
+        assertTrue(verts != null && verts.length > 0, "T3: SkyRingMesh geometry must be non-empty");
+        assertTrue(verts.length % floatsPerTri == 0, "T3: buffer length must be a multiple of triangle stride (" + floatsPerTri + ")");
+
+        float minR = Float.MAX_VALUE;
+        float maxR = 0f;
+        int vertCount = verts.length / floatsPerVertex;
+        for (int i = 0; i < vertCount; i++) {
+            int base = i * floatsPerVertex;
+            float x = verts[base];
+            float y = verts[base + 1];
+            float z = verts[base + 2];
+            float nx = verts[base + 3];
+            float ny = verts[base + 4];
+            float nz = verts[base + 5];
+            assertTrue(Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(z), "T3: non-finite vertex position");
+            assertTrue(Float.isFinite(nx) && Float.isFinite(ny) && Float.isFinite(nz), "T3: non-finite vertex normal");
+            float rad = Mathf.sqrt(x * x + z * z);
+            if (rad < minR) minR = rad;
+            if (rad > maxR) maxR = rad;
+        }
+        assertTrue(minR >= 1.25f && maxR <= 1.65f,
+            "T3: ring radial bounds must stay inside [1.25, 1.65], got [" + minR + ", " + maxR + "]");
+
+        // Verify staggered fracture gaps exist on all 3 tiers
+        int gapCount = 0;
+        for (int tier = 0; tier < 3; tier++) {
+            for (int deg = 0; deg < 360; deg += 5) {
+                if ((boolean) isGap.invoke(null, (float) deg, tier)) {
+                    gapCount++;
+                }
+            }
+        }
+        assertTrue(gapCount > 20 && gapCount < 120,
+            "T3: expected broken fracture gaps across 3 tiers (got " + gapCount + " / 216 samples)");
+
+        System.out.printf("[PASS] Test 3: SkyRingMesh valid (%d verts, r=[%.3f, %.3f], gaps=%d/216)%n",
+            vertCount, minR, maxR, gapCount);
+    }
+
+    private static void test4TideworldGeneratorOceanCoverage() throws Exception {
+        Class<?> genClass = loaded.loader.loadClass("detunedstring.world.planet.TideworldPlanetGenerator");
+        Object gen = genClass.getConstructor().newInstance();
+        genClass.getField("seed").setInt(gen, 42);
+        Method isOcean = genClass.getMethod("isOcean", Vec3.class);
+
+        int samples = 2000;
+        int ocean = 0;
+        float goldenAngle = (float) (Math.PI * (3.0 - Math.sqrt(5.0)));
+        Vec3 v = new Vec3();
+        for (int i = 0; i < samples; i++) {
+            float y = 1f - (i / (float) (samples - 1)) * 2f;
+            float radius = Mathf.sqrt(Math.max(0f, 1f - y * y));
+            float theta = goldenAngle * i;
+            v.set(Mathf.cos(theta) * radius, y, Mathf.sin(theta) * radius);
+            if ((boolean) isOcean.invoke(gen, v)) {
+                ocean++;
+            }
+        }
+        float pct = (ocean * 100f) / samples;
+        assertTrue(pct >= 72f && pct <= 96f,
+            "T4: Tideworld ocean coverage should be high (~88%), got " + pct + "%");
+        System.out.printf("[PASS] Test 4: TideworldPlanetGenerator ocean coverage = %.1f%% (n=%d)%n", pct, samples);
+    }
+
+    private static void assertTrue(boolean cond, String msg) {
+        if (!cond) throw new AssertionError(msg);
+    }
+
+    private static void assertNear(float actual, float expected, float eps, String msg) {
+        if (Math.abs(actual - expected) > eps) {
+            throw new AssertionError(msg + " (expected " + expected + ", got " + actual + ")");
+        }
+    }
+}

@@ -4,6 +4,7 @@ import arc.Events;
 import arc.util.Log;
 import detunedstring.ai.DetunedMissileAI;
 import detunedstring.ai.McvDeployCommand;
+import detunedstring.content.DetunedPlanets;
 import detunedstring.core.VanillaPatchLoader;
 import detunedstring.entities.abilities.DoraliaDissolveAbility;
 import detunedstring.entities.abilities.MissileFuseAbility;
@@ -44,6 +45,7 @@ public class DetunedStringMod extends Mod {
     public void loadContent() {
         registerCustomClasses();
         McvDeployCommand.load();
+        DetunedPlanets.load();
         Log.info("[@] Registered native Java content classes and unit commands.", MOD_NAME);
     }
 
