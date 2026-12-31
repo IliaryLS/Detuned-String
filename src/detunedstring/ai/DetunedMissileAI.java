@@ -98,8 +98,9 @@ public class DetunedMissileAI extends MissileAI {
                     unit.x,
                     unit.y,
                     fuse.seekRange,
-                    u -> u.checkTarget(fuse.seekAir, fuse.seekGround),
-                    b -> fuse.seekGround
+                    u -> (!fuse.seekMissilesOnly || (u instanceof TimedKillc))
+                        && u.checkTarget(fuse.seekAir, fuse.seekGround),
+                    b -> !fuse.seekMissilesOnly && fuse.seekGround
                 );
             }
             if (isValidGuidedTarget(guidedTarget)) {

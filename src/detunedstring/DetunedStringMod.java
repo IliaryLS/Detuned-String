@@ -7,6 +7,8 @@ import detunedstring.ai.McvDeployCommand;
 import detunedstring.core.VanillaPatchLoader;
 import detunedstring.entities.abilities.DoraliaDissolveAbility;
 import detunedstring.entities.abilities.MissileFuseAbility;
+import detunedstring.entities.bullet.DetunedBulletType;
+import detunedstring.entities.bullet.DetunedExplosionBulletType;
 import detunedstring.entities.bullet.DetunedSpawnBulletType;
 import detunedstring.type.DetunedWeapon;
 import detunedstring.world.blocks.defense.PeregrineTurretBlock;
@@ -53,6 +55,8 @@ public class DetunedStringMod extends Mod {
         ClassMap.classes.put("DoraliaDissolveAbility", DoraliaDissolveAbility.class);
         ClassMap.classes.put("MissileFuseAbility", MissileFuseAbility.class);
         ClassMap.classes.put("DetunedMissileAI", DetunedMissileAI.class);
+        ClassMap.classes.put("DetunedBulletType", DetunedBulletType.class);
+        ClassMap.classes.put("DetunedExplosionBulletType", DetunedExplosionBulletType.class);
         ClassMap.classes.put("DetunedSpawnBulletType", DetunedSpawnBulletType.class);
         ClassMap.classes.put("DetunedWeapon", DetunedWeapon.class);
     }

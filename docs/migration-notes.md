@@ -104,3 +104,14 @@
     - **出井保险**：仅在服务端/单机且同时满足 `armTime` 与 `armDistance` 后解除保险。
   - `detunedstring.entities.bullet.DetunedSpawnBulletType`（继承 `BasicBulletType`）：生成 `spawnUnit` 时将发射瞬间的 `(aimX, aimY, target)` 直接传入 `DetunedMissileAI`，避免发射后移动鼠标导致落点漂移。
 - **验证覆盖**：`MissileFuseBehaviorTest`（`./gradlew.bat testMissileFuse`）覆盖全部 5 项无头行为测试（`ClassMap` 注册、定点引信锁点与飞越墙体起爆、出井保险拦截、过冲起爆、制导引信追踪移动目标起爆），并纳入 `./gradlew.bat checkMod` 一键回归（共 7 项任务、31 项行为测试全过）。
+
+### 已完成：弹体级静默反导（`disarmMissiles`）与普通子弹拦截
+
+- **核心组件**（已注册至 `ClassMap.classes`）：
+  - `detunedstring.entities.bullet.AntiMissileSupport`：提供静默解体（`Call.unitDespawn` / `remove()`，跳过 `destroy()`/`shootOnDeath` 避免空中核爆）及蓝白拦截特效；同步支持拦截普通可击中且可吸收（`hittable && absorbable`）的敌方子弹（`eb.absorb()` 或扣减伤害）。
+  - `detunedstring.entities.bullet.DetunedBulletType`（继承 `BasicBulletType`）与 `DetunedExplosionBulletType`（继承 `ExplosionBulletType`）：新增 JSON 属性 `disarmMissiles`、`interceptBullets`、`antiMissileDamageMultiplier`、`disarmRadius`、`bulletInterceptDamage`。
+  - `MissileFuseAbility` / `DetunedMissileAI` 新增 `seekMissilesOnly`：制导拦截弹仅追踪 `TimedKillc` 导弹单位。
+- **游隼对位拦截弹全链路升级**：
+  - `peregrine.json` 钛弹切换为 `DetunedSpawnBulletType`。
+  - `peregrine-missile-counterpoint.json` 移除旧 `ShieldArcAbility` 护盾顶导弹方案，改为 `DetunedMissileAI` + `MissileFuseAbility(mode="guided", seekMissilesOnly=true)` + `DetunedExplosionBulletType(disarmMissiles=true, interceptBullets=true, disarmRadius=40, antiMissileDamageMultiplier=250)`。
+- **验证覆盖**：`AntiMissileBehaviorTest` 扩充至 7 项测试（新增全链路配置校验、静默解除镇魂曲核爆与 `destroy()` 对照起爆、普通可吸收敌方子弹拦截与 `absorbable=false` 保护）；`./gradlew.bat clean checkMod` 全部 7 项任务、**34 项行为测试**通过。

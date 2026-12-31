@@ -28,6 +28,8 @@ public class MissileFuseAbility extends Ability {
     public boolean seekAir = true;
     /** Whether "guided" mode can lock onto ground targets/buildings. */
     public boolean seekGround = true;
+    /** When true, "guided" mode only locks onto TimedKillc missile units (ignoring normal units & buildings). */
+    public boolean seekMissilesOnly = false;
 
     public boolean isGuided() {
         return "guided".equalsIgnoreCase(mode);

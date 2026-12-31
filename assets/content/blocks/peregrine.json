@@ -94,7 +94,7 @@
       "reloadMultiplier": 25,
       "rangeChange": -120,
       "extraRangeMargin": 1080,
-      "type": "BasicBulletType"
+      "type": "DetunedSpawnBulletType"
     },
     "detuned-string-einsteinium": {
       "shootSound": "detuned-string-as-peregrine-eject",
