@@ -178,8 +178,17 @@ tasks.register('testHeatOverheat', JavaExec) {
     args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
 }
 
+tasks.register('testBuildingCommand', JavaExec) {
+    dependsOn tasks.named('jar'), tasks.named('compileTestJava')
+    group = 'verification'
+    description = 'Runs headless behavioral tests for RTS commandable Cores and Turrets'
+    classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
+    mainClass = 'detunedstring.BuildingCommandBehaviorTest'
+    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
+}
+
 tasks.register('checkMod') {
     group = 'verification'
     description = 'Runs mod verification and all headless behavioral test suites'
-    dependsOn 'verifyMod', 'testEntangle', 'testMcv', 'testDoralia', 'testAntiMissile', 'testNeutralDamage', 'testMissileFuse', 'testTidalSystem', 'testCampaignSectors', 'testHeatOverheat'
+    dependsOn 'verifyMod', 'testEntangle', 'testMcv', 'testDoralia', 'testAntiMissile', 'testNeutralDamage', 'testMissileFuse', 'testTidalSystem', 'testCampaignSectors', 'testHeatOverheat', 'testBuildingCommand'
 }

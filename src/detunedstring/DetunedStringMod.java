@@ -25,6 +25,7 @@ import detunedstring.world.blocks.entangle.EntangleNetwork;
 import detunedstring.world.blocks.entangle.EntangleVaultBlock;
 import detunedstring.world.blocks.entangle.OperatorSynthesizerBlock;
 import detunedstring.world.campaign.CampaignStorySystem;
+import detunedstring.world.command.BuildingCommandSystem;
 import detunedstring.world.doralia.DoraliaSystem;
 import detunedstring.world.blocks.heat.DetunedHeatReleaserBlock;
 import detunedstring.world.heat.OverheatSystem;
@@ -46,6 +47,7 @@ public class DetunedStringMod extends Mod {
         Events.on(EventType.ContentInitEvent.class, e -> {
             VanillaPatchLoader.applyBundledPatches();
             DetunedBlockOrder.apply();
+            BuildingCommandSystem.applyCommandable();
             DetunedTechTree.attach();
         });
         EntangleNetwork.registerEvents();
@@ -55,6 +57,7 @@ public class DetunedStringMod extends Mod {
         InterplanetaryWarpFx.registerEvents();
         OverheatSystem.registerEvents();
         McvDeployPlacement.registerEvents();
+        BuildingCommandSystem.registerEvents();
     }
 
     @Override

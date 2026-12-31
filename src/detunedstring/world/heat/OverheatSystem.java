@@ -150,7 +150,7 @@ public final class OverheatSystem {
             float dps = Math.max(4f, b.maxHealth * 0.03f) * Mathf.clamp(excess, 0.05f, 4f);
             b.damageContinuous(dps / 60f);
 
-            overheated.put(b.id, excess);
+            overheated.put(b.pos(), excess);
         }
     }
 
@@ -159,7 +159,7 @@ public final class OverheatSystem {
      */
     public static float getOverheatRatio(Building b) {
         if (b == null) return 0f;
-        return overheated.get(b.id, 0f);
+        return overheated.get(b.pos(), 0f);
     }
 
     public static boolean isOverheated(Building b) {
@@ -167,14 +167,14 @@ public final class OverheatSystem {
     }
 
     private static void drawOver() {
-        if (Vars.headless || overheated.isEmpty() || Groups.build == null) return;
+        if (Vars.headless || overheated.isEmpty() || Vars.world == null || Vars.world.tiles == null) return;
 
         float prevZ = Draw.z();
         Draw.z(Layer.blockOver + 0.35f);
         float pulse = 0.45f + 0.35f * Mathf.absin(Time.time, 4.5f, 1f);
 
         for (IntFloatMap.Entry entry : overheated.entries()) {
-            Building b = Groups.build.getByID(entry.key);
+            Building b = Vars.world.build(entry.key);
             if (b == null || b.dead() || !b.isValid()) continue;
 
             float excess = entry.value;
