@@ -2,9 +2,12 @@ package detunedstring;
 
 import arc.Events;
 import arc.util.Log;
+import detunedstring.ai.DetunedMissileAI;
 import detunedstring.ai.McvDeployCommand;
 import detunedstring.core.VanillaPatchLoader;
 import detunedstring.entities.abilities.DoraliaDissolveAbility;
+import detunedstring.entities.abilities.MissileFuseAbility;
+import detunedstring.entities.bullet.DetunedSpawnBulletType;
 import detunedstring.type.DetunedWeapon;
 import detunedstring.world.blocks.defense.PeregrineTurretBlock;
 import detunedstring.world.blocks.entangle.EntangleAnchorBlock;
@@ -48,6 +51,9 @@ public class DetunedStringMod extends Mod {
         ClassMap.classes.put("DetunedOperatorSynthesizer", OperatorSynthesizerBlock.class);
         ClassMap.classes.put("DetunedPeregrineTurret", PeregrineTurretBlock.class);
         ClassMap.classes.put("DoraliaDissolveAbility", DoraliaDissolveAbility.class);
+        ClassMap.classes.put("MissileFuseAbility", MissileFuseAbility.class);
+        ClassMap.classes.put("DetunedMissileAI", DetunedMissileAI.class);
+        ClassMap.classes.put("DetunedSpawnBulletType", DetunedSpawnBulletType.class);
         ClassMap.classes.put("DetunedWeapon", DetunedWeapon.class);
     }
 

@@ -93,3 +93,14 @@
   - `assets/content/units/peregrine-missile-requiem.json`（镇魂曲）Weapon #0
 - **验证覆盖**：`NeutralDamageBehaviorTest`（`./gradlew.bat testNeutralDamage`）覆盖全部 4 项无头行为测试（两枚核弹配置加载、镇魂曲中立伤害及子破片 Team 0 继承与友/敌建筑单位受损、寂灭中立伤害且 `unit.team` 始终保持不变、`neutralDamage=false` 保留友军免疫）。
 - **不迁移项**：`radiation-sickness-wp.mlog`（辐射病世处事件）按需求跳过迁移。
+
+### 已完成：导弹定点引信与制导引信组件
+
+- **核心组件**（已全部注册至 `ClassMap.classes`，可按需直接在导弹与发射井 JSON 中启用）：
+  - `detunedstring.entities.abilities.MissileFuseAbility`：声明式引信配置（`mode`: `"point"` 定点引信 / `"guided"` 制导引信；支持 `detonateRadius`、`armTime`、`armDistance`、`overshootFuse`、`impactFuse`、`seekRange`、`seekAir`、`seekGround`）。
+  - `detunedstring.ai.DetunedMissileAI`（继承 `MissileAI`）：
+    - **定点引信（`"point"`）**：锁定发射瞬间坐标（若非 `DetunedSpawnBulletType` 发射则首帧回退读取 `shooter.aimX/aimY`），无视 `impactFuse=false` 时的中间墙体，飞抵 `detonateRadius` 或过冲时触发 `unit.kill()` 引爆。
+    - **制导引信（`"guided"`）**：实时追踪目标（失效时在 `seekRange` 内重新搜敌，无目标时回退至 `shooter` 实时准星或锁定点），并在武装后进入 `detonateRadius` 或过冲时引爆。
+    - **出井保险**：仅在服务端/单机且同时满足 `armTime` 与 `armDistance` 后解除保险。
+  - `detunedstring.entities.bullet.DetunedSpawnBulletType`（继承 `BasicBulletType`）：生成 `spawnUnit` 时将发射瞬间的 `(aimX, aimY, target)` 直接传入 `DetunedMissileAI`，避免发射后移动鼠标导致落点漂移。
+- **验证覆盖**：`MissileFuseBehaviorTest`（`./gradlew.bat testMissileFuse`）覆盖全部 5 项无头行为测试（`ClassMap` 注册、定点引信锁点与飞越墙体起爆、出井保险拦截、过冲起爆、制导引信追踪移动目标起爆），并纳入 `./gradlew.bat checkMod` 一键回归（共 7 项任务、31 项行为测试全过）。
