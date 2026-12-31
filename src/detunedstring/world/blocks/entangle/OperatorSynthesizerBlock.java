@@ -27,7 +27,6 @@ import mindustry.logic.LWritable;
 import mindustry.type.Item;
 import mindustry.world.Block;
 import mindustry.world.blocks.logic.MemoryBlock;
-import mindustry.world.blocks.logic.MessageBlock;
 import mindustry.world.blocks.production.GenericCrafter;
 import mindustry.world.meta.Stat;
 
@@ -88,7 +87,7 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
                 table.left();
                 table.image(opItem.uiIcon).size(Vars.iconMed).padRight(5f);
                 table.add(Core.bundle.get("stat.detuned-string-operator-output",
-                    opItem.localizedName + " (ln(1+compute) / PoW +8)")).left().wrap().width(320f);
+                    opItem.localizedName + " (ln(1+compute) / PoW +8)")).left().wrap().width(380f);
             });
         }
     }
@@ -102,7 +101,6 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
         public int lastRawCompute = 0;
         public float visualWarmup = 0f;
         public float powFlash = 0f;
-        private int msgCounter = 0;
 
         private final LVar tmpAddr = new LVar("addr");
         private final LVar tmpVal = new LVar("val");
@@ -148,8 +146,6 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
             int rawCompute = 0;
             Building prevAdj = null;
             boolean powDone = false;
-            boolean updateMsg = (msgCounter % 40 == 0);
-            msgCounter++;
 
             for (int pi = 0; pi < 12; pi++) {
                 Building adj = Vars.world.build(sx + PERIM_DX[pi], sy + PERIM_DY[pi]);
@@ -162,16 +158,6 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
                 }
                 prevAdj = adj;
                 if (adj.team != team) continue;
-
-                if (adj instanceof MessageBlock.MessageBuild msgBuild) {
-                    if (updateMsg && msgBuild.message != null) {
-                        String guide = Core.bundle.get("dp.entangle.guide", "");
-                        if (!guide.isEmpty() && msgBuild.message.length() == 0) {
-                            msgBuild.message.append(guide);
-                        }
-                    }
-                    continue;
-                }
 
                 if (adj instanceof MemoryBlock.MemoryBuild cell) {
                     if (!powDone && ownsMemoryCell(cell, pi)) {
