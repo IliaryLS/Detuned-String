@@ -1,0 +1,78 @@
+package detunedstring.world.campaign;
+
+import arc.Events;
+import arc.util.Time;
+import detunedstring.content.DetunedSectors;
+import mindustry.Vars;
+import mindustry.game.EventType;
+import mindustry.gen.Call;
+import mindustry.type.Sector;
+import mindustry.type.SectorPreset;
+
+/**
+ * Native Java campaign briefing & narrative hook for the 4 Chorda story sectors.
+ * Delivers lightweight non-intrusive chapter introductions without heavy world-processor HUD logic.
+ */
+public final class CampaignStorySystem {
+    private CampaignStorySystem() {}
+
+    public static void registerEvents() {
+        Events.on(EventType.WorldLoadEvent.class, e -> {
+            if (!Vars.state.isCampaign()) return;
+            Sector sector = Vars.state.getSector();
+            if (sector == null || sector.preset == null) return;
+            String msg = introFor(sector.preset);
+            if (msg != null) {
+                Time.run(60f, () -> announce(msg));
+            }
+        });
+
+        Events.on(EventType.SectorCaptureEvent.class, e -> {
+            if (e.sector == null || e.sector.preset == null) return;
+            String msg = captureFor(e.sector.preset);
+            if (msg != null) {
+                announce(msg);
+            }
+        });
+    }
+
+    public static String introFor(SectorPreset preset) {
+        if (preset == DetunedSectors.brokenMoonIslands) {
+            return "[#7ad1f5]碎月群岛[] — 建立前沿核心，清理敌方据点以解锁克罗多星区航线。";
+        }
+        if (preset == DetunedSectors.afterTheEbb) {
+            return "[#7ad1f5]退潮以后[] — 潮水退去后的海湾哨站，熟悉热力、MCV 与海上工业体系。";
+        }
+        if (preset == DetunedSectors.eclipseShoal) {
+            return "[#4fb648]蚀月沙洲[] — 赤道沙洲出现多诺莉安失准晶簇，部署共振塔防止同化扩散。";
+        }
+        if (preset == DetunedSectors.everlastingCity) {
+            return "[#ffd27a]恒存城[] — 俯瞰天穹环断环遗迹的旧城海湾，揭开克罗多坠落与潮汐纪元的真相。";
+        }
+        return null;
+    }
+
+    public static String captureFor(SectorPreset preset) {
+        if (preset == DetunedSectors.brokenMoonIslands) {
+            return "[accent]碎月群岛已占领！[] 前往东侧退潮海湾「退潮以后」。";
+        }
+        if (preset == DetunedSectors.afterTheEbb) {
+            return "[accent]退潮以后已稳定！[] 航线已指向赤道「蚀月沙洲」。";
+        }
+        if (preset == DetunedSectors.eclipseShoal) {
+            return "[accent]蚀月沙洲已控制！[] 多诺莉安样本已归档，终站「恒存城」已解锁。";
+        }
+        if (preset == DetunedSectors.everlastingCity) {
+            return "[#ffd27a]恒存城信号已重启！[] 断环之上的失准弦仍在低鸣。";
+        }
+        return null;
+    }
+
+    private static void announce(String msg) {
+        if (Vars.net != null && Vars.net.server()) {
+            Call.announce(msg);
+        } else if (!Vars.headless && Vars.ui != null && Vars.ui.hudfrag != null) {
+            Vars.ui.hudfrag.showToast(msg);
+        }
+    }
+}

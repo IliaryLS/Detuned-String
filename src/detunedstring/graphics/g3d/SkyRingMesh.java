@@ -9,7 +9,7 @@ import arc.math.Rand;
 import arc.math.geom.Mat3D;
 import arc.math.geom.Vec3;
 import arc.struct.FloatSeq;
-import arc.util.Time;
+import detunedstring.world.planet.TidalEphemeris;
 import mindustry.graphics.Shaders;
 import mindustry.graphics.g3d.PlanetMesh;
 import mindustry.graphics.g3d.PlanetParams;
@@ -48,7 +48,6 @@ public class SkyRingMesh extends PlanetMesh {
 
     public float tiltX = 21f;
     public float tiltZ = 8f;
-    public float spinSpeed = 0.08f;
 
     public SkyRingMesh(Planet planet, Planet primaryStar, Planet secondaryStar) {
         super(planet, buildMesh(planet.radius), Shaders.planet);
@@ -306,8 +305,8 @@ public class SkyRingMesh extends PlanetMesh {
         } else {
             tmpLight.nor();
         }
-        // Account for ring tilt + slow orbital spin so PlanetShader shades faces accurately
-        float spin = Time.globalTime * spinSpeed;
+        // Account for ring tilt + epoch-synced orbital angle so PlanetShader shades faces accurately
+        float spin = TidalEphemeris.skyRingAngleDeg();
         tmpLight.rotate(Vec3.Y, -planet.getRotation() - spin);
         tmpLight.rotate(Vec3.Z, -tiltZ);
         tmpLight.rotate(Vec3.X, -tiltX);
@@ -326,7 +325,7 @@ public class SkyRingMesh extends PlanetMesh {
         ringTransform.set(transform);
         ringTransform.rotate(Vec3.X, tiltX);
         ringTransform.rotate(Vec3.Z, tiltZ);
-        ringTransform.rotate(Vec3.Y, Time.globalTime * spinSpeed);
+        ringTransform.rotate(Vec3.Y, TidalEphemeris.skyRingAngleDeg());
         super.render(params, projection, ringTransform);
     }
 }

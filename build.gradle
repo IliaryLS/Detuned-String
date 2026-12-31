@@ -151,8 +151,26 @@ tasks.register('testTidalSystem', JavaExec) {
     args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
 }
 
+tasks.register('migrateCampaignMaps', JavaExec) {
+    dependsOn tasks.named('jar'), tasks.named('compileTestJava')
+    group = 'tools'
+    description = 'Migrates the 4 AtomicStates campaign maps into clean assets/maps/*.msav files'
+    classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
+    mainClass = 'detunedstring.CampaignMapMigrator'
+    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath, file('assets/maps').absolutePath]
+}
+
+tasks.register('testCampaignSectors', JavaExec) {
+    dependsOn tasks.named('jar'), tasks.named('compileTestJava')
+    group = 'verification'
+    description = 'Runs headless behavioral tests for the 4 Chorda campaign SectorPresets and migrated .msav maps'
+    classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
+    mainClass = 'detunedstring.CampaignSectorBehaviorTest'
+    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
+}
+
 tasks.register('checkMod') {
     group = 'verification'
     description = 'Runs mod verification and all headless behavioral test suites'
-    dependsOn 'verifyMod', 'testEntangle', 'testMcv', 'testDoralia', 'testAntiMissile', 'testNeutralDamage', 'testMissileFuse', 'testTidalSystem'
+    dependsOn 'verifyMod', 'testEntangle', 'testMcv', 'testDoralia', 'testAntiMissile', 'testNeutralDamage', 'testMissileFuse', 'testTidalSystem', 'testCampaignSectors'
 }

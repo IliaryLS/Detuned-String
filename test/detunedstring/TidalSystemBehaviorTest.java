@@ -26,8 +26,9 @@ public class TidalSystemBehaviorTest {
         test2OrbitalRatiosMatchAgeOfTidesBaseline();
         test3SkyRingGeometryValidWithFractureGaps();
         test4TideworldGeneratorOceanCoverage();
+        test5TidalEphemerisEpochMath();
 
-        System.out.println("ALL 4 TIDAL SYSTEM BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 5 TIDAL SYSTEM BEHAVIORAL TESTS PASSED!");
     }
 
     private static Planet findPlanet(String baseName) {
@@ -168,6 +169,37 @@ public class TidalSystemBehaviorTest {
         assertTrue(maxElev > 1200f, "T4: expected continental highlands (> 1200m), got " + maxElev + "m");
         System.out.printf("[PASS] Test 4: AOT geology_v14 loaded (ocean=%.1f%%, elev=[%.0fm, %.0fm], n=%d)%n",
             pct, minElev, maxElev, samples);
+    }
+
+    private static void test5TidalEphemerisEpochMath() throws Exception {
+        Class<?> eph = loaded.loader.loadClass("detunedstring.world.planet.TidalEphemeris");
+        Method yaoyangDeg = eph.getMethod("yaoyangAngleDeg", double.class);
+        Method chaoyangDeg = eph.getMethod("chaoyangAngleDeg", double.class);
+        Method chordaDeg = eph.getMethod("chordaOrbitAngleDeg", double.class);
+        Method ringDeg = eph.getMethod("skyRingAngleDeg", double.class);
+        double chordaPeriod = eph.getField("CHORDA_ORBIT_PERIOD_DAYS").getDouble(null);
+        double binaryPeriod = eph.getField("BINARY_PERIOD_DAYS").getDouble(null);
+
+        double[] sampleDays = {0.0, 17.3, 123.456, 365.0, 1024.75};
+        for (double d : sampleDays) {
+            float ya = (float) yaoyangDeg.invoke(null, d);
+            float ch = (float) chaoyangDeg.invoke(null, d);
+            float diff = Math.abs(Mathf.mod(ch - ya, 360f));
+            assertNear(diff, 180f, 0.01f, "T5: binary stars must stay 180 deg opposite at day " + d);
+        }
+
+        // Exact period wrap checks
+        assertNear((float) yaoyangDeg.invoke(null, binaryPeriod), (float) yaoyangDeg.invoke(null, 0.0), 0.01f,
+            "T5: Yaoyang must wrap 360 deg after one binary period");
+        assertNear((float) chordaDeg.invoke(null, chordaPeriod * 0.25), 90f, 0.01f,
+            "T5: Chorda must advance 90 deg after 1/4 orbital period");
+        assertNear((float) chordaDeg.invoke(null, chordaPeriod), 0f, 0.01f,
+            "T5: Chorda must wrap to 0 deg after one full orbital period");
+        float r0 = (float) ringDeg.invoke(null, 0.0);
+        float r1 = (float) ringDeg.invoke(null, 0.05);
+        assertTrue(r0 != r1, "T5: Sky Ring epoch angle must advance smoothly");
+
+        System.out.println("[PASS] Test 5: TidalEphemeris deterministic real-clock epoch math verified");
     }
 
     private static void assertTrue(boolean cond, String msg) {

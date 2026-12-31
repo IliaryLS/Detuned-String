@@ -5,6 +5,7 @@ import arc.util.Log;
 import detunedstring.ai.DetunedMissileAI;
 import detunedstring.ai.McvDeployCommand;
 import detunedstring.content.DetunedPlanets;
+import detunedstring.content.DetunedSectors;
 import detunedstring.core.VanillaPatchLoader;
 import detunedstring.entities.abilities.DoraliaDissolveAbility;
 import detunedstring.entities.abilities.MissileFuseAbility;
@@ -17,6 +18,7 @@ import detunedstring.world.blocks.entangle.EntangleAnchorBlock;
 import detunedstring.world.blocks.entangle.EntangleNetwork;
 import detunedstring.world.blocks.entangle.EntangleVaultBlock;
 import detunedstring.world.blocks.entangle.OperatorSynthesizerBlock;
+import detunedstring.world.campaign.CampaignStorySystem;
 import detunedstring.world.doralia.DoraliaSystem;
 import detunedstring.world.mcv.McvSystem;
 import mindustry.game.EventType;
@@ -39,6 +41,7 @@ public class DetunedStringMod extends Mod {
         EntangleNetwork.registerEvents();
         McvSystem.registerEvents();
         DoraliaSystem.registerEvents();
+        CampaignStorySystem.registerEvents();
     }
 
     @Override
@@ -46,6 +49,7 @@ public class DetunedStringMod extends Mod {
         registerCustomClasses();
         McvDeployCommand.load();
         DetunedPlanets.load();
+        DetunedSectors.load();
         Log.info("[@] Registered native Java content classes and unit commands.", MOD_NAME);
     }
 
