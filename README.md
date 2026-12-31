@@ -6,10 +6,10 @@
 
 - `mod.hjson`：Mod 元信息与 Java 入口声明（`name: "detuned-string"`，`main: "detunedstring.DetunedStringMod"`）。
 - `src/detunedstring/`：Java 源码（阶段一包含主入口与原版补丁加载器；阶段二起承接纠缠物流、多诺莉安生态、MCV、反导、恒存城/辐射事件等原生机制）。
-- `assets/content/`：全量迁移并适配为 `detuned-string-` 命名空间的方块、物品、液体、状态、单位与天气 JSON 定义（共 142 项）。
+- `assets/content/`：全量迁移并适配为 `detuned-string-` 命名空间的方块、物品、液体、状态、单位与天气 JSON 定义（共 141 项）。
 - `assets/bundles/`：中英文 i18n 本地化包。
 - `assets/patches/`：原 DP 对原版方块/单位的扩展补丁（共 6 份，运行时由 `VanillaPatchLoader` 通过 `DataPatcher` 自动应用）。
-- `assets/sprites/`、`assets/sounds/`：贴图（682 张非缓存源图）与音效（16 条）资源，不含旧版 `generated/` 过期缓存，由游戏原生管线打包生成。
+- `assets/sprites/`、`assets/sounds/`：贴图（681 张非缓存源图）与音效（16 条）资源，不含旧版 `generated/` 过期缓存，由游戏原生管线打包生成。
 - `docs/legacy-wp-scripts/`：归档自 `AtomicStates` `origin/main:scripts/` 的世界处理器脚本，供阶段二原生 Java 化参考。
 - `test/detunedstring/HeadlessModVerify.java`：基于本地 Mindustry v160.8 的无头 Mod 加载与校验测试。
 

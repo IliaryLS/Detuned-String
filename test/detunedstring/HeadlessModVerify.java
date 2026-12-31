@@ -131,8 +131,8 @@ public class HeadlessModVerify {
         System.out.printf("SUCCESS! Loaded mod content: blocks=%d items=%d liquids=%d statuses=%d units=%d weathers=%d (total=%d)%n",
             blocks, items, liquids, statuses, units, weathers, total);
 
-        if (total < 142) {
-            throw new AssertionError("Expected at least 142 loaded mod content items, got " + total);
+        if (total < 141) {
+            throw new AssertionError("Expected at least 141 loaded mod content items, got " + total);
         }
         // Query VanillaPatchLoader on the mod's own classloader (Vars.mods isolates mod classes)
         Class<?> patchLoaderClass = loaded.loader != null
