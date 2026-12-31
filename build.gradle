@@ -169,8 +169,17 @@ tasks.register('testCampaignSectors', JavaExec) {
     args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
 }
 
+tasks.register('testHeatOverheat', JavaExec) {
+    dependsOn tasks.named('jar'), tasks.named('compileTestJava')
+    group = 'verification'
+    description = 'Runs headless behavioral tests for OverheatSystem and logic-configurable DetunedHeatReleaserBlock'
+    classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
+    mainClass = 'detunedstring.HeatOverheatBehaviorTest'
+    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
+}
+
 tasks.register('checkMod') {
     group = 'verification'
     description = 'Runs mod verification and all headless behavioral test suites'
-    dependsOn 'verifyMod', 'testEntangle', 'testMcv', 'testDoralia', 'testAntiMissile', 'testNeutralDamage', 'testMissileFuse', 'testTidalSystem', 'testCampaignSectors'
+    dependsOn 'verifyMod', 'testEntangle', 'testMcv', 'testDoralia', 'testAntiMissile', 'testNeutralDamage', 'testMissileFuse', 'testTidalSystem', 'testCampaignSectors', 'testHeatOverheat'
 }

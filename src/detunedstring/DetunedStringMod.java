@@ -22,6 +22,8 @@ import detunedstring.world.blocks.entangle.EntangleVaultBlock;
 import detunedstring.world.blocks.entangle.OperatorSynthesizerBlock;
 import detunedstring.world.campaign.CampaignStorySystem;
 import detunedstring.world.doralia.DoraliaSystem;
+import detunedstring.world.blocks.heat.DetunedHeatReleaserBlock;
+import detunedstring.world.heat.OverheatSystem;
 import detunedstring.world.mcv.McvSystem;
 import mindustry.game.EventType;
 import mindustry.mod.ClassMap;
@@ -46,6 +48,7 @@ public class DetunedStringMod extends Mod {
         DoraliaSystem.registerEvents();
         CampaignStorySystem.registerEvents();
         InterplanetaryWarpFx.registerEvents();
+        OverheatSystem.registerEvents();
     }
 
     @Override
@@ -61,6 +64,7 @@ public class DetunedStringMod extends Mod {
         ClassMap.classes.put("DetunedEntangleAnchor", EntangleAnchorBlock.class);
         ClassMap.classes.put("DetunedEntangleVault", EntangleVaultBlock.class);
         ClassMap.classes.put("DetunedOperatorSynthesizer", OperatorSynthesizerBlock.class);
+        ClassMap.classes.put("DetunedHeatReleaser", DetunedHeatReleaserBlock.class);
         ClassMap.classes.put("DetunedPeregrineTurret", PeregrineTurretBlock.class);
         ClassMap.classes.put("DoraliaDissolveAbility", DoraliaDissolveAbility.class);
         ClassMap.classes.put("MissileFuseAbility", MissileFuseAbility.class);

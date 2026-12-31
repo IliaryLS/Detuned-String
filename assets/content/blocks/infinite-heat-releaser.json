@@ -1,5 +1,5 @@
 {
-  "type": "HeatProducer",
+  "type": "DetunedHeatReleaser",
   "category": "crafting",
   "databaseTag": "crafting",
   "buildVisibility": "shown",
