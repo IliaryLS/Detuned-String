@@ -26,7 +26,6 @@
   "flammability": 0.1,
   "temperature": 0.2,
   "particleSpacing": 30.0,
-  "credit": "DP-原子物态",
   "colorTo": "4fb648ff",
   "coolant": false,
   "effect": "detuned-string-assimtherizing",

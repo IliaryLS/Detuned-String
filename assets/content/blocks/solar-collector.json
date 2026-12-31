@@ -14,7 +14,6 @@
     "amount": 0.25
   },
   "category": "production",
-  "credit": "DP-原子物态",
   "databaseTag": "production",
   "requirements": [
     {

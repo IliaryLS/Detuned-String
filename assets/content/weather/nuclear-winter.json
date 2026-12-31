@@ -23,7 +23,6 @@
   "baseSpeed": 2.2,
   "particleRegion": "detuned-string-withered-snow",
   "sizeMin": 2.2,
-  "credit": "DP-原子物态",
   "noiseLayerSpeedM": 0.5,
   "hideDetails": false
 }

@@ -167,7 +167,6 @@
   "buildTime": 1578.75,
   "liquidCapacity": 1000.0,
   "alwaysUnlocked": true,
-  "credit": "DP-原子物态",
   "destroyBullet": {
     "fragOnHit": false,
     "fragOnAbsorb": false,

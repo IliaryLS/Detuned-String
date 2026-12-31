@@ -18,7 +18,6 @@
   "health": 4500.0,
   "type": "Wall",
   "absorbLasers": true,
-  "credit": "DP-原子物态",
   "shownPlanets": [
     "serpulo"
   ],

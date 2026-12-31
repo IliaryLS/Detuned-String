@@ -29,7 +29,6 @@
   "shootCone": 180.0,
   "category": "turret",
   "databaseTag": "turret",
-  "credit": "DP-原子物态",
   "requirements": [
     {
       "item": "copper",

@@ -5,7 +5,6 @@
   "buildVisibility": "shown",
   "shownPlanets": ["serpulo"],
   "alwaysUnlocked": true,
-  "credit": "DP-原子物态",
   "requirements": [
     {"item": "copper", "amount": 2},
     {"item": "metaglass", "amount": 1}

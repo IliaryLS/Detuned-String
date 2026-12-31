@@ -56,7 +56,6 @@
   "category": "production",
   "databaseCategory": "block",
   "alwaysUnlocked": true,
-  "credit": "DP-原子物态",
   "hideDetails": false,
   "outputLiquids": [
     {

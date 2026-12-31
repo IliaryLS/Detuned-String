@@ -1,7 +1,6 @@
 {
   "type": "missile",
   "controller": "MissileAI",
-  "credit": "DP-原子物态",
   "shownPlanets": [
     "serpulo"
   ],

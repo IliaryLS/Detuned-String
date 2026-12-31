@@ -31,7 +31,6 @@
   },
   "type": "OverdriveProjector",
   "category": "effect",
-  "credit": "DP-原子物态",
   "requirements": [
     {
       "item": "titanium",

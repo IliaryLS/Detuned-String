@@ -1,7 +1,6 @@
 {
   "alwaysUnlocked": true,
   "type": "PayloadMassDriver",
-  "credit": "DP-原子物态",
   "category": "units",
   "databaseTag": "units",
   "buildVisibility": "shown",

@@ -4,7 +4,6 @@
   "type": "PayloadConveyor",
   "moveTime": 22.5,
   "category": "units",
-  "credit": "DP-原子物态",
   "databaseCategory": "block",
   "databaseTag": "units",
   "canOverdrive": false,

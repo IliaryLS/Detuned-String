@@ -33,7 +33,6 @@
   ],
   "size": 10.0,
   "areaSize": 20.0,
-  "credit": "DP-原子物态",
   "consumes": {
     "power": {
       "usage": 48.0

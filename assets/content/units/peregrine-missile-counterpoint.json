@@ -1,7 +1,6 @@
 {
   "type": "missile",
   "controller": "MissileAI",
-  "credit": "ILI先发制人CP",
   "shownPlanets": [
     "serpulo"
   ],

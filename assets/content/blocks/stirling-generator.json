@@ -79,7 +79,6 @@
   "category": "power",
   "databaseCategory": "block",
   "alwaysUnlocked": true,
-  "credit": "DP-原子物态",
   "rebuildable": true,
   "buildVisibility": "shown",
   "type": "VariableReactor",

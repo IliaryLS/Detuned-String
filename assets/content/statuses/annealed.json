@@ -16,7 +16,6 @@
   "transitionDamage": 18.0,
   "healthMultiplier": 1.1,
   "dragMultiplier": 0.8,
-  "credit": "DP-原子物态",
   "reactive": false,
   "shownPlanets": [
     "serpulo"

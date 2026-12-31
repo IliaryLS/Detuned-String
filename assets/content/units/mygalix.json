@@ -51,7 +51,6 @@
   "health": 120.0,
   "armor": 5.0,
   "targetAir": false,
-  "credit": "DP-原子物态",
   "canDrown": true,
   "drownTimeMultiplier": 15.0,
   "naval": false,

@@ -78,7 +78,6 @@
   ],
   "shadowElevation": 0.01,
   "hitSize": 10.0,
-  "credit": "DP-原子物态",
   "health": 220.0,
   "shownPlanets": [
     "serpulo"

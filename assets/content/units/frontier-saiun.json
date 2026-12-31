@@ -1,7 +1,6 @@
 {
   "flying": true,
   "wobble": false,
-  "credit": "DP-原子物态",
   "speed": 3.0,
   "alwaysUnlocked": false,
   "loopSoundVolume": 0.8,

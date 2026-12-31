@@ -24,7 +24,6 @@
   "intervalDamageTime": 10800.0,
   "intervalDamage": 102000.0,
   "hideDetails": false,
-  "credit": "DP-原子物态",
   "applyEffect": {
     "type": "MultiEffect",
     "effects": [

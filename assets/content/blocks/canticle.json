@@ -1,7 +1,6 @@
 {
   "alwaysUnlocked": true,
   "type": "ItemTurret",
-  "credit": "DP-原子物态",
   "category": "turret",
   "databaseTag": "turret",
   "buildVisibility": "shown",

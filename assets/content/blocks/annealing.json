@@ -55,7 +55,6 @@
   "targetBlocks": false,
   "heatRequirement": 5.0,
   "rotate": false,
-  "credit": "DP-原子物态",
   "consumesTap": true,
   "configurable": false,
   "consumeAmmoOnce": false,

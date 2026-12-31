@@ -10,7 +10,8 @@
   - 16 条音效（15 `.ogg` + `sonar.mp3`，保留原 `as-*` 与 `sonar` 文件名及引用）。
   - 2 份中英文双语包（`assets/bundles/*.properties`）。
   - 83 份旧版世处脚本（归档于 `docs/legacy-wp-scripts/`）。
-- 原 DataPatcher 固定使用 `dp-` 前缀；迁移时统一将小写 `dp-`（正则 `(?<![A-Za-z0-9_])dp-(?=[A-Za-z0-9])`）重写为 `detuned-string-`，保留大写 `"DP-原子物态"` 署名文案与 `as-*` 音效名。
+- 原 DataPatcher 固定使用 `dp-` 前缀；迁移时统一将小写 `dp-`（正则 `(?<![A-Za-z0-9_])dp-(?=[A-Za-z0-9])`）重写为 `detuned-string-`，保留 `as-*` 音效名。
+- 已移除所有内容 JSON 顶层冗余的旧 DataPatcher `"credit"` 字段（共 114 个文件），由 Mindustry 原生 Mod 归属显示替代。
 - `assets/patches/*.json` 由 `VanillaPatchLoader` 在 `EventType.ContentInitEvent` 触发时通过 `DataPatcher` 自动应用。
 
 ## 阶段二规划（世处原生 Java 化）

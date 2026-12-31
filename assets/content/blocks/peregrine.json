@@ -3,7 +3,6 @@
   "type": "ItemTurret",
   "category": "turret",
   "databaseTag": "turret",
-  "credit": "DP-原子物态",
   "buildVisibility": "shown",
   "shownPlanets": [
     "serpulo"
