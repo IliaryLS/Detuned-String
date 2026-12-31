@@ -8,6 +8,7 @@ import arc.scene.ui.layout.Table;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
 import detunedstring.world.heat.OverheatSystem;
+import detunedstring.world.meta.DetunedStats;
 import mindustry.Vars;
 import mindustry.gen.Building;
 import mindustry.logic.LAccess;
@@ -37,6 +38,13 @@ public class DetunedHeatReleaserBlock extends HeatProducer {
         config(Float.class, (DetunedHeatReleaserBuild b, Float v) -> b.setConfiguredHeat(v == null ? AUTO_MODE : v));
         config(Integer.class, (DetunedHeatReleaserBuild b, Integer v) -> b.setConfiguredHeat(v == null ? AUTO_MODE : v.floatValue()));
         configClear((DetunedHeatReleaserBuild b) -> b.setConfiguredHeat(AUTO_MODE));
+    }
+
+    @Override
+    public void setStats() {
+        super.setStats();
+        stats.add(DetunedStats.heatMode, Core.bundle.get("stat.detuned-string-heat-mode-value", "Auto / Manual"));
+        stats.add(DetunedStats.logicPorts, Core.bundle.get("stat.detuned-string-heat-logic-ports", "control config | R:0..3 | W:0 (<0 Auto)"));
     }
 
     public class DetunedHeatReleaserBuild extends HeatProducerBuild implements LReadable, LWritable {

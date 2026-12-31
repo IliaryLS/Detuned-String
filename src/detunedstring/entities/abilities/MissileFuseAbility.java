@@ -1,7 +1,11 @@
 package detunedstring.entities.abilities;
 
 import arc.Core;
+import arc.scene.ui.layout.Table;
+import arc.util.Strings;
+import mindustry.Vars;
 import mindustry.entities.abilities.Ability;
+import mindustry.world.meta.StatUnit;
 
 /**
  * Declarative missile fuse configuration for DetunedMissileAI.
@@ -40,5 +44,20 @@ public class MissileFuseAbility extends Ability {
         return isGuided()
             ? Core.bundle.get("ability.detuned-string-missile-fuse-guided", "Guided Proximity Fuse")
             : Core.bundle.get("ability.detuned-string-missile-fuse-point", "Point Detonation Fuse");
+    }
+
+    @Override
+    public void addStats(Table t) {
+        t.left();
+        t.add("[lightgray]" + Core.bundle.get("stat.detuned-string-fuse-radius", "Radius") + ": []"
+            + Strings.autoFixed(detonateRadius / Vars.tilesize, 1) + " " + StatUnit.blocks.localized()).left().row();
+        if (armTime > 0f) {
+            t.add("[lightgray]" + Core.bundle.get("stat.detuned-string-fuse-arm", "Arm") + ": []"
+                + Strings.autoFixed(armTime / 60f, 2) + " " + StatUnit.seconds.localized()).left().row();
+        }
+        if (isGuided() && seekRange > 0f) {
+            t.add("[lightgray]" + Core.bundle.get("stat.detuned-string-fuse-seek", "Seek") + ": []"
+                + Strings.autoFixed(seekRange / Vars.tilesize, 1) + " " + StatUnit.blocks.localized()).left().row();
+        }
     }
 }

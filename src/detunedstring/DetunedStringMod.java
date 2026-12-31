@@ -15,6 +15,7 @@ import detunedstring.entities.bullet.DetunedExplosionBulletType;
 import detunedstring.entities.bullet.DetunedSpawnBulletType;
 import detunedstring.entities.units.DetunedMcvUnit;
 import detunedstring.graphics.InterplanetaryWarpFx;
+import detunedstring.input.McvDeployPlacement;
 import detunedstring.type.DetunedMcvUnitType;
 import detunedstring.type.DetunedWeapon;
 import detunedstring.world.blocks.defense.PeregrineTurretBlock;
@@ -51,6 +52,7 @@ public class DetunedStringMod extends Mod {
         CampaignStorySystem.registerEvents();
         InterplanetaryWarpFx.registerEvents();
         OverheatSystem.registerEvents();
+        McvDeployPlacement.registerEvents();
     }
 
     @Override

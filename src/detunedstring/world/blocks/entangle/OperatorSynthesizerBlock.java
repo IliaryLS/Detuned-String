@@ -13,6 +13,7 @@ import arc.util.io.Reads;
 import arc.util.io.Writes;
 import detunedstring.DetunedStringMod;
 import detunedstring.graphics.EntangleFx;
+import detunedstring.world.meta.DetunedStats;
 import mindustry.Vars;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
@@ -86,8 +87,15 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
             stats.add(Stat.output, table -> {
                 table.left();
                 table.image(opItem.uiIcon).size(Vars.iconMed).padRight(5f);
-                table.add(Core.bundle.get("stat.detuned-string-operator-output",
-                    opItem.localizedName + " (ln(1+compute) / PoW +8)")).left().wrap().width(380f);
+                table.add(Core.bundle.get("stat.detuned-string-operator-rate", "ln(1 + ipt)/s")).left().row();
+                table.image(opItem.uiIcon).size(Vars.iconMed).padRight(5f).padTop(3f);
+                table.add(Core.bundle.format("stat.detuned-string-operator-pow-reward", BLOCK_REWARD)).left().padTop(3f);
+            });
+            stats.add(DetunedStats.powChallenge, table -> {
+                table.left();
+                table.add("[accent]slot[3 + ((k + seed) × k) % 61] == target[]").left().row();
+                table.add(Core.bundle.get("stat.detuned-string-pow-ports", "0: target | 1: seed | 2: k | 3..63: slot")).left().padTop(2f).row();
+                table.add(Core.bundle.get("stat.detuned-string-pow-ipt", "ipt: Micro=2  Logic=8  Hyper=25  Quantum=60")).left().padTop(2f);
             });
         }
     }

@@ -1,7 +1,9 @@
 package detunedstring.entities.units;
 
 import arc.Core;
+import arc.struct.IntSet;
 import arc.struct.ObjectIntMap;
+import arc.util.Time;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
 import detunedstring.type.DetunedMcvUnitType;
@@ -9,6 +11,7 @@ import mindustry.Vars;
 import mindustry.content.Fx;
 import mindustry.entities.Effect;
 import mindustry.game.Team;
+import mindustry.gen.Building;
 import mindustry.gen.Call;
 import mindustry.gen.EntityMapping;
 import mindustry.gen.TankUnit;
@@ -18,6 +21,7 @@ import mindustry.type.Item;
  * Dedicated entity class for MCV mobile core units.
  * - Carries per-unit overflow items from packed cores (serialized in saves).
  * - Retains the packed core's unit cap bonus while alive.
+ * - Enforces crushSize-limited crushing against enemy buildings when moving.
  * - Triggers a core-grade explosion and localized alert on destruction, losing carried cargo.
  */
 public class DetunedMcvUnit extends TankUnit {
@@ -27,6 +31,7 @@ public class DetunedMcvUnit extends TankUnit {
     public transient boolean deploying = false;
     private transient boolean unitCapApplied = false;
     private transient Team unitCapTeam = null;
+    private transient final IntSet crushedThisTick = new IntSet();
 
     public static void registerEntity() {
         if (classId < 0) {
@@ -77,6 +82,36 @@ public class DetunedMcvUnit extends TankUnit {
         }
     }
 
+    /**
+     * Crushes enemy buildings overlapped by this MCV's footprint whose block.size <= crushSize.
+     */
+    public void updateCrushSize() {
+        if ((Vars.net != null && Vars.net.client()) || dead || !isAdded() || Vars.world == null || Vars.world.tiles == null) {
+            return;
+        }
+        if (!(type instanceof DetunedMcvUnitType mt)) return;
+        float dmgPerTick = mt.sizedCrushDamage > 0f ? mt.sizedCrushDamage : mt.crushDamage;
+        if (mt.crushSize <= 0 || dmgPerTick <= 0f) return;
+
+        float half = mt.hitSize * 0.5f;
+        int minX = (int) Math.floor((x - half) / Vars.tilesize);
+        int maxX = (int) Math.floor((x + half) / Vars.tilesize);
+        int minY = (int) Math.floor((y - half) / Vars.tilesize);
+        int maxY = (int) Math.floor((y + half) / Vars.tilesize);
+
+        crushedThisTick.clear();
+        float dmg = dmgPerTick * mt.crushBuildingDamageMult * Time.delta;
+        for (int tx = minX; tx <= maxX; tx++) {
+            for (int ty = minY; ty <= maxY; ty++) {
+                Building b = Vars.world.build(tx, ty);
+                if (b == null || b.dead() || b.team == team) continue;
+                if (b.block.size <= mt.crushSize && crushedThisTick.add(b.id)) {
+                    b.damage(team, dmg);
+                }
+            }
+        }
+    }
+
     @Override
     public void add() {
         super.add();
@@ -93,6 +128,9 @@ public class DetunedMcvUnit extends TankUnit {
 
     @Override
     public void update() {
+        if (vel.len2() > 0.0025f) {
+            updateCrushSize();
+        }
         super.update();
         if (added && unitCapTeam != team) {
             syncUnitCap(true);
@@ -102,14 +140,22 @@ public class DetunedMcvUnit extends TankUnit {
     @Override
     public void destroy() {
         if (!deploying && isAdded()) {
-            int lost = totalCarriedItems();
-            carriedItems.clear();
+            DetunedMcvUnitType mt = type instanceof DetunedMcvUnitType m ? m : null;
+            boolean loseCargo = mt == null || mt.loseCargoOnDestroy;
+            boolean blast = mt == null || mt.coreDestructionBlast;
 
-            Fx.coreExplosion.at(x, y);
-            Effect.shake(14f, 24f, x, y);
+            int lost = totalCarriedItems();
+            if (loseCargo) {
+                carriedItems.clear();
+            }
+
+            if (blast) {
+                Fx.coreExplosion.at(x, y);
+                Effect.shake(14f, 24f, x, y);
+            }
 
             String unitName = type != null ? type.localizedName : "MCV";
-            String msg = lost > 0
+            String msg = (loseCargo && lost > 0)
                 ? Core.bundle.format("ui.detuned-string-mcv-destroyed-items", unitName, lost)
                 : Core.bundle.format("ui.detuned-string-mcv-destroyed", unitName);
 

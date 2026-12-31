@@ -12,6 +12,7 @@ import arc.util.Time;
 import detunedstring.DetunedStringMod;
 import detunedstring.entities.units.DetunedMcvUnit;
 import detunedstring.graphics.McvFx;
+import detunedstring.type.DetunedMcvUnitType;
 import detunedstring.world.blocks.entangle.EntangleNetwork;
 import mindustry.Vars;
 import mindustry.content.Blocks;
@@ -368,7 +369,8 @@ public final class McvSystem {
 
         // Preserve any overflow lost when team storage capacity shrank (prefer per-unit cargo)
         CoreBlock.CoreBuild survivor = team.core();
-        DetunedMcvUnit mcvUnit = u instanceof DetunedMcvUnit dm ? dm : null;
+        DetunedMcvUnit mcvUnit = (u instanceof DetunedMcvUnit dm
+            && (!(uType instanceof DetunedMcvUnitType mt) || mt.carryOverflowItems)) ? dm : null;
         ObjectIntMap<Item> reserve = reserveFor(team);
         for (ObjectIntMap.Entry<Item> e : snapshot) {
             int remaining = survivor != null ? survivor.items.get(e.key) : 0;

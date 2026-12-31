@@ -6,6 +6,7 @@
   "targetPriority": 3.5,
   "fogRadius": 46,
   "coreUnitCapBonus": 16,
+  "crushSize": 2,
   "tankMoveVolume": 0.3,
   "speed": 0.8,
   "omniMovement": false,

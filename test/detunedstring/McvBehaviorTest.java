@@ -14,6 +14,7 @@ import arc.util.Time;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
 import mindustry.Vars;
+import mindustry.ai.BlockIndexer;
 import mindustry.ai.UnitCommand;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
@@ -69,6 +70,7 @@ public class McvBehaviorTest {
     private static Method clearAllMethod;
     private static Method isWithinFogBuildZoneMethod;
     private static Method enforceFogBuildZonesMethod;
+    private static Method orderDeployMethod;
     private static Class<?> mcvUnitClass;
     private static Class<?> mcvUnitTypeClass;
 
@@ -121,6 +123,7 @@ public class McvBehaviorTest {
         Vars.content = new ContentLoader();
         Vars.mods = new Mods();
         Vars.logicVars = new GlobalVars();
+        Vars.indexer = new BlockIndexer();
         Vars.collisions = new EntityCollisions();
         Groups.init();
         CacheLayer.init();
@@ -149,6 +152,8 @@ public class McvBehaviorTest {
         clearAllMethod = mcvClass.getMethod("clearAll");
         isWithinFogBuildZoneMethod = mcvClass.getMethod("isWithinFogBuildZone", Team.class, float.class, float.class);
         enforceFogBuildZonesMethod = mcvClass.getMethod("enforceFogBuildZones");
+        Class<?> placementClass = loaded.loader.loadClass("detunedstring.input.McvDeployPlacement");
+        orderDeployMethod = placementClass.getMethod("orderDeploy", Unit.class, int.class, int.class);
 
         test1CommandRegisteredOnAllMcvs();
         test2PackKeepLastAndOverflowReserve();
@@ -160,8 +165,9 @@ public class McvBehaviorTest {
         test8DetunedMcvUnitTypeCarrySaveDestroy();
         test9UnitCapRetention();
         test10FogOfWarBuildZone();
+        test11CrushSizeAndDatabaseStats();
 
-        System.out.println("ALL 10 MCV BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 11 MCV BEHAVIORAL TESTS PASSED!");
     }
 
     private static void resetWorld() throws Exception {
@@ -252,20 +258,32 @@ public class McvBehaviorTest {
         mcv.command().command(deployCmd);
         mcv.command().targetPos = null;
 
+        // Without a placed blueprint target, MCV must wait rather than auto-deploying in place.
+        for (int i = 0; i < 70 && mcv.isAdded(); i++) {
+            Time.delta = 1f;
+            Time.time += 1f;
+            mcv.command().updateUnit();
+        }
+        assertTrue(mcv.isAdded(), "T3: MCV must NOT auto-deploy before a blueprint is placed");
+
+        // Place blueprint via McvDeployPlacement.orderDeploy -> MCV unfolds at (16,16).
+        boolean ordered = (boolean) orderDeployMethod.invoke(null, mcv, 16, 16);
+        assertTrue(ordered, "T3: orderDeploy must accept valid core footprint");
+
         for (int i = 0; i < 80 && mcv.isAdded(); i++) {
             Time.delta = 1f;
             Time.time += 1f;
             mcv.command().updateUnit();
         }
 
-        assertTrue(!mcv.isAdded(), "T3: MCV must despawn after in-place CommandAI deploy");
+        assertTrue(!mcv.isAdded(), "T3: MCV must despawn after placed-blueprint CommandAI deploy");
         Building deployed = Vars.world.build(16, 16);
         assertTrue(deployed instanceof CoreBlock.CoreBuild && deployed.block == Blocks.coreShard,
             "T3: core-shard must be placed at MCV tile");
         assertTrue(Math.abs(deployed.health - 420f) < 0.01f, "T3: deployed core HP must match MCV HP");
         assertEq(t.core().items.get(Items.copper), 4000 + 1500, "T3: reserved overflow items must restore on deploy");
         assertEq(reserve(t).get(Items.copper, 0), 0, "T3: team reserve must drain to 0");
-        System.out.println("[PASS] Test 3: In-place Deploy Core CommandAI, HP transfer, and reserve refill");
+        System.out.println("[PASS] Test 3: Wait-for-blueprint guard, orderDeploy, HP transfer, and reserve refill");
     }
 
     private static void test4TerrainAndObstacleValidation() throws Exception {
@@ -319,10 +337,8 @@ public class McvBehaviorTest {
         mcv.set(8 * Vars.tilesize, 16 * Vars.tilesize);
         mcv.add();
 
-        Vec2 dest = new Vec2(14 * Vars.tilesize, 16 * Vars.tilesize); // 6 tiles away
-        mcv.command().commandPosition(dest);
-        mcv.command().command(deployCmd);
-        mcv.command().targetPos = dest.cpy();
+        boolean ordered = (boolean) orderDeployMethod.invoke(null, mcv, 14, 16);
+        assertTrue(ordered, "T5: orderDeploy must succeed for valid remote core footprint");
 
         for (int i = 0; i < 240 && mcv.isAdded(); i++) {
             Time.delta = 1f;
@@ -332,11 +348,11 @@ public class McvBehaviorTest {
             mcv.vel.scl(0.85f);
         }
 
-        assertTrue(!mcv.isAdded(), "T5: MCV must drive to target and deploy");
+        assertTrue(!mcv.isAdded(), "T5: MCV must drive to placed blueprint and deploy");
         Building deployed = Vars.world.build(14, 16);
         assertTrue(deployed instanceof CoreBlock.CoreBuild && deployed.block == Blocks.coreShard,
-            "T5: core-shard must deploy at target tile (14,16)");
-        System.out.println("[PASS] Test 5: Move-to-target Deploy Core CommandAI (6 tiles)");
+            "T5: core-shard must deploy at placed blueprint tile (14,16)");
+        System.out.println("[PASS] Test 5: Placed-blueprint pathfinding Deploy Core CommandAI (6 tiles)");
     }
 
     private static void test6AllThreeTiersRoundTrip() throws Exception {
@@ -457,20 +473,20 @@ public class McvBehaviorTest {
         int capBeforePack = t.data().unitCap;
 
         Unit mcv = pack(c2, 0f);
-        assertEq(t.data().unitCap, capBeforePack + 8, "T9: DetunedMcvUnit must apply coreUnitCapBonus while alive (shard +8)");
+        assertEq(t.data().unitCap, capBeforePack, "T9: packing core into MCV must retain unitCap (16 -> 8 + 8 = 16)");
 
-        // Deploy removes unit cap bonus cleanly
+        // Deploy transfers unit cap bonus back to the core seamlessly
         CoreBlock.CoreBuild deployed = deploy(mcv, 20, 10);
         assertTrue(deployed != null, "T9: deploy must succeed");
-        assertEq(t.data().unitCap, capBeforePack, "T9: deploying must remove temporary MCV unit cap bonus");
+        assertEq(t.data().unitCap, capBeforePack, "T9: deploying MCV back to core must preserve unitCap");
 
-        // Pack and destroy removes unit cap bonus cleanly
+        // Pack and destroy removes the core+MCV unit cap bonus cleanly
         Unit mcv2 = pack(deployed, 0f);
-        assertEq(t.data().unitCap, capBeforePack + 8, "T9: repacked MCV must re-apply bonus");
+        assertEq(t.data().unitCap, capBeforePack, "T9: repacked MCV must still retain unitCap");
         mcv2.destroy();
-        assertEq(t.data().unitCap, capBeforePack, "T9: destroying MCV must remove its unit cap bonus");
+        assertEq(t.data().unitCap, capBeforePack - 8, "T9: destroying MCV must drop team unitCap by coreUnitCapBonus (8)");
 
-        System.out.println("[PASS] Test 9: Unit cap bonus lifecycle (add on spawn, remove on deploy/destroy)");
+        System.out.println("[PASS] Test 9: Unit cap retention verified (pack/deploy conserve, destroy drops)");
     }
 
     private static void test10FogOfWarBuildZone() throws Exception {
@@ -526,6 +542,51 @@ public class McvBehaviorTest {
             Vars.state.rules.fog = false;
         }
         System.out.println("[PASS] Test 10: Fog-of-war build zones around Cores/MCVs, enemy no-build guard, and plan pruning");
+    }
+
+    private static void test11CrushSizeAndDatabaseStats() throws Exception {
+        resetWorld();
+        Field crushSizeField = mcvUnitTypeClass.getField("crushSize");
+        assertEq(crushSizeField.getInt(aleph), 1, "T11: aleph crushSize must be 1");
+        assertEq(crushSizeField.getInt(bet), 2, "T11: bet crushSize must be 2");
+        assertEq(crushSizeField.getInt(gimel), 3, "T11: gimel crushSize must be 3");
+
+        // Place enemy 1x1 wall at (10, 10) and enemy 2x2 wall at (12, 10)
+        Building wall1 = place(Blocks.copperWall, 10, 10, Team.crux);
+        Building wall2 = place(Blocks.copperWallLarge, 12, 10, Team.crux);
+        float hp1Start = wall1.health;
+        float hp2Start = wall2.health;
+
+        // Drive aleph (crushSize=1) overlapping both 1x1 and 2x2 walls
+        Unit a = aleph.create(Team.sharded);
+        a.set(11.0f * Vars.tilesize, 10.2f * Vars.tilesize);
+        a.vel.set(1f, 0f);
+        a.add();
+        a.update();
+
+        assertTrue(wall1.health < hp1Start, "T11: aleph (crushSize=1) must crush enemy 1x1 wall (was " + hp1Start + ", now " + wall1.health + ")");
+        assertTrue(Math.abs(wall2.health - hp2Start) < 0.001f, "T11: aleph (crushSize=1) must NOT crush enemy 2x2 wall (was " + hp2Start + ", now " + wall2.health + ")");
+        a.remove();
+
+        // Drive bet (crushSize=2) overlapping 2x2 wall
+        Unit b = bet.create(Team.sharded);
+        b.set(12.2f * Vars.tilesize, 10.2f * Vars.tilesize);
+        b.vel.set(1f, 0f);
+        b.add();
+        b.update();
+
+        assertTrue(wall2.health < hp2Start, "T11: bet (crushSize=2) must crush enemy 2x2 wall (was " + hp2Start + ", now " + wall2.health + ")");
+        b.remove();
+
+        // Verify checkStats() executes cleanly on units and blocks
+        aleph.checkStats();
+        bet.checkStats();
+        gimel.checkStats();
+        Vars.content.block("detuned-string-operator-synthesizer").checkStats();
+        Vars.content.block("detuned-string-infinite-heat-releaser").checkStats();
+        Vars.content.block("detuned-string-peregrine").checkStats();
+
+        System.out.println("[PASS] Test 11: crushSize enforcement (1x1 vs 2x2) and database checkStats() verified");
     }
 
     private static void assertTrue(boolean cond, String msg) {

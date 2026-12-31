@@ -6,6 +6,7 @@
   "targetPriority": 5.0,
   "fogRadius": 56,
   "coreUnitCapBonus": 24,
+  "crushSize": 3,
   "speed": 0.68,
   "omniMovement": false,
   "rotateSpeed": 1,

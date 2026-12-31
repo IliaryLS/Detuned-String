@@ -1,8 +1,10 @@
 package detunedstring.world.blocks.defense;
 
+import arc.Core;
 import arc.struct.ObjectSet;
 import arc.struct.Seq;
 import detunedstring.DetunedStringMod;
+import detunedstring.world.meta.DetunedStats;
 import mindustry.Vars;
 import mindustry.content.Items;
 import mindustry.entities.bullet.BulletType;
@@ -34,6 +36,22 @@ public class PeregrineTurretBlock extends ItemTurret {
     public void init() {
         super.init();
         resolveInterceptTargets();
+    }
+
+    @Override
+    public void setStats() {
+        super.setStats();
+        resolveInterceptTargets();
+        if (interceptTargets.size > 0 || interceptAmmo != null) {
+            stats.add(DetunedStats.interceptTargets, table -> {
+                table.left();
+                if (interceptAmmo != null && interceptAmmo.uiIcon != null) {
+                    table.image(interceptAmmo.uiIcon).size(Vars.iconMed).padRight(4f);
+                    table.add(interceptAmmo.localizedName + "  ").left();
+                }
+                table.add(Core.bundle.format("stat.detuned-string-intercept-count", interceptTargets.size)).left();
+            });
+        }
     }
 
     public void resolveInterceptTargets() {
