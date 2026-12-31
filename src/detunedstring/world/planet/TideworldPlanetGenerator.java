@@ -5,9 +5,11 @@ import arc.math.Mathf;
 import arc.math.geom.Vec3;
 import arc.util.Log;
 import arc.util.noise.Simplex;
+import detunedstring.content.DetunedSectors;
 import mindustry.content.Blocks;
 import mindustry.game.Schematics;
 import mindustry.maps.generators.PlanetGenerator;
+import mindustry.type.Sector;
 import mindustry.world.TileGen;
 
 import java.io.BufferedInputStream;
@@ -176,6 +178,11 @@ public class TideworldPlanetGenerator extends PlanetGenerator {
     @Override
     public float getSizeScl() {
         return 2200f;
+    }
+
+    @Override
+    public boolean allowAcceleratorLanding(Sector sector) {
+        return sector != null && sector.preset == DetunedSectors.brokenMoonIslands;
     }
 
     @Override

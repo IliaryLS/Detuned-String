@@ -16,6 +16,7 @@ import mindustry.game.Objectives;
 import mindustry.type.ItemStack;
 import mindustry.type.Planet;
 import mindustry.type.SectorPreset;
+import mindustry.world.blocks.campaign.Accelerator;
 
 /**
  * Grafts all researchable Detuned String items, liquids, buildable blocks, units, and the 4 Chorda
@@ -157,12 +158,26 @@ public final class DetunedTechTree {
             unit("therap"));
 
         // === Chorda Campaign Sectors (4) ===
+        // Players must reach Broken Moon Islands via Serpulo's Interplanetary Accelerator
+        Planet chorda = DetunedPlanets.chorda;
+        if (chorda != null) {
+            if (!Planets.serpulo.launchCandidates.contains(chorda)) {
+                Planets.serpulo.launchCandidates.add(chorda);
+            }
+            if (Blocks.interplanetaryAccelerator instanceof Accelerator acc
+                && acc.launchCandidates != null
+                && !acc.launchCandidates.contains(chorda)) {
+                acc.launchCandidates.add(chorda);
+            }
+        }
+
         SectorPreset s1 = DetunedSectors.brokenMoonIslands;
         SectorPreset s2 = DetunedSectors.afterTheEbb;
         SectorPreset s3 = DetunedSectors.eclipseShoal;
         SectorPreset s4 = DetunedSectors.everlastingCity;
         if (s1 != null) {
-            TechTree.TechNode n1 = attachRaw(index, root, s1, ItemStack.empty, null, true);
+            TechTree.TechNode n1 = attachRaw(index, root, s1, ItemStack.empty,
+                Seq.with(new Objectives.Research(Blocks.interplanetaryAccelerator)), false);
             TechTree.TechNode n2 = attachRaw(index, n1, s2, ItemStack.empty,
                 Seq.with(new Objectives.SectorComplete(s1)), false);
             TechTree.TechNode n3 = attachRaw(index, n2, s3, ItemStack.empty,
@@ -172,7 +187,6 @@ public final class DetunedTechTree {
         }
 
         // Share full vanilla Serpulo + Detuned String tech tree onto Chorda
-        Planet chorda = DetunedPlanets.chorda;
         if (chorda != null) {
             chorda.techTree = root;
             root.addPlanet(chorda);

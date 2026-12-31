@@ -110,7 +110,8 @@ public class DetunedPlanets {
                 orbitTime = 306f;
                 rotateTime = 32f;
                 accessible = true;
-                alwaysUnlocked = true;
+                alwaysUnlocked = false;
+                allowLaunchToNumbered = false;
                 allowLaunchLoadout = true;
                 allowLaunchSchematics = true;
                 allowWaves = true;

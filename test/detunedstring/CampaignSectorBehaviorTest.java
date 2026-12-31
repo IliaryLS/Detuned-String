@@ -70,8 +70,22 @@ public class CampaignSectorBehaviorTest {
                 "T1: " + names[i] + " sector id mismatch (expected " + expectedIds[i] + ")");
         }
         SectorPreset first = Vars.content.sector(names[0]);
-        assertTrue(first.alwaysUnlocked, "T1: broken-moon-islands must be alwaysUnlocked");
-        System.out.println("[PASS] Test 1: All 4 SectorPresets registered on Chorda at geographic sectors 41, 15, 2, 63");
+        SectorPreset s2 = Vars.content.sector(names[1]);
+        SectorPreset s3 = Vars.content.sector(names[2]);
+        SectorPreset s4 = Vars.content.sector(names[3]);
+        assertTrue(!chorda.alwaysUnlocked, "T1: Chorda must require Interplanetary Accelerator (alwaysUnlocked=false)");
+        assertTrue(!first.alwaysUnlocked, "T1: broken-moon-islands must require Interplanetary Accelerator (alwaysUnlocked=false)");
+        assertTrue(mindustry.content.Planets.serpulo.launchCandidates.contains(chorda),
+            "T1: Serpulo launchCandidates must include Chorda");
+        assertTrue(chorda.generator.allowAcceleratorLanding(first.sector),
+            "T1: Accelerator landing must be allowed on broken-moon-islands");
+        assertTrue(!chorda.generator.allowAcceleratorLanding(s2.sector),
+            "T1: Accelerator landing must be blocked on after-the-ebb");
+        assertTrue(!chorda.generator.allowAcceleratorLanding(s3.sector),
+            "T1: Accelerator landing must be blocked on eclipse-shoal");
+        assertTrue(!chorda.generator.allowAcceleratorLanding(s4.sector),
+            "T1: Accelerator landing must be blocked on everlasting-city");
+        System.out.println("[PASS] Test 1: All 4 SectorPresets registered on Chorda (41, 15, 2, 63) & accelerator-gated to #41");
     }
 
     private static void test2TechTreeUnlockChain() {

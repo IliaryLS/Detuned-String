@@ -19,7 +19,7 @@ public class DetunedSectors {
 
     public static void load() {
         brokenMoonIslands = new SectorPreset("broken-moon-islands", DetunedPlanets.chorda, 41) {{
-            alwaysUnlocked = true;
+            alwaysUnlocked = false;
             captureWave = 30;
             difficulty = 2;
             addStartingItems = true;
