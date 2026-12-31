@@ -13,7 +13,9 @@ import detunedstring.entities.abilities.MissileFuseAbility;
 import detunedstring.entities.bullet.DetunedBulletType;
 import detunedstring.entities.bullet.DetunedExplosionBulletType;
 import detunedstring.entities.bullet.DetunedSpawnBulletType;
+import detunedstring.entities.units.DetunedMcvUnit;
 import detunedstring.graphics.InterplanetaryWarpFx;
+import detunedstring.type.DetunedMcvUnitType;
 import detunedstring.type.DetunedWeapon;
 import detunedstring.world.blocks.defense.PeregrineTurretBlock;
 import detunedstring.world.blocks.entangle.EntangleAnchorBlock;
@@ -61,6 +63,8 @@ public class DetunedStringMod extends Mod {
     }
 
     public static void registerCustomClasses() {
+        DetunedMcvUnit.registerEntity();
+        ClassMap.classes.put("DetunedMcvUnit", DetunedMcvUnitType.class);
         ClassMap.classes.put("DetunedEntangleAnchor", EntangleAnchorBlock.class);
         ClassMap.classes.put("DetunedEntangleVault", EntangleVaultBlock.class);
         ClassMap.classes.put("DetunedOperatorSynthesizer", OperatorSynthesizerBlock.class);

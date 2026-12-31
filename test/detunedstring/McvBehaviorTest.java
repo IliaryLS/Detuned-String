@@ -11,6 +11,8 @@ import arc.mock.MockApplication;
 import arc.mock.MockFiles;
 import arc.struct.ObjectIntMap;
 import arc.util.Time;
+import arc.util.io.Reads;
+import arc.util.io.Writes;
 import mindustry.Vars;
 import mindustry.ai.UnitCommand;
 import mindustry.content.Blocks;
@@ -22,6 +24,7 @@ import mindustry.core.FileTree;
 import mindustry.core.GameState;
 import mindustry.core.World;
 import mindustry.entities.EntityCollisions;
+import mindustry.entities.units.BuildPlan;
 import mindustry.game.EventType;
 import mindustry.game.Team;
 import mindustry.game.Teams;
@@ -39,7 +42,12 @@ import mindustry.world.Tile;
 import mindustry.world.Tiles;
 import mindustry.world.blocks.storage.CoreBlock;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.File;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
@@ -59,6 +67,10 @@ public class McvBehaviorTest {
     private static Method deployMcvMethod;
     private static Method reserveForMethod;
     private static Method clearAllMethod;
+    private static Method isWithinFogBuildZoneMethod;
+    private static Method enforceFogBuildZonesMethod;
+    private static Class<?> mcvUnitClass;
+    private static Class<?> mcvUnitTypeClass;
 
     public static void main(String[] args) throws Exception {
         if (args.length < 1) {
@@ -128,11 +140,15 @@ public class McvBehaviorTest {
         deployCmd = Vars.content.unitCommand("detuned-string-mcv-deploy");
 
         Class<?> mcvClass = loaded.loader.loadClass("detunedstring.world.mcv.McvSystem");
+        mcvUnitClass = loaded.loader.loadClass("detunedstring.entities.units.DetunedMcvUnit");
+        mcvUnitTypeClass = loaded.loader.loadClass("detunedstring.type.DetunedMcvUnitType");
         canDeployAtMethod = mcvClass.getMethod("canDeployAt", Team.class, Block.class, int.class, int.class, Unit.class);
         packCoreMethod = mcvClass.getMethod("packCore", CoreBlock.CoreBuild.class, float.class);
         deployMcvMethod = mcvClass.getMethod("deployMcv", Unit.class, int.class, int.class);
         reserveForMethod = mcvClass.getMethod("reserveFor", Team.class);
         clearAllMethod = mcvClass.getMethod("clearAll");
+        isWithinFogBuildZoneMethod = mcvClass.getMethod("isWithinFogBuildZone", Team.class, float.class, float.class);
+        enforceFogBuildZonesMethod = mcvClass.getMethod("enforceFogBuildZones");
 
         test1CommandRegisteredOnAllMcvs();
         test2PackKeepLastAndOverflowReserve();
@@ -141,8 +157,11 @@ public class McvBehaviorTest {
         test5MoveToTargetDeployViaCommandAI();
         test6AllThreeTiersRoundTrip();
         test7CampaignMcvUnlockGate();
+        test8DetunedMcvUnitTypeCarrySaveDestroy();
+        test9UnitCapRetention();
+        test10FogOfWarBuildZone();
 
-        System.out.println("ALL 7 MCV BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 10 MCV BEHAVIORAL TESTS PASSED!");
     }
 
     private static void resetWorld() throws Exception {
@@ -212,8 +231,10 @@ public class McvBehaviorTest {
 
         int inCore = t.core().items.get(Items.copper);
         int inReserve = reserve(t).get(Items.copper, 0);
-        assertEq(inCore + inReserve, 6000, "T2: copper must be 100% conserved between surviving core and reserve");
-        System.out.println("[PASS] Test 2: Pack keep-last guard, HP transfer, and overflow item conservation");
+        int onUnit = carriedItems(u).get(Items.copper, 0);
+        assertTrue(onUnit > 0, "T2: overflow items must be stored on the DetunedMcvUnit");
+        assertEq(inCore + inReserve + onUnit, 6000, "T2: copper must be 100% conserved between surviving core, reserve, and MCV");
+        System.out.println("[PASS] Test 2: Pack keep-last guard, HP transfer, and per-unit overflow item conservation");
     }
 
     private static void test3DeployInPlaceViaCommandAI() throws Exception {
@@ -362,6 +383,149 @@ public class McvBehaviorTest {
             Vars.state.rules.sector = null;
         }
         System.out.println("[PASS] Test 7: Campaign MCV unlock gate blocks packing until unlocked");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ObjectIntMap<Item> carriedItems(Unit u) throws Exception {
+        Field f = mcvUnitClass.getField("carriedItems");
+        return (ObjectIntMap<Item>) f.get(u);
+    }
+
+    private static int totalCarried(Unit u) throws Exception {
+        Method m = mcvUnitClass.getMethod("totalCarriedItems");
+        return (int) m.invoke(u);
+    }
+
+    private static void test8DetunedMcvUnitTypeCarrySaveDestroy() throws Exception {
+        resetWorld();
+        // Verify custom UnitType & metadata
+        assertTrue(mcvUnitTypeClass.isInstance(aleph) && mcvUnitTypeClass.isInstance(bet) && mcvUnitTypeClass.isInstance(gimel),
+            "T8: all 3 MCVs must use DetunedMcvUnitType");
+        assertTrue(!aleph.alwaysUnlocked && !bet.alwaysUnlocked && !gimel.alwaysUnlocked,
+            "T8: alwaysUnlocked must be false on all 3 MCVs");
+        assertTrue(Math.abs(aleph.targetPriority - 2.0f) < 0.01f
+            && Math.abs(bet.targetPriority - 3.5f) < 0.01f
+            && Math.abs(gimel.targetPriority - 5.0f) < 0.01f,
+            "T8: targetPriority must be 2.0 / 3.5 / 5.0");
+        assertTrue(Math.abs(aleph.fogRadius - 38f) < 0.01f
+            && Math.abs(bet.fogRadius - 46f) < 0.01f
+            && Math.abs(gimel.fogRadius - 56f) < 0.01f,
+            "T8: fogRadius must be 38 / 46 / 56");
+
+        Team t = Team.sharded;
+        CoreBlock.CoreBuild c1 = (CoreBlock.CoreBuild) place(Blocks.coreShard, 6, 6, t);
+        CoreBlock.CoreBuild c2 = (CoreBlock.CoreBuild) place(Blocks.coreShard, 20, 10, t);
+        c1.items.set(Items.copper, 6500);
+        Unit mcv = pack(c2, 0f);
+        assertTrue(mcvUnitClass.isInstance(mcv), "T8: spawned unit must be DetunedMcvUnit");
+        assertEq(carriedItems(mcv).get(Items.copper, 0), 2500, "T8: MCV must carry exact overflow (2500)");
+
+        // Verify write/read persistence
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (DataOutputStream dos = new DataOutputStream(baos)) {
+            mcv.write(new Writes(dos));
+        }
+        Unit loadedUnit = aleph.create(t);
+        try (DataInputStream dis = new DataInputStream(new ByteArrayInputStream(baos.toByteArray()))) {
+            loadedUnit.read(new Reads(dis));
+        }
+        assertEq(carriedItems(loadedUnit).get(Items.copper, 0), 2500, "T8: carriedItems must survive save/load");
+
+        // Deploy restores carried cargo
+        CoreBlock.CoreBuild deployed = deploy(mcv, 20, 10);
+        assertTrue(deployed != null, "T8: deploy must succeed");
+        assertEq(t.core().items.get(Items.copper), 6500, "T8: deploy must restore carriedItems into core");
+
+        // Destroy wipes carried cargo without leaking into reserve
+        CoreBlock.CoreBuild c3 = (CoreBlock.CoreBuild) place(Blocks.coreShard, 20, 20, t);
+        t.core().items.set(Items.copper, 10000);
+        Unit mcv2 = pack(c3, 0f);
+        int lostExpected = totalCarried(mcv2);
+        assertTrue(lostExpected > 0, "T8: mcv2 must carry overflow before destroy");
+        mcv2.destroy();
+        assertEq(totalCarried(mcv2), 0, "T8: destroy must wipe carriedItems");
+        assertEq(reserve(t).get(Items.copper, 0), 0, "T8: destroyed cargo must not leak into reserve");
+
+        System.out.println("[PASS] Test 8: DetunedMcvUnitType metadata, carry, save/load, deploy restore, and destroy loss");
+    }
+
+    private static void test9UnitCapRetention() throws Exception {
+        resetWorld();
+        Team t = Team.sharded;
+        place(Blocks.coreShard, 6, 6, t);
+        CoreBlock.CoreBuild c2 = (CoreBlock.CoreBuild) place(Blocks.coreShard, 20, 10, t);
+        int capBeforePack = t.data().unitCap;
+
+        Unit mcv = pack(c2, 0f);
+        assertEq(t.data().unitCap, capBeforePack + 8, "T9: DetunedMcvUnit must apply coreUnitCapBonus while alive (shard +8)");
+
+        // Deploy removes unit cap bonus cleanly
+        CoreBlock.CoreBuild deployed = deploy(mcv, 20, 10);
+        assertTrue(deployed != null, "T9: deploy must succeed");
+        assertEq(t.data().unitCap, capBeforePack, "T9: deploying must remove temporary MCV unit cap bonus");
+
+        // Pack and destroy removes unit cap bonus cleanly
+        Unit mcv2 = pack(deployed, 0f);
+        assertEq(t.data().unitCap, capBeforePack + 8, "T9: repacked MCV must re-apply bonus");
+        mcv2.destroy();
+        assertEq(t.data().unitCap, capBeforePack, "T9: destroying MCV must remove its unit cap bonus");
+
+        System.out.println("[PASS] Test 9: Unit cap bonus lifecycle (add on spawn, remove on deploy/destroy)");
+    }
+
+    private static void test10FogOfWarBuildZone() throws Exception {
+        resetWorld();
+        int w = 128, h = 128;
+        Vars.world.tiles = new Tiles(w, h);
+        for (int x = 0; x < w; x++) {
+            for (int y = 0; y < h; y++) {
+                Vars.world.tiles.set(x, y, new Tile(x, y, Blocks.stone, Blocks.air, Blocks.air));
+            }
+        }
+        Vars.state.rules.fog = true;
+        Vars.state.rules.enemyCoreBuildRadius = 160f; // 20 tiles
+        try {
+            Team t = Team.sharded;
+            Team enemy = Team.crux;
+            place(Blocks.coreShard, 20, 20, t);
+            place(Blocks.coreShard, 90, 90, enemy);
+
+            // Near friendly core -> allowed
+            assertTrue((boolean) isWithinFogBuildZoneMethod.invoke(null, t, 25 * Vars.tilesize, 20 * Vars.tilesize),
+                "T10: within friendly core radius must be buildable");
+            // Far away -> denied
+            assertTrue(!((boolean) isWithinFogBuildZoneMethod.invoke(null, t, 60 * Vars.tilesize, 60 * Vars.tilesize)),
+                "T10: outside friendly core/MCV radius must be denied");
+            // Inside enemy core no-build zone -> denied
+            assertTrue(!((boolean) isWithinFogBuildZoneMethod.invoke(null, t, 85 * Vars.tilesize, 90 * Vars.tilesize)),
+                "T10: inside enemy core radius must be denied");
+
+            // Move an MCV to (60, 60) -> extends buildable zone!
+            Unit mcv = aleph.create(t);
+            mcv.set(60 * Vars.tilesize, 60 * Vars.tilesize);
+            mcv.add();
+            assertTrue((boolean) isWithinFogBuildZoneMethod.invoke(null, t, 64 * Vars.tilesize, 60 * Vars.tilesize),
+                "T10: within friendly MCV radius must extend buildable zone");
+
+            // Verify enforceFogBuildZones prunes out-of-zone BuildPlans but keeps in-zone & breaking plans
+            Unit builder = UnitTypes.poly.create(t);
+            builder.set(20 * Vars.tilesize, 20 * Vars.tilesize);
+            builder.add();
+            builder.plans.add(new BuildPlan(24, 20, 0, Blocks.copperWall)); // in core zone -> keep
+            builder.plans.add(new BuildPlan(45, 20, 0, Blocks.copperWall)); // outside zones -> prune
+            builder.plans.add(new BuildPlan(62, 60, 0, Blocks.copperWall)); // in MCV zone -> keep
+            builder.plans.add(new BuildPlan(45, 25));                       // breaking plan -> keep
+
+            enforceFogBuildZonesMethod.invoke(null);
+            assertEq(builder.plans.size, 3, "T10: enforceFogBuildZones must prune only out-of-zone placing plans");
+
+            // Verify MCV cannot deploy inside enemy core no-build zone
+            assertTrue(!canDeploy(t, Blocks.coreShard, 88, 90, null),
+                "T10: MCV must not deploy inside enemy core no-build zone");
+        } finally {
+            Vars.state.rules.fog = false;
+        }
+        System.out.println("[PASS] Test 10: Fog-of-war build zones around Cores/MCVs, enemy no-build guard, and plan pruning");
     }
 
     private static void assertTrue(boolean cond, String msg) {

@@ -1,27 +1,36 @@
 package detunedstring.world.mcv;
 
 import arc.Events;
+import arc.graphics.Color;
+import arc.graphics.g2d.Draw;
+import arc.graphics.g2d.Lines;
 import arc.math.Mathf;
 import arc.math.geom.Rect;
 import arc.struct.ObjectIntMap;
 import arc.struct.ObjectMap;
 import arc.util.Time;
 import detunedstring.DetunedStringMod;
+import detunedstring.entities.units.DetunedMcvUnit;
 import detunedstring.graphics.McvFx;
 import detunedstring.world.blocks.entangle.EntangleNetwork;
 import mindustry.Vars;
 import mindustry.content.Blocks;
+import mindustry.entities.units.BuildPlan;
 import mindustry.game.EventType;
 import mindustry.game.Team;
+import mindustry.game.Teams;
 import mindustry.gen.Building;
 import mindustry.gen.Call;
 import mindustry.gen.Groups;
 import mindustry.gen.Player;
 import mindustry.gen.Unit;
+import mindustry.graphics.Layer;
+import mindustry.net.Administration;
 import mindustry.type.Item;
 import mindustry.type.UnitType;
 import mindustry.world.Block;
 import mindustry.world.Tile;
+import mindustry.world.blocks.ConstructBlock;
 import mindustry.world.blocks.environment.Floor;
 import mindustry.world.blocks.storage.CoreBlock;
 
@@ -53,6 +62,7 @@ public final class McvSystem {
     private static boolean defaultsRegistered = false;
     private static float refillAccum = 0f;
     private static boolean eventsRegistered = false;
+    private static boolean actionFilterInstalled = false;
 
     static {
         for (int i = 0; i < TEAM_COUNT; i++) {
@@ -68,12 +78,41 @@ public final class McvSystem {
 
         Events.on(EventType.ContentInitEvent.class, e -> resolveUnits());
         Events.on(EventType.ResetEvent.class, e -> clearAll());
+        Events.on(EventType.ServerLoadEvent.class, e -> installActionFilter());
+        Events.on(EventType.BuildSelectEvent.class, e -> {
+            if (e.breaking || e.tile == null || e.team == null) return;
+            if (Vars.state == null || Vars.state.rules == null || !Vars.state.rules.fog) return;
+            if (isWithinFogBuildZone(e.team, e.tile.worldx(), e.tile.worldy())) return;
+
+            if ((Vars.net == null || !Vars.net.client())
+                && e.tile.build instanceof ConstructBlock.ConstructBuild) {
+                e.tile.setAir();
+            }
+            if (e.builder != null && e.builder.plans != null) {
+                pruneUnitPlans(e.builder);
+            }
+        });
         Events.run(EventType.Trigger.update, () -> {
             if (Vars.state == null || !Vars.state.isPlaying() || Vars.state.isPaused()) return;
-            if (Vars.net.client()) return;
+            if (Vars.net != null && Vars.net.client()) return;
             updateManualControls(Time.delta);
+            enforceFogBuildZones();
         });
         Events.run(EventType.Trigger.draw, McvSystem::drawLocalOverlays);
+        installActionFilter();
+    }
+
+    private static void installActionFilter() {
+        if (actionFilterInstalled || Vars.netServer == null || Vars.netServer.admins == null) return;
+        actionFilterInstalled = true;
+        Vars.netServer.admins.addActionFilter(action -> {
+            if (action.type == Administration.ActionType.placeBlock
+                && Vars.state != null && Vars.state.rules != null && Vars.state.rules.fog
+                && action.tile != null && action.player != null) {
+                return isWithinFogBuildZone(action.player.team(), action.tile.worldx(), action.tile.worldy());
+            }
+            return true;
+        });
     }
 
     public static void resolveUnits() {
@@ -136,8 +175,92 @@ public final class McvSystem {
             : (int) Math.floor(worldY / Vars.tilesize);
     }
 
+    public static boolean isInsideEnemyCoreNoBuildZone(Team team, float worldX, float worldY) {
+        if (team == null || Vars.state == null || Vars.state.rules == null || Vars.state.teams == null) {
+            return false;
+        }
+        if (Vars.state.rules.polygonCoreProtection) {
+            float nearestDst2 = Float.MAX_VALUE;
+            CoreBlock.CoreBuild nearest = null;
+            for (Teams.TeamData td : Vars.state.teams.present) {
+                if (td == null || td.cores == null) continue;
+                for (CoreBlock.CoreBuild c : td.cores) {
+                    if (c == null || !c.isValid()) continue;
+                    float d2 = c.dst2(worldX, worldY);
+                    if (d2 < nearestDst2) {
+                        nearestDst2 = d2;
+                        nearest = c;
+                    }
+                }
+            }
+            return nearest != null && nearest.team != team;
+        }
+
+        float radius = Vars.state.rules.enemyCoreBuildRadius;
+        if (radius <= 0f) return false;
+        for (Teams.TeamData td : Vars.state.teams.present) {
+            if (td == null || td.team == team || td.cores == null) continue;
+            for (CoreBlock.CoreBuild c : td.cores) {
+                if (c == null || !c.isValid()) continue;
+                if (Mathf.within(c.x, c.y, worldX, worldY, radius)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    public static boolean isWithinFogBuildZone(Team team, float worldX, float worldY) {
+        if (Vars.state == null || Vars.state.rules == null || !Vars.state.rules.fog) return true;
+        if (team == null) return false;
+        float radius = Vars.state.rules.enemyCoreBuildRadius;
+        if (radius <= 0f) return true;
+        if (isInsideEnemyCoreNoBuildZone(team, worldX, worldY)) return false;
+
+        for (CoreBlock.CoreBuild c : team.cores()) {
+            if (c != null && c.isValid() && Mathf.within(c.x, c.y, worldX, worldY, radius)) {
+                return true;
+            }
+        }
+        if (Groups.unit != null) {
+            for (Unit u : Groups.unit) {
+                if (u == null || u.dead || u.team != team || !isMcv(u.type)) continue;
+                if (Mathf.within(u.x, u.y, worldX, worldY, radius)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void pruneUnitPlans(Unit u) {
+        if (u == null || u.plans == null || u.plans.isEmpty()) return;
+        for (int i = u.plans.size - 1; i >= 0; i--) {
+            BuildPlan plan = u.plans.get(i);
+            if (plan == null || plan.breaking) continue;
+            if (!isWithinFogBuildZone(u.team, plan.drawx(), plan.drawy())) {
+                u.plans.removeIndex(i);
+            }
+        }
+    }
+
+    public static void enforceFogBuildZones() {
+        if (Vars.state == null || Vars.state.rules == null || !Vars.state.rules.fog) return;
+        if (Vars.net != null && Vars.net.client()) return;
+        if (Groups.unit == null) return;
+        for (Unit u : Groups.unit) {
+            if (u == null || u.plans == null || u.plans.isEmpty()) continue;
+            pruneUnitPlans(u);
+        }
+    }
+
     public static boolean canDeployAt(Team team, Block coreBlock, int anchorX, int anchorY, Unit ignoreUnit) {
         if (team == null || coreBlock == null || Vars.world == null || Vars.world.tiles == null) return false;
+        float centerX = anchorX * Vars.tilesize + coreBlock.offset;
+        float centerY = anchorY * Vars.tilesize + coreBlock.offset;
+        if (isInsideEnemyCoreNoBuildZone(team, centerX, centerY)) {
+            return false;
+        }
         int size = coreBlock.size;
         int offset = -(size - 1) / 2;
         int minX = anchorX + offset;
@@ -237,22 +360,28 @@ public final class McvSystem {
             coreTile.setBlock(Blocks.air, team, 0);
         }
 
-        // Preserve any overflow lost when team storage capacity shrank
-        CoreBlock.CoreBuild survivor = team.core();
-        ObjectIntMap<Item> reserve = reserveFor(team);
-        for (ObjectIntMap.Entry<Item> e : snapshot) {
-            int remaining = survivor != null ? survivor.items.get(e.key) : 0;
-            int lost = e.value - remaining;
-            if (lost > 0) {
-                reserve.increment(e.key, 0, lost);
-            }
-        }
-
         // Spawn matching MCV unit preserving health
         Unit u = uType.create(team);
         u.set(coreX, coreY);
         u.rotation = facingRotation;
         u.health = Math.min(coreHp, u.maxHealth);
+
+        // Preserve any overflow lost when team storage capacity shrank (prefer per-unit cargo)
+        CoreBlock.CoreBuild survivor = team.core();
+        DetunedMcvUnit mcvUnit = u instanceof DetunedMcvUnit dm ? dm : null;
+        ObjectIntMap<Item> reserve = reserveFor(team);
+        for (ObjectIntMap.Entry<Item> e : snapshot) {
+            int remaining = survivor != null ? survivor.items.get(e.key) : 0;
+            int lost = e.value - remaining;
+            if (lost > 0) {
+                if (mcvUnit != null) {
+                    mcvUnit.carriedItems.increment(e.key, 0, lost);
+                } else {
+                    reserve.increment(e.key, 0, lost);
+                }
+            }
+        }
+
         u.add();
 
         McvFx.playEffect(McvFx.packEffect, coreX, coreY, McvFx.COLOR_ACCENT);
@@ -283,6 +412,28 @@ public final class McvSystem {
         }
 
         core.health = Math.min(hp, core.maxHealth);
+
+        // Transfer per-unit carried cargo back into the deployed core (overflow falls back to team reserve)
+        if (mcv instanceof DetunedMcvUnit dm) {
+            dm.deploying = true;
+            ObjectIntMap<Item> reserve = reserveFor(team);
+            int cap = core.storageCapacity;
+            for (ObjectIntMap.Entry<Item> e : dm.carriedItems) {
+                int amt = e.value;
+                if (e.key == null || amt <= 0) continue;
+                int cur = core.items.get(e.key);
+                int free = Math.max(0, cap - cur);
+                int give = Math.min(amt, free);
+                if (give > 0) {
+                    EntangleNetwork.setItemSynced(core, e.key, cur + give);
+                }
+                int rem = amt - give;
+                if (rem > 0) {
+                    reserve.increment(e.key, 0, rem);
+                }
+            }
+            dm.carriedItems.clear();
+        }
 
         // Cleanly despawn MCV without death explosion
         if (Vars.net.server()) {
@@ -437,6 +588,37 @@ public final class McvSystem {
                 pack.targetCore.block.size,
                 Mathf.clamp(pack.progress / PACK_HOLD_TICKS)
             );
+        }
+
+        // Fog-of-war buildable radius rings around friendly cores and MCVs
+        if (Vars.state != null && Vars.state.rules != null && Vars.state.rules.fog) {
+            float radius = Vars.state.rules.enemyCoreBuildRadius;
+            if (radius > 0f) {
+                Team team = Vars.player.team();
+                boolean placing = Vars.control != null && Vars.control.input != null && Vars.control.input.block != null;
+                float alpha = placing ? 0.55f : 0.18f;
+                float prevZ = Draw.z();
+                Draw.z(Layer.overlayUI - 1f);
+                Lines.stroke(placing ? 1.5f : 1.0f);
+                Draw.color(team != null ? team.color : Color.gold, alpha);
+
+                if (team != null) {
+                    for (CoreBlock.CoreBuild c : team.cores()) {
+                        if (c != null && c.isValid()) {
+                            Lines.dashCircle(c.x, c.y, radius);
+                        }
+                    }
+                    if (Groups.unit != null) {
+                        for (Unit unit : Groups.unit) {
+                            if (unit != null && !unit.dead && unit.team == team && isMcv(unit.type)) {
+                                Lines.dashCircle(unit.x, unit.y, radius);
+                            }
+                        }
+                    }
+                }
+                Draw.reset();
+                Draw.z(prevZ);
+            }
         }
     }
 

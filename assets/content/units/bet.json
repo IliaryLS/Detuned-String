@@ -1,8 +1,11 @@
 {
-  "alwaysUnlocked": true,
+  "alwaysUnlocked": false,
   "hitSize": 26,
   "aimDst": 0,
-  "type": "tank",
+  "template": "DetunedMcvUnit",
+  "targetPriority": 3.5,
+  "fogRadius": 46,
+  "coreUnitCapBonus": 16,
   "tankMoveVolume": 0.3,
   "speed": 0.8,
   "omniMovement": false,
