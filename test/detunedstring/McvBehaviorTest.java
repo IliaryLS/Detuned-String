@@ -283,7 +283,18 @@ public class McvBehaviorTest {
         assertTrue(Math.abs(deployed.health - 420f) < 0.01f, "T3: deployed core HP must match MCV HP");
         assertEq(t.core().items.get(Items.copper), 4000 + 1500, "T3: reserved overflow items must restore on deploy");
         assertEq(reserve(t).get(Items.copper, 0), 0, "T3: team reserve must drain to 0");
-        System.out.println("[PASS] Test 3: Wait-for-blueprint guard, orderDeploy, HP transfer, and reserve refill");
+
+        // Non-commandable unit (e.g. player- or logic-controlled MCV) must fail safely without throwing
+        Unit logicMcv = aleph.create(t);
+        logicMcv.set(22 * Vars.tilesize, 22 * Vars.tilesize);
+        logicMcv.controller(new mindustry.ai.types.LogicAI());
+        logicMcv.add();
+        assertTrue(!logicMcv.isCommandable(), "T3: LogicAI-controlled MCV must not be commandable");
+        boolean logicOrdered = (boolean) orderDeployMethod.invoke(null, logicMcv, 22, 22);
+        assertTrue(!logicOrdered, "T3: orderDeploy must return false cleanly for non-commandable MCV");
+        logicMcv.remove();
+
+        System.out.println("[PASS] Test 3: Wait-for-blueprint guard, orderDeploy, non-commandable guard, HP transfer, and reserve refill");
     }
 
     private static void test4TerrainAndObstacleValidation() throws Exception {

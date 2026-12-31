@@ -41,12 +41,16 @@ public final class McvDeployPlacement {
         return new Vec2(anchorX * Vars.tilesize + coreBlock.offset, anchorY * Vars.tilesize + coreBlock.offset);
     }
 
+    private static CommandAI commandOrNull(Unit u) {
+        return (u != null && !u.dead && u.isCommandable()) ? u.command() : null;
+    }
+
     /**
      * Orders the given MCV to pathfind to (anchorX, anchorY) and unfold into its matching core.
      * Safe in both multiplayer client mode (via Call packets) and headless/direct mode.
      */
     public static boolean orderDeploy(Unit mcv, int anchorX, int anchorY) {
-        if (mcv == null || mcv.dead || mcv.team == null) return false;
+        if (mcv == null || mcv.dead || mcv.team == null || !mcv.isCommandable()) return false;
         Block coreBlock = McvSystem.coreForUnit(mcv.type);
         if (coreBlock == null) return false;
         if (!McvSystem.canDeployAt(mcv.team, coreBlock, anchorX, anchorY, mcv)) return false;
@@ -57,7 +61,7 @@ public final class McvDeployPlacement {
             Call.setUnitCommand(Vars.player, ids, McvDeployCommand.deployCommand);
             Call.commandUnits(Vars.player, ids, null, null, dest, false, false);
         } else {
-            CommandAI cmd = mcv.command();
+            CommandAI cmd = commandOrNull(mcv);
             if (cmd == null) return false;
             cmd.command(McvDeployCommand.deployCommand);
             cmd.commandPosition(dest);
@@ -73,7 +77,7 @@ public final class McvDeployPlacement {
         if (!pendingMcvs.isEmpty()) {
             for (Unit u : pendingMcvs) {
                 if (u == null || u.dead) continue;
-                CommandAI cmd = u.command();
+                CommandAI cmd = commandOrNull(u);
                 if (cmd != null && cmd.currentCommand() == McvDeployCommand.deployCommand && cmd.targetPos == null) {
                     if (!Vars.headless && Vars.player != null && Vars.net != null && Vars.net.client()) {
                         Call.setUnitCommand(Vars.player, new int[]{u.id}, UnitCommand.moveCommand);
@@ -194,7 +198,7 @@ public final class McvDeployPlacement {
         Seq<Unit> selected = Vars.control.input.selectedUnits;
         for (Unit u : selected) {
             if (u == null || u.dead || !McvSystem.isMcv(u.type)) continue;
-            CommandAI cmd = u.command();
+            CommandAI cmd = commandOrNull(u);
             if (cmd != null && cmd.currentCommand() == McvDeployCommand.deployCommand && cmd.targetPos == null) {
                 if (!pendingMcvs.contains(u)) {
                     pendingMcvs.add(u);
@@ -233,7 +237,7 @@ public final class McvDeployPlacement {
                 pendingMcvs.remove(i);
                 continue;
             }
-            CommandAI cmd = u.command();
+            CommandAI cmd = commandOrNull(u);
             if (cmd == null || cmd.currentCommand() != McvDeployCommand.deployCommand || cmd.targetPos != null) {
                 pendingMcvs.remove(i);
             }
@@ -250,7 +254,7 @@ public final class McvDeployPlacement {
         if (Groups.unit != null) {
             for (Unit u : Groups.unit) {
                 if (u == null || u.dead || u.team != Vars.player.team() || !McvSystem.isMcv(u.type)) continue;
-                CommandAI cmd = u.command();
+                CommandAI cmd = commandOrNull(u);
                 if (cmd != null && cmd.currentCommand() == McvDeployCommand.deployCommand && cmd.targetPos != null) {
                     Block coreBlock = McvSystem.coreForUnit(u.type);
                     int ax = McvSystem.anchorTileX(cmd.targetPos.x, coreBlock.size);

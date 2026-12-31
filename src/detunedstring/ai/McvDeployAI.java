@@ -27,7 +27,7 @@ public class McvDeployAI extends AIController {
         Block coreBlock = McvSystem.coreForUnit(unit.type);
         if (coreBlock == null) return;
 
-        CommandAI cmd = unit.command();
+        CommandAI cmd = unit.isCommandable() ? unit.command() : null;
         Vec2 target = (cmd != null && cmd.targetPos != null) ? cmd.targetPos : null;
 
         // Wait for player to place a core blueprint; never auto-deploy in place without targetPos.
