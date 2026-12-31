@@ -4,8 +4,8 @@ import arc.graphics.Blending;
 import arc.graphics.Color;
 import arc.graphics.g2d.Draw;
 import arc.graphics.g2d.Lines;
-import arc.math.Interp;
 import arc.math.Mathf;
+import arc.scene.ui.layout.Table;
 import arc.struct.ObjectSet;
 import arc.util.Time;
 import arc.util.io.Reads;
@@ -17,11 +17,13 @@ import mindustry.gen.Building;
 import mindustry.graphics.Drawf;
 import mindustry.graphics.Layer;
 import mindustry.type.Item;
+import mindustry.world.blocks.ItemSelection;
 import mindustry.world.blocks.storage.StorageBlock;
 
 /**
  * Native Java implementation of the Entangle Vault (receiving warehouse).
- * Stores wildcard sample/batch activation sets directly per building and persists them by item name.
+ * Supports direct item filtering (ItemSelection) without requiring an Unloader,
+ * reverse Anchor linking on tap, and persistent item-name save serialization.
  */
 public class EntangleVaultBlock extends StorageBlock {
     public EntangleVaultBlock(String name) {
@@ -29,9 +31,17 @@ public class EntangleVaultBlock extends StorageBlock {
         update = true;
         coreMerge = true;
         hasItems = true;
+        configurable = true;
+        saveConfig = true;
+        clearOnDoubleTap = true;
+
+        config(Item.class, (EntangleVaultBuild b, Item item) -> b.configItem = item);
+        configClear((EntangleVaultBuild b) -> b.configItem = null);
     }
 
     public class EntangleVaultBuild extends StorageBuild {
+        /** Optional direct requested item filter (null = rely on adjacent unloaders / direct links). */
+        public Item configItem = null;
         /** Items currently awaiting removal of their 1-item wildcard sample. */
         public final ObjectSet<Item> sampledItems = new ObjectSet<>();
         /** Items whose wildcard sample was consumed; batch refill (100 -> capacity) is active. */
@@ -55,6 +65,36 @@ public class EntangleVaultBlock extends StorageBlock {
         public void resetWildcardTracking() {
             sampledItems.clear();
             activeItems.clear();
+        }
+
+        @Override
+        public Object config() {
+            return configItem;
+        }
+
+        @Override
+        public void buildConfiguration(Table table) {
+            ItemSelection.buildTable(
+                EntangleVaultBlock.this,
+                table,
+                Vars.content.items(),
+                () -> configItem,
+                this::configure,
+                false
+            );
+        }
+
+        @Override
+        public boolean onConfigureBuildTapped(Building other) {
+            if (other == this) {
+                deselect();
+                return false;
+            }
+            if (other instanceof EntangleAnchorBlock.EntangleAnchorBuild a && a.team == team) {
+                a.configure(a.linkedPos == pos() ? -1 : pos());
+                return false;
+            }
+            return true;
         }
 
         @Override
@@ -99,53 +139,45 @@ public class EntangleVaultBlock extends StorageBlock {
                     case 4 -> EntangleFx.COLOR_PURPLE;
                     default -> EntangleFx.COLOR_GRAY;
                 };
-                float rot = 360f - ((Time.time * 1.5f) % 360f);
-                EntangleFx.drawStatusDiamond(x, y, 2.8f, rot, col);
+                float rot = 360f - ((Time.time * 1.1f) % 360f);
+                EntangleFx.drawStatusDiamond(x, y, 2.5f, rot, col);
             }
 
-            float prevZ = Draw.z();
-            Draw.z(Layer.blockOver + 0.15f);
-            Draw.blend(Blending.additive);
-
-            // Smooth 0.6s post-transfer converging harmonic ring
-            float age = Time.time - lastTransferTime;
-            if (age >= 0f && age < 36f) {
-                float p = age / 36f;
-                float out = 1f - p;
-                Draw.color(EntangleFx.COLOR_PURPLE, EntangleFx.COLOR_GOLD, p);
-                Draw.alpha(out * 0.78f);
-                Lines.stroke(1.8f * out);
-                Lines.square(x, y, 14f - Interp.pow2Out.apply(p) * 8f, 45f + p * 30f);
+            if (configItem != null) {
+                float prevZ = Draw.z();
+                Draw.z(Layer.blockOver + 0.25f);
+                Draw.rect(configItem.uiIcon, x, y, 6.2f, 6.2f);
+                Draw.z(prevZ);
             }
 
-            // Core-merged coupling arc
+            // Subtle core-merged coupling arc
             if (isMerged()) {
+                float prevZ = Draw.z();
+                Draw.z(Layer.blockOver + 0.15f);
+                Draw.blend(Blending.additive);
                 float r = block.size * Vars.tilesize * 0.54f;
-                Draw.color(EntangleFx.COLOR_PURPLE, 0.50f);
-                Lines.stroke(1.3f);
-                Lines.arc(x, y, r, 0.25f, -Time.time * 1.0f);
-                Draw.color(EntangleFx.COLOR_GOLD, 0.50f);
-                Lines.arc(x, y, r, 0.25f, -Time.time * 1.0f + 180f);
+                Draw.color(EntangleFx.COLOR_PURPLE, 0.44f);
+                Lines.stroke(1.2f);
+                Lines.arc(x, y, r, 0.24f, -Time.time * 0.8f);
+                Draw.color(EntangleFx.COLOR_GOLD, 0.44f);
+                Lines.arc(x, y, r, 0.24f, -Time.time * 0.8f + 180f);
+                Draw.blend();
+                Draw.reset();
+                Draw.z(prevZ);
             }
-
-            Draw.blend();
-            Draw.reset();
-            Draw.z(prevZ);
         }
 
         @Override
         public void drawLight() {
             super.drawLight();
             if (Vars.headless || !enabled || statusState == 0) return;
-            float age = Time.time - lastTransferTime;
-            float boost = (age >= 0f && age < 36f) ? (1f - age / 36f) * 0.28f : 0f;
             Color col = switch (statusState) {
                 case 2 -> EntangleFx.COLOR_RED;
                 case 3 -> EntangleFx.COLOR_YELLOW;
                 case 4 -> EntangleFx.COLOR_PURPLE;
                 default -> EntangleFx.COLOR_GRAY;
             };
-            Drawf.light(x, y, 28f + boost * 28f, col, 0.24f + boost);
+            Drawf.light(x, y, 22f, col, 0.18f);
         }
 
         @Override
@@ -154,18 +186,17 @@ public class EntangleVaultBlock extends StorageBlock {
             if (Vars.headless) return;
             float r = block.size * Vars.tilesize * 0.68f;
             Draw.blend(Blending.additive);
-            Draw.color(EntangleFx.COLOR_PURPLE, 0.68f);
-            Lines.stroke(1.4f);
+            Draw.color(EntangleFx.COLOR_PURPLE, 0.60f);
+            Lines.stroke(1.3f);
             Lines.dashCircle(x, y, r);
-            // Inward chevrons indicating Vault (receive warehouse)
-            Draw.color(EntangleFx.COLOR_GOLD, 0.82f);
-            Lines.stroke(1.5f);
+            Draw.color(EntangleFx.COLOR_GOLD, 0.74f);
+            Lines.stroke(1.4f);
             for (int i = 0; i < 4; i++) {
-                float ang = i * 90f - Time.time * 0.8f;
+                float ang = i * 90f - Time.time * 0.6f;
                 float cx = x + Mathf.cosDeg(ang) * (r - 1.5f);
                 float cy = y + Mathf.sinDeg(ang) * (r - 1.5f);
-                Lines.line(cx, cy, cx + Mathf.cosDeg(ang + 30f) * 3.8f, cy + Mathf.sinDeg(ang + 30f) * 3.8f);
-                Lines.line(cx, cy, cx + Mathf.cosDeg(ang - 30f) * 3.8f, cy + Mathf.sinDeg(ang - 30f) * 3.8f);
+                Lines.line(cx, cy, cx + Mathf.cosDeg(ang + 30f) * 3.5f, cy + Mathf.sinDeg(ang + 30f) * 3.5f);
+                Lines.line(cx, cy, cx + Mathf.cosDeg(ang - 30f) * 3.5f, cy + Mathf.sinDeg(ang - 30f) * 3.5f);
             }
             Draw.blend();
             Draw.reset();
@@ -173,7 +204,7 @@ public class EntangleVaultBlock extends StorageBlock {
 
         @Override
         public byte version() {
-            return 1;
+            return 2;
         }
 
         @Override
@@ -181,6 +212,7 @@ public class EntangleVaultBlock extends StorageBlock {
             super.write(write);
             writeItemSet(write, sampledItems);
             writeItemSet(write, activeItems);
+            write.str(configItem != null ? configItem.name : "");
         }
 
         @Override
@@ -192,6 +224,13 @@ public class EntangleVaultBlock extends StorageBlock {
             } else {
                 sampledItems.clear();
                 activeItems.clear();
+            }
+            if (revision >= 2) {
+                String name = read.str();
+                configItem = (name != null && !name.isEmpty() && Vars.content != null)
+                    ? Vars.content.item(name) : null;
+            } else {
+                configItem = null;
             }
         }
 

@@ -61,7 +61,7 @@ public final class EntangleNetwork {
                 stepAllTeams();
             }
         });
-        Events.run(EventType.Trigger.draw, EntangleFx::drawBeams);
+        Events.run(EventType.Trigger.draw, EntangleNetwork::drawMatchedLinks);
     }
 
     public static void resolveItems() {
@@ -162,6 +162,10 @@ public final class EntangleNetwork {
         for (int vi = 0; vi < tVaults.size; vi++) {
             EntangleVaultBuild v = tVaults.get(vi);
             RequestProfile prof = scanUnloaders(v, op);
+            if (v.configItem != null && v.configItem != op) {
+                prof.hasEnabledUnloader = true;
+                prof.designatedItems.add(v.configItem);
+            }
             vProfiles[vi] = prof;
             if (!v.enabled) {
                 v.statusState = 0;
@@ -193,15 +197,41 @@ public final class EntangleNetwork {
         for (int ai = 0; ai < tAnchors.size; ai++) {
             EntangleAnchorBuild a = tAnchors.get(ai);
             if (!a.enabled || a.isMerged()) continue;
+            EntangleVaultBuild directV = a.linkedVault();
 
             for (int ii = 0; ii < itemCount; ii++) {
                 Item it = allItems.get(ii);
                 if (it == op) continue;
+                if (a.configItem != null && a.configItem != op && it != a.configItem) continue;
                 int aStock = a.items.get(it);
                 if (aStock <= SEND_THRESHOLD) continue;
 
                 boolean matchedAnyOrdinary = false;
                 boolean partialStay = false;
+
+                // Try direct linked Vault first if compatible
+                if (directV != null && directV.enabled && !directV.isMerged()) {
+                    int dvOps = directV.items.get(op);
+                    boolean directMatch = directV.configItem == null || directV.configItem == it;
+                    int dvStock = directV.items.get(it);
+                    if (directMatch && dvOps > 0 && dvStock < RECEIVE_THRESHOLD) {
+                        int need = directV.block.itemCapacity - dvStock;
+                        int amt = Math.min(aStock, Math.min(need, dvOps));
+                        if (amt > 0) {
+                            matchedAnyOrdinary = true;
+                            aStock -= amt;
+                            setItemSynced(a, it, aStock);
+                            setItemSynced(directV, it, dvStock + amt);
+                            setItemSynced(directV, op, dvOps - amt);
+                            a.lastTransferTime = now;
+                            directV.lastTransferTime = now;
+                            aSent[ai] = true;
+                            int dvi = tVaults.indexOf(directV, true);
+                            if (dvi >= 0) vReceived[dvi] = true;
+                            if (aStock > 0) partialStay = true;
+                        }
+                    }
+                }
 
                 // Try ordinary vaults first: rank by designated > wildcard, lowest stock, nearest distance
                 while (aStock > 0) {
@@ -273,8 +303,6 @@ public final class EntangleNetwork {
                     v.lastTransferTime = now;
                     aSent[ai] = true;
                     vReceived[bestIdx] = true;
-                    EntangleFx.playEffect(EntangleFx.transferPulse, v.x, v.y);
-                    EntangleFx.recordBeam(a.x, a.y, v.x, v.y, EntangleFx.COLOR_PURPLE);
 
                     if (aStock > 0) {
                         partialStay = true;
@@ -338,8 +366,6 @@ public final class EntangleNetwork {
                             v.lastTransferTime = now;
                             aSent[ai] = true;
                             vReceived[bestIdx] = true;
-                            EntangleFx.playEffect(EntangleFx.transferPulse, v.x, v.y);
-                            EntangleFx.recordBeam(a.x, a.y, v.x, v.y, EntangleFx.COLOR_PURPLE);
                         }
                     } else {
                         aUnmatched[ai] = true;
@@ -380,6 +406,7 @@ public final class EntangleNetwork {
             for (int ii = 0; ii < itemCount; ii++) {
                 Item it = allItems.get(ii);
                 if (it == op) continue;
+                if (a.configItem != null && a.configItem != op && it != a.configItem) continue;
                 if (!allowAll && !allowSet.contains(it)) continue;
 
                 int coreStock = core.items.get(it);
@@ -457,8 +484,6 @@ public final class EntangleNetwork {
                     v.lastTransferTime = now;
                     aSent[ai] = true;
                     vReceived[bestIdx] = true;
-                    EntangleFx.playEffect(EntangleFx.transferPulse, v.x, v.y);
-                    EntangleFx.recordBeam(a.x, a.y, v.x, v.y, EntangleFx.COLOR_PURPLE);
                 }
             }
         }
@@ -593,6 +618,60 @@ public final class EntangleNetwork {
             prof.hasWildcard = true;
         } else if (u.sortItem != op) {
             prof.designatedItems.add(u.sortItem);
+        }
+    }
+
+    /**
+     * Draws calm steady connection lines between directly linked or item-matched
+     * Entangle Anchors and Vaults (no per-tick pulse/beam spam).
+     */
+    public static void drawMatchedLinks() {
+        if (Vars.headless || Vars.state == null || !Vars.state.isPlaying()) return;
+        Item op = getOperatorItem();
+        if (op == null) return;
+
+        Building selected = (Vars.control != null && Vars.control.input != null && Vars.control.input.config != null)
+            ? Vars.control.input.config.getSelected() : null;
+
+        for (int tid = 0; tid < TEAM_COUNT; tid++) {
+            Seq<EntangleAnchorBuild> tAnchors = anchors[tid];
+            Seq<EntangleVaultBuild> tVaults = vaults[tid];
+            if (tAnchors.isEmpty() || tVaults.isEmpty()) continue;
+
+            for (int ai = 0; ai < tAnchors.size; ai++) {
+                EntangleAnchorBuild a = tAnchors.get(ai);
+                if (!a.isValid() || !a.enabled) continue;
+                EntangleVaultBuild directV = a.linkedVault();
+
+                if (directV != null && directV.enabled && !(a.isMerged() && directV.isMerged())) {
+                    boolean conflict = a.configItem != null && directV.configItem != null
+                        && a.configItem != directV.configItem;
+                    if (!conflict) {
+                        boolean hl = (selected == a || selected == directV);
+                        EntangleFx.drawLinkLine(a.x, a.y, directV.x, directV.y,
+                            EntangleFx.COLOR_CYAN, hl ? 0.85f : 0.36f, hl);
+                    }
+                }
+
+                // Auto-matched links when anchor has a direct item config
+                if (a.configItem != null && a.configItem != op) {
+                    for (int vi = 0; vi < tVaults.size; vi++) {
+                        EntangleVaultBuild v = tVaults.get(vi);
+                        if (!v.isValid() || !v.enabled || v == directV) continue;
+                        if (a.isMerged() && v.isMerged()) continue;
+                        boolean matched = (v.configItem == a.configItem);
+                        if (!matched) {
+                            RequestProfile prof = scanUnloaders(v, op);
+                            matched = prof.designatedItems.contains(a.configItem);
+                        }
+                        if (matched) {
+                            boolean hl = (selected == a || selected == v);
+                            EntangleFx.drawLinkLine(a.x, a.y, v.x, v.y,
+                                EntangleFx.COLOR_PURPLE, hl ? 0.78f : 0.24f, hl);
+                        }
+                    }
+                }
+            }
         }
     }
 

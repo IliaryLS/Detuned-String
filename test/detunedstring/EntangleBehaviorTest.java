@@ -136,8 +136,9 @@ public class EntangleBehaviorTest {
         test5OperatorSynthesizerComputeAndPow();
         test6VaultSaveLoadPersistence();
         test7DirectOperatorSynthesizerPow();
+        test8DirectItemConfigAndLinking();
 
-        System.out.println("ALL 7 ENTANGLE BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 8 ENTANGLE BEHAVIORAL TESTS PASSED!");
     }
 
     private static void resetWorld() throws Exception {
@@ -414,6 +415,47 @@ public class EntangleBehaviorTest {
         readable.read(addr, val);
         assertTrue((int) val.num() != seed, "T7: seed must rotate after direct payout");
         System.out.println("[PASS] Test 7: Direct LReadable/LWritable PoW on Operator Synthesizer (no MemoryCell needed)");
+    }
+
+    private static void test8DirectItemConfigAndLinking() throws Exception {
+        resetWorld();
+        Team t = Team.sharded;
+        // NO unloader placed — pure direct item config & Anchor->Vault link!
+        Building anchor = place(anchorBlock, 6, 6, t);
+        Building vaultDirect = place(vaultBlock, 16, 6, t);
+        Building vaultOther = place(vaultBlock, 10, 6, t);
+
+        anchor.configure(Items.titanium);
+        anchor.configure(vaultDirect.pos());
+        vaultDirect.configure(Items.titanium);
+        vaultOther.configure(Items.copper);
+
+        anchor.items.set(Items.titanium, 60);
+        anchor.items.set(Items.copper, 60);
+        vaultDirect.items.set(opItem, 100);
+        vaultOther.items.set(opItem, 100);
+
+        step(t);
+        assertEq(vaultDirect.items.get(Items.titanium), 60, "T8: direct linked titanium vault received 60 titanium");
+        assertEq(anchor.items.get(Items.titanium), 0, "T8: anchor drained titanium");
+        assertEq(vaultOther.items.get(Items.copper), 0, "T8: anchor configItem=titanium must block copper transfer");
+        assertEq(anchor.items.get(Items.copper), 60, "T8: copper kept intact on anchor");
+
+        // Verify save/load persistence of configItem and linkedPos on Anchor and configItem on Vault
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        anchor.write(new Writes(new DataOutputStream(baos)));
+        Building anchor2 = place(anchorBlock, 20, 20, t);
+        anchor2.read(new Reads(new DataInputStream(new ByteArrayInputStream(baos.toByteArray()))), anchor.version());
+        assertEq(anchor2.getClass().getField("linkedPos").getInt(anchor2), vaultDirect.pos(), "T8: linkedPos persisted");
+        assertTrue(anchor2.getClass().getField("configItem").get(anchor2) == Items.titanium, "T8: anchor configItem persisted");
+
+        ByteArrayOutputStream vbaos = new ByteArrayOutputStream();
+        vaultDirect.write(new Writes(new DataOutputStream(vbaos)));
+        Building vault2 = place(vaultBlock, 24, 20, t);
+        vault2.read(new Reads(new DataInputStream(new ByteArrayInputStream(vbaos.toByteArray()))), vaultDirect.version());
+        assertTrue(vault2.getClass().getField("configItem").get(vault2) == Items.titanium, "T8: vault configItem persisted");
+
+        System.out.println("[PASS] Test 8: Direct item config, Anchor->Vault linking, and save/load persistence");
     }
 
     private static int hashPow(int k, int seed) {

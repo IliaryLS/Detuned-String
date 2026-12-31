@@ -167,6 +167,41 @@ public final class EntangleFx {
     }
 
     /**
+     * Draws a calm, steady connection line between matched Anchor and Vault nodes
+     * (with a subtle directional chevron at midpoint), replacing noisy per-tick pulse spam.
+     */
+    public static void drawLinkLine(float x1, float y1, float x2, float y2,
+                                    Color color, float alpha, boolean highlighted) {
+        if (Vars.headless || alpha <= 0.01f) return;
+        float prevZ = Draw.z();
+        Draw.z(Layer.blockOver + (highlighted ? 0.4f : 0.05f));
+        Draw.blend(Blending.additive);
+
+        Draw.color(color, alpha);
+        Lines.stroke(highlighted ? 1.8f : 1.0f);
+        Lines.line(x1, y1, x2, y2);
+
+        // Directional midpoint chevron pointing Anchor -> Vault
+        float dx = x2 - x1;
+        float dy = y2 - y1;
+        float len = Mathf.dst(dx, dy);
+        if (len > 14f) {
+            float mx = (x1 + x2) * 0.5f;
+            float my = (y1 + y2) * 0.5f;
+            float ang = Mathf.angle(dx, dy);
+            float chevLen = highlighted ? 5.2f : 3.4f;
+            Draw.color(color, Math.min(1f, alpha * 1.45f));
+            Lines.stroke(highlighted ? 1.7f : 1.1f);
+            Lines.line(mx, my, mx + Mathf.cosDeg(ang + 150f) * chevLen, my + Mathf.sinDeg(ang + 150f) * chevLen);
+            Lines.line(mx, my, mx + Mathf.cosDeg(ang - 150f) * chevLen, my + Mathf.sinDeg(ang - 150f) * chevLen);
+        }
+
+        Draw.blend();
+        Draw.reset();
+        Draw.z(prevZ);
+    }
+
+    /**
      * Draws a pulsed additive compute/PoW energy tether from an adjacent processor or MemoryCell
      * into the Operator Synthesizer, with 2 flowing data orbs moving inward.
      */
