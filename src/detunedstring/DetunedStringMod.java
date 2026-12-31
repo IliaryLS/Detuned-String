@@ -4,6 +4,7 @@ import arc.Events;
 import arc.util.Log;
 import detunedstring.ai.McvDeployCommand;
 import detunedstring.core.VanillaPatchLoader;
+import detunedstring.world.blocks.defense.PeregrineTurretBlock;
 import detunedstring.world.blocks.entangle.EntangleAnchorBlock;
 import detunedstring.world.blocks.entangle.EntangleNetwork;
 import detunedstring.world.blocks.entangle.EntangleVaultBlock;
@@ -43,6 +44,7 @@ public class DetunedStringMod extends Mod {
         ClassMap.classes.put("DetunedEntangleAnchor", EntangleAnchorBlock.class);
         ClassMap.classes.put("DetunedEntangleVault", EntangleVaultBlock.class);
         ClassMap.classes.put("DetunedOperatorSynthesizer", OperatorSynthesizerBlock.class);
+        ClassMap.classes.put("DetunedPeregrineTurret", PeregrineTurretBlock.class);
     }
 
     @Override

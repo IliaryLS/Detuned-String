@@ -114,3 +114,12 @@ tasks.register('testDoralia', JavaExec) {
     mainClass = 'detunedstring.DoraliaBehaviorTest'
     args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
 }
+
+tasks.register('testAntiMissile', JavaExec) {
+    dependsOn tasks.named('jar'), tasks.named('compileTestJava')
+    group = 'verification'
+    description = 'Runs headless behavioral tests for native Java Peregrine anti-missile interception'
+    classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
+    mainClass = 'detunedstring.AntiMissileBehaviorTest'
+    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
+}

@@ -65,3 +65,12 @@
     - 后台矿脉再生：按地图面积与时间均匀采样升级枯竭矿脉，跳过被建筑覆盖或正被开采的格子。
   - `detunedstring.graphics.DoraliaFx`：提供原生 `assimilationWave`、`crystalPulse`（无头服务端通过 `Call.effect` 广播）及治疗弧/跃迁瞬态光束。
 - **验证覆盖**：`DoraliaBehaviorTest`（`./gradlew.bat testDoralia`）覆盖全部 6 项无头行为测试（晶种十字种矿与深水跳过、全局单位同化与采矿机豁免、建筑同化与核心/共振塔免疫、采矿枯竭四阶梯队、双次观测悬停解离、矿脉再生与在采保护），并同步通过 `verifyMod`、`testEntangle` 与 `testMcv`。无头测试不等同于桌面客户端渲染与实机联机验收。
+
+### 已完成：游隼反导拦截原生 Java 化
+
+- **替换脚本**：`scathe-antimissile-wp.mlog`（v2.8，移除 16 炮位接管锁与 1..6 队伍上限）。
+- **核心类**：`detunedstring.world.blocks.defense.PeregrineTurretBlock`（继承 `ItemTurret`，`ClassMap` 注册名 `DetunedPeregrineTurret`）。
+  - 仅在装填 `Items.titanium`（对位拦截弹）且 `hasAmmo()` 时启用反导索敌；装填銰等战略弹头时不会自动对导弹开火。
+  - 识别全部 7 种战略导弹：`scathe-missile`、`scathe-missile-phase`、`scathe-missile-surge`、`meridian-missile-oblivion`、`peregrine-missile-requiem`、`peregrine-missile-photolysis`、`peregrine-missile-fractal`；忽略己方导弹、超射程导弹、普通单位与反导拦截弹本身。
+  - `updateTile()` 在空闲且装填钛弹时每 3 tick（20 Hz）自动扫描最近敌方战略导弹；`validateTarget()` 在目标失效、超射程或弹药清空/切换时立即失锁。
+- **验证覆盖**：`AntiMissileBehaviorTest`（`./gradlew.bat testAntiMissile`）覆盖全部 4 项无头行为测试（类类型与 7 种导弹注册、最近敌方导弹锁定与忽略友方/步兵/超距目标、`validateTarget` 生命周期、銰弹头不自动反导），并同步通过 `verifyMod`、`testEntangle`、`testMcv` 与 `testDoralia`。无头测试不等同于桌面客户端渲染与实机联机验收。

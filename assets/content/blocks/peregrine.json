@@ -1,6 +1,6 @@
 {
   "alwaysUnlocked": true,
-  "type": "ItemTurret",
+  "type": "DetunedPeregrineTurret",
   "category": "turret",
   "databaseTag": "turret",
   "buildVisibility": "shown",
