@@ -132,6 +132,31 @@ public class HeadlessModVerify {
         System.out.printf("SUCCESS! Loaded mod content: blocks=%d items=%d liquids=%d statuses=%d units=%d weathers=%d (total=%d)%n",
             blocks, items, liquids, statuses, units, weathers, total);
 
+        // Execute client-side load() checks (e.g. DrawLiquidRegion.load requiring hasLiquids=true)
+        int loadedBlocks = 0;
+        int loadedUnits = 0;
+        for (var b : Vars.content.blocks()) {
+            if (b.minfo.mod == loaded) {
+                try {
+                    b.load();
+                    loadedBlocks++;
+                } catch (Throwable t) {
+                    throw new AssertionError("Client load() failed for block " + b.name + ": " + t.getMessage(), t);
+                }
+            }
+        }
+        for (var u : Vars.content.units()) {
+            if (u.minfo.mod == loaded) {
+                try {
+                    u.load();
+                    loadedUnits++;
+                } catch (Throwable t) {
+                    throw new AssertionError("Client load() failed for unit " + u.name + ": " + t.getMessage(), t);
+                }
+            }
+        }
+        System.out.printf("Client load() checks passed: blocks=%d units=%d%n", loadedBlocks, loadedUnits);
+
         if (total < 141) {
             throw new AssertionError("Expected at least 141 loaded mod content items, got " + total);
         }

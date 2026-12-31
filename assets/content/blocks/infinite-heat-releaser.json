@@ -15,6 +15,7 @@
   "canOverdrive": false,
   "heatOutput": 400,
   "warmupRate": 1000000,
+  "hasLiquids": true,
   "liquidCapacity": 600,
   "ignoreLiquidFullness": true,
   "dumpExtraLiquid": false,
