@@ -73,6 +73,8 @@
   ],
   "weapons": [
     {
+      "type": "DetunedWeapon",
+      "neutralDamage": true,
       "bullet": {
         "type": "BulletType",
         "splashDamage": 1961000.0,

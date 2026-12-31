@@ -310,6 +310,8 @@
   ],
   "weapons": [
     {
+      "type": "DetunedWeapon",
+      "neutralDamage": true,
       "x": 0,
       "ignoreRotation": true,
       "layerOffset": 10,

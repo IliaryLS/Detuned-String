@@ -82,4 +82,14 @@
 - **采矿枯竭放开硬编码**：任何非 `doraliaTeam` 单位在开采多诺晶矿时均遵循 `cluster -> normal -> poor -> trace -> air` 阶梯枯竭。
 - **游隼反导参数 JSON 化**：`PeregrineTurretBlock` 新增可配置字段 `interceptAmmo`、`interceptScanInterval`、`interceptTargetNames`（默认 7 种导弹仅作为未配置时的兜底），由 `peregrine.json` 驱动。
 - **MCV 与算子合成器注册表化**：`McvSystem` 提供 `registerPair(core, unit)` 映射表；`OperatorSynthesizerBlock` 提供 `registerProcessorWeight(block, weight)` 权重表，便于后续扩展新核心或新处理器。
-- **测试基础设施**：新增共享 `HeadlessTestEnv`（统一无头启动与世界重置）与聚合任务 `./gradlew.bat checkMod`（一键跑通 `verifyMod` + `testEntangle` + `testMcv` + `testDoralia` + `testAntiMissile`）。
+- **测试基础设施**：新增共享 `HeadlessTestEnv`（统一无头启动与世界重置）与聚合任务 `./gradlew.bat checkMod`（一键跑通 `verifyMod` + `testEntangle` + `testMcv` + `testDoralia` + `testAntiMissile` + `testNeutralDamage`）。
+
+### 已完成：武器伤害中立化属性（`DetunedWeapon.neutralDamage`）
+
+- **核心类**：`detunedstring.type.DetunedWeapon`（继承 `Weapon`，`ClassMap` 注册名 `DetunedWeapon`），新增 JSON 布尔属性 `neutralDamage`（默认 `false`）。
+- **实现方式**：开启 `neutralDamage` 时，重写 `bullet(...)` 直接向 `bullet.create(...)` 传入 `NEUTRAL_TEAM = Team.derelict`（Team 0），**全程不修改发射单位的 `unit.team`**。根弹体及其所有嵌套 `fragBullet`、`spawnBullets`、`intervalBullet` 自动继承 Team 0，对友军与敌军均造成伤害；并在单位图鉴属性栏显示 `stat.detuned-string-neutral-damage`。
+- **已接入武器**：
+  - `assets/content/units/meridian-missile-oblivion.json`（寂灭）Weapon #0
+  - `assets/content/units/peregrine-missile-requiem.json`（镇魂曲）Weapon #0
+- **验证覆盖**：`NeutralDamageBehaviorTest`（`./gradlew.bat testNeutralDamage`）覆盖全部 4 项无头行为测试（两枚核弹配置加载、镇魂曲中立伤害及子破片 Team 0 继承与友/敌建筑单位受损、寂灭中立伤害且 `unit.team` 始终保持不变、`neutralDamage=false` 保留友军免疫）。
+- **不迁移项**：`radiation-sickness-wp.mlog`（辐射病世处事件）按需求跳过迁移。
