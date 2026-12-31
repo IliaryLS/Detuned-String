@@ -1,0 +1,50 @@
+{
+  "fullOverride": "detuned-string-copper-junction-full",
+  "type": "GenericCrafter",
+  "category": "liquid",
+  "buildVisibility": "shown",
+  "shownPlanets": ["serpulo"],
+  "alwaysUnlocked": true,
+  "credit": "DP-原子物态",
+  "requirements": [
+    {"item": "copper", "amount": 2},
+    {"item": "metaglass", "amount": 1}
+  ],
+  "rotate": true,
+  "lockRotation": false,
+  "isDuct": true,
+  "noSideBlend": true,
+  "solid": false,
+  "crushFragile": true,
+  "allowRectanglePlacement": false,
+  "allowDiagonal": false,
+  "conveyorPlacement": true,
+  "canOverdrive": false,
+  "ambientSound": "none",
+  "liquidCapacity": 80,
+  "dumpExtraLiquid": false,
+  "ignoreLiquidFullness": false,
+  "consumes": {
+    "liquids": {
+      "liquids": [{"liquid": "water", "amount": 0.000001}],
+      "optional": true,
+      "update": false
+    },
+    "liquid": {"liquid": "detuned-string-steam-water", "amount": 0.05}
+  },
+  "outputLiquids": [
+    {"liquid": "detuned-string-steam-water", "amount": 0.0245},
+    {"liquid": "water", "amount": 0.0005},
+    {"liquid": "detuned-string-steam-water", "amount": 0.0245},
+    {"liquid": "water", "amount": 0.0005}
+  ],
+  "liquidOutputDirections": [0, 1, 2, 3],
+  "drawer": {
+    "type": "DrawMulti",
+    "iconOverride": ["-full"],
+    "drawers": [
+      {"type": "DrawDefault"},
+      {"type": "DrawLiquidOutputs"}
+    ]
+  }
+}

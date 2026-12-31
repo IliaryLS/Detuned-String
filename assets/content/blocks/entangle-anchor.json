@@ -1,4 +1,5 @@
 {
+  "alwaysUnlocked": true,
   "type": "StorageBlock",
   "credit": "DP-原子物态",
   "category": "distribution",
@@ -9,9 +10,9 @@
   ],
   "size": 1,
   "health": 240,
-  "coreMerge": false,
+  "coreMerge": true,
   "hasItems": true,
-  "itemCapacity": 20,
+  "itemCapacity": 60,
   "requirements": [
     {
       "item": "titanium",
@@ -22,11 +23,11 @@
       "amount": 25
     },
     {
-      "item": "atomic-states-entangle-operator",
+      "item": "detuned-string-entangle-operator",
       "amount": 8
     },
     {
-      "item": "atomic-states-myriad-alloy",
+      "item": "detuned-string-myriad-alloy",
       "amount": 4
     }
   ],

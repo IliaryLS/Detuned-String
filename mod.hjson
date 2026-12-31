@@ -1,10 +1,10 @@
-name: "atomic-states"
-displayName: "[#8abcd1]原子[][#ffb6c1]物态[] · Atomic States"
+name: "detuned-string"
+displayName: "[#8abcd1]失准[][#ffb6c1]弦[] · Detuned String"
 author: "IliaryLS"
-description: "以赛普罗为主的《原子物态》原生 Mindustry Mod（由 DataPatcher 内容包迁移升级）。"
-subtitle: "[#8abcd1]Atomic States[] — Native Mod v2"
-version: "2.0.0-alpha.1"
+description: "《潮汐纪元》世界观下的硬物理与工业扩展 Mod（由《原子物态》DataPatcher V3.31 迁移升级）。"
+subtitle: "[#8abcd1]Detuned String[] — Age of Tides Mod"
+version: "3.31.0-alpha.1"
 minGameVersion: 160
-main: "atomicstates.AtomicStatesMod"
+main: "detunedstring.DetunedStringMod"
 java: true
 hidden: false

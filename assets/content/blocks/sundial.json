@@ -1,4 +1,5 @@
 {
+  "alwaysUnlocked": true,
   "type": "ItemTurret",
   "credit": "DP-原子物态",
   "category": "turret",
@@ -10,7 +11,7 @@
   "size": 4,
   "mapColor": "8e846cff",
   "generateIcons": false,
-  "fullOverride": "atomic-states-sundial-full",
+  "fullOverride": "detuned-string-sundial-full",
   "outlineColor": "404049ff",
   "outlineRadius": 4,
   "range": 520.0,
@@ -73,7 +74,7 @@
         "parts": [
           {
             "type": "RegionPart",
-            "name": "atomic-states-sundial-wing-tl",
+            "name": "detuned-string-sundial-wing-tl",
             "outline": false,
             "layer": 49.99,
             "rotation": 90.0,
@@ -91,7 +92,7 @@
           },
           {
             "type": "RegionPart",
-            "name": "atomic-states-sundial-wing-tr",
+            "name": "detuned-string-sundial-wing-tr",
             "outline": false,
             "layer": 49.99,
             "rotation": 90.0,
@@ -109,7 +110,7 @@
           },
           {
             "type": "RegionPart",
-            "name": "atomic-states-sundial-wing-br",
+            "name": "detuned-string-sundial-wing-br",
             "outline": false,
             "layer": 49.99,
             "rotation": 90.0,
@@ -127,7 +128,7 @@
           },
           {
             "type": "RegionPart",
-            "name": "atomic-states-sundial-wing-bl",
+            "name": "detuned-string-sundial-wing-bl",
             "outline": false,
             "layer": 49.99,
             "rotation": 90.0,
@@ -195,7 +196,7 @@
     ]
   },
   "ammoTypes": {
-    "atomic-states-einsteinium": {
+    "detuned-string-einsteinium": {
       "type": "FireBulletType",
       "speed": 5.2,
       "lifetime": 105.0,
@@ -640,7 +641,7 @@
         }
       }
     },
-    "atomic-states-doralia": {
+    "detuned-string-doralia": {
       "type": "FireBulletType",
       "speed": 5.2,
       "lifetime": 105.0,
@@ -910,7 +911,7 @@
             "colorFrom": "ffffff00",
             "colorTo": "ffffffff",
             "lightOpacity": 0.0,
-            "region": "atomic-states-sundial-meteor",
+            "region": "detuned-string-sundial-meteor",
             "spin": 4.5
           }
         ]
@@ -950,7 +951,7 @@
         "despawnSound": "none",
         "despawnHit": true,
         "despawnEffect": "none",
-        "puddleLiquid": "atomic-states-liquid-doralian",
+        "puddleLiquid": "detuned-string-liquid-doralian",
         "puddles": 5,
         "puddleRange": 28.0,
         "puddleAmount": 22.0,
@@ -1035,7 +1036,7 @@
               "colorTo": "0d291400",
               "lightOpacity": 0.0,
               "interp": "pow5In",
-              "region": "atomic-states-wasteland-scorch"
+              "region": "detuned-string-wasteland-scorch"
             },
             {
               "type": "WaveEffect",
@@ -1052,7 +1053,7 @@
             },
             {
               "type": "ParticleEffect",
-              "region": "atomic-states-wasteland-embers",
+              "region": "detuned-string-wasteland-embers",
               "particles": 1,
               "length": 0.0,
               "sizeFrom": 72.0,
@@ -1300,9 +1301,9 @@
             "despawnEffect": "none",
             "splashDamage": 48.0,
             "splashDamageRadius": 72.0,
-            "status": "atomic-states-assimtherizing",
+            "status": "detuned-string-assimtherizing",
             "statusDuration": 60.0,
-            "puddleLiquid": "atomic-states-liquid-doralian",
+            "puddleLiquid": "detuned-string-liquid-doralian",
             "puddles": 1,
             "puddleRange": 46.0,
             "puddleAmount": 14.0,
@@ -1333,7 +1334,7 @@
                 },
                 {
                   "type": "ParticleEffect",
-                  "region": "atomic-states-wasteland-embers",
+                  "region": "detuned-string-wasteland-embers",
                   "particles": 1,
                   "length": 0.0,
                   "sizeFrom": 72.0,
@@ -1401,7 +1402,7 @@
                   "despawnEffect": "none",
                   "sticky": true,
                   "stickyExtraLifetime": 120,
-                  "status": "atomic-states-assimtherizing",
+                  "status": "detuned-string-assimtherizing",
                   "statusDuration": 60,
                   "fragOnHit": false,
                   "fragBullet": {
@@ -1451,7 +1452,7 @@
                     "despawnEffect": "none",
                     "sticky": true,
                     "stickyExtraLifetime": 120,
-                    "status": "atomic-states-assimtherizing",
+                    "status": "detuned-string-assimtherizing",
                     "statusDuration": 60,
                     "fragOnHit": false,
                     "homingDelay": 12,
@@ -1505,7 +1506,7 @@
                       "despawnEffect": "none",
                       "sticky": true,
                       "stickyExtraLifetime": 120,
-                      "status": "atomic-states-assimtherizing",
+                      "status": "detuned-string-assimtherizing",
                       "statusDuration": 60,
                       "fragOnHit": false,
                       "homingDelay": 12,
@@ -1559,7 +1560,7 @@
                         "despawnEffect": "none",
                         "sticky": true,
                         "stickyExtraLifetime": 120,
-                        "status": "atomic-states-assimtherizing",
+                        "status": "detuned-string-assimtherizing",
                         "statusDuration": 60,
                         "fragOnHit": false,
                         "homingDelay": 12,
@@ -1606,9 +1607,9 @@
             }
           ]
         },
-        "status": "atomic-states-assimtherizing",
+        "status": "detuned-string-assimtherizing",
         "statusDuration": 60.0,
-        "despawnUnit": "atomic-states-doralia-seed",
+        "despawnUnit": "detuned-string-doralia-seed",
         "despawnUnitCount": 1,
         "despawnUnitRadius": 0.1
       }
@@ -1616,6 +1617,7 @@
   },
   "requirements": [
     {
+      "item": "copper",
       "amount": 535
     },
     {
@@ -1635,11 +1637,11 @@
       "amount": 410
     },
     {
-      "item": "atomic-states-crystal-thorium",
+      "item": "detuned-string-crystal-thorium",
       "amount": 550
     },
     {
-      "item": "atomic-states-doralia",
+      "item": "detuned-string-doralia",
       "amount": 135
     }
   ],

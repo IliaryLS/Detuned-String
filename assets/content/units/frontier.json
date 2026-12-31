@@ -1,1 +1,426 @@
-{"hitSize":68.0,"speed":0.54,"drag":0.05,"health":32000.0,"rotateSpeed":0.6,"weapons":[{"name":"frontier-catapult","x":1.5,"mirror":"false","recoil":-65.0,"reload":125.0,"layerOffset":0.01,"shootY":65.0,"bullet":{"spawnUnit":"atomic-states-frontier-saiun","speed":8.0},"shootCone":361.0,"shootStatus":"slow","minWarmup":0.9,"shootWarmupSpeed":0.02,"shootSound":"shootPayload","y":-6.0},{"name":"frontier-annealing","type":"Weapon","bullet":{"type":"ContinuousLaserBulletType","status":"atomic-states-annealed","length":180.0,"largeHit":"false","damage":5.0,"lifetime":10.0,"width":3.0,"shake":0.0,"pierce":"false","fadeTime":0.0,"colors":["ffb14eff","ffc98fff"],"hitColor":"ffffff00","pierceArmor":"true","statusDuration":1120.0,"hitEffect":"hitFlameSmall","impact":"false","lightStroke":20.0,"frontLength":25.0,"strokeFrom":1.0,"strokeTo":0.8,"oscMag":1.0,"oscScl":3.0},"x":12.75,"y":45.0,"rotate":"true","reload":10.0,"mirror":"false","alwaysContinuous":"true","shootY":8.0,"recoil":0.2,"shootSound":"beamParallax","autoTarget":"true","controllable":"false","useAttackRange":"false","shootX":1.0},{"type":"PointDefenseWeapon","name":"frontier-pointdefence","x":17.5,"mirror":"false","y":23.0,"targetSwitchInterval":5.0,"reload":3.0,"useAttackRange":"true","color":"8abcd1ff","shoot":{"shots":3.0},"bullet":{"damage":20.0,"rangeOverride":180.0,"maxRange":180.0}},{"type":"RepairBeamWeapon","shootStatus":"slow","y":40.0,"x":-20.0,"mirror":"false","beamWidth":1.2,"laserColor":"7ebed8ff","repairSpeed":2.0,"layerOffset":0.01,"name":"frontier-repair-tower"},{"type":"RepairBeamWeapon","shootStatus":"slow","y":50.0,"x":-20.0,"mirror":"false","beamWidth":1.2,"laserColor":"7ebed8ff","repairSpeed":2.0,"layerOffset":0.01,"name":"frontier-repair-tower"}],"armor":19.0,"abilities":[{"type":"UnitSpawnAbility","unit":"atomic-states-frontier-equinox","spawnY":-40.0,"spawnTime":600.0,"spawnX":17.0},{"type":"SpawnDeathAbility","unit":"atomic-states-frontier-wreck","spread":0.0,"faceOutwards":"false"}],"hideDetails":"false","parts":[{"type":"RegionPart","suffix":"-glow","heatLight":"true","recoilIndex":0.0,"colorTo":"ffffffff","outline":"false","color":"ffffff00"},{"type":"RegionPart","name":"atomic-states-frontier-saiun","x":1.25,"y":-24.0,"layerOffset":0.02,"outline":"false","moveY":20.0},{"type":"RegionPart","name":"atomic-states-frontier-saiun","clampProgress":"false","x":-12.0,"rotation":-135.0,"outline":"false"},{"type":"RegionPart","name":"atomic-states-frontier-saiun","clampProgress":"false","y":12.0,"x":-12.0,"rotation":-135.0,"outline":"false"},{"type":"RegionPart","name":"atomic-states-frontier-saiun","clampProgress":"false","y":25.0,"x":-15.0,"rotation":-135.0,"outline":"false"},{"type":"RegionPart","name":"atomic-states-frontier-equinox","x":-20.0,"y":-30.0,"rotation":-45.0,"layerOffset":0.01,"outline":"false"},{"type":"RegionPart","name":"atomic-states-frontier-equinox","x":-12.0,"y":-45.0,"layerOffset":0.01,"outline":"false","rotation":-45.0}],"shownPlanets":["serpulo"],"type":"naval","targetFlags":["turret","core"]}
+{
+  "alwaysUnlocked": true,
+  "hitSize": 68.0,
+  "range": 512,
+  "maxRange": 512,
+  "speed": 0.54,
+  "drag": 0.05,
+  "health": 20000,
+  "rotateSpeed": 0.6,
+  "weapons": [
+    {
+      "name": "frontier-catapult",
+      "x": 1.5,
+      "mirror": false,
+      "recoil": -65.0,
+      "reload": 360,
+      "layerOffset": 0.01,
+      "shootY": 65.0,
+      "bullet": {
+        "spawnUnit": "detuned-string-frontier-saiun",
+        "rangeOverride": 512,
+        "speed": 8.0
+      },
+      "shootCone": 361.0,
+      "shootStatus": "slow",
+      "minWarmup": 0.9,
+      "shootWarmupSpeed": 0.02,
+      "shootSound": "shootPayload",
+      "y": -6.0
+    },
+    {
+      "name": "frontier-annealing",
+      "type": "Weapon",
+      "bullet": {
+        "type": "ContinuousLaserBulletType",
+        "status": "detuned-string-naval-fire",
+        "length": 180.0,
+        "largeHit": false,
+        "damage": 5.0,
+        "lifetime": 10.0,
+        "width": 3.0,
+        "shake": 0.0,
+        "pierce": false,
+        "fadeTime": 0.0,
+        "colors": [
+          "ffb14eff",
+          "ffc98fff"
+        ],
+        "hitColor": "ffffff00",
+        "pierceArmor": true,
+        "statusDuration": 360.0,
+        "hitEffect": "hitFlameSmall",
+        "impact": false,
+        "lightStroke": 20.0,
+        "frontLength": 25.0,
+        "strokeFrom": 1.0,
+        "strokeTo": 0.8,
+        "oscMag": 1.0,
+        "oscScl": 3.0
+      },
+      "x": 12.75,
+      "y": 45.0,
+      "rotate": true,
+      "reload": 10.0,
+      "mirror": false,
+      "alwaysContinuous": true,
+      "shootY": 8.0,
+      "recoil": 0.2,
+      "shootSound": "beamParallax",
+      "autoTarget": true,
+      "controllable": false,
+      "useAttackRange": false,
+      "shootX": 1.0
+    },
+    {
+      "type": "PointDefenseWeapon",
+      "name": "frontier-pointdefence",
+      "x": 17.5,
+      "mirror": false,
+      "y": 23.0,
+      "targetSwitchInterval": 5.0,
+      "reload": 3.0,
+      "useAttackRange": false,
+      "color": "8abcd1ff",
+      "shoot": {
+        "shots": 3.0
+      },
+      "bullet": {
+        "damage": 20.0,
+        "rangeOverride": 180.0,
+        "maxRange": 180.0
+      }
+    },
+    {
+      "type": "RepairBeamWeapon",
+      "targetBuildings": true,
+      "shootStatus": "slow",
+      "y": 40.0,
+      "x": -20.0,
+      "mirror": false,
+      "beamWidth": 1.2,
+      "laserColor": "7ebed8ff",
+      "repairSpeed": 2.0,
+      "layerOffset": 0.01,
+      "name": "frontier-repair-tower"
+    },
+    {
+      "type": "RepairBeamWeapon",
+      "targetBuildings": true,
+      "shootStatus": "slow",
+      "y": 50.0,
+      "x": -20.0,
+      "mirror": false,
+      "beamWidth": 1.2,
+      "laserColor": "7ebed8ff",
+      "repairSpeed": 2.0,
+      "layerOffset": 0.01,
+      "name": "frontier-repair-tower"
+    },
+    {
+      "name": "tide-aa",
+      "x": 22,
+      "y": 18,
+      "shootY": 2.5,
+      "mirror": true,
+      "rotate": true,
+      "rotateSpeed": 15,
+      "shootCone": 20,
+      "reload": 26,
+      "shootSound": "shootScatter",
+      "controllable": false,
+      "autoTarget": true,
+      "useAttackRange": false,
+      "targetInterval": 6,
+      "targetSwitchInterval": 14,
+      "alternate": false,
+      "shootSoundVolume": 0.36,
+      "recoil": 0.35,
+      "bullet": {
+        "type": "FlakBulletType",
+        "damage": 32,
+        "speed": 11,
+        "lifetime": 22,
+        "keepVelocity": false,
+        "collidesAir": true,
+        "width": 4.5,
+        "height": 9,
+        "trailWidth": 1.1,
+        "trailLength": 5,
+        "frontColor": "edfbff",
+        "backColor": "8abcd1",
+        "trailColor": "8abcd1",
+        "hitColor": "8abcd1",
+        "hitEffect": {
+          "type": "MultiEffect",
+          "effects": [
+            {
+              "type": "WaveEffect",
+              "lifetime": 16,
+              "sizeFrom": 4,
+              "sizeTo": 36,
+              "strokeFrom": 2.4,
+              "strokeTo": 0,
+              "interp": "pow3Out",
+              "colorFrom": "d8f6ff",
+              "colorTo": "8abcd100"
+            },
+            {
+              "type": "ParticleEffect",
+              "particles": 7,
+              "length": 26,
+              "baseLength": 3,
+              "lifetime": 38,
+              "sizeFrom": 4.2,
+              "sizeTo": 1.2,
+              "interp": "pow3Out",
+              "sizeInterp": "pow2In",
+              "colorFrom": "3a434ecc",
+              "colorTo": "262e3800",
+              "lightOpacity": 0
+            },
+            {
+              "type": "ParticleEffect",
+              "particles": 8,
+              "length": 30,
+              "baseLength": 2,
+              "lifetime": 14,
+              "line": true,
+              "lenFrom": 6.5,
+              "lenTo": 1,
+              "strokeFrom": 1.3,
+              "strokeTo": 0.2,
+              "interp": "pow3Out",
+              "colorFrom": "fff0c8",
+              "colorTo": "8abcd100"
+            }
+          ]
+        },
+        "smokeEffect": {
+          "type": "ParticleEffect",
+          "followParent": false,
+          "rotWithParent": false,
+          "particles": 3,
+          "cone": 26,
+          "length": 14,
+          "baseLength": 1,
+          "lifetime": 44,
+          "sizeFrom": 1.8,
+          "sizeTo": 3.8,
+          "interp": "pow3Out",
+          "colorFrom": "c8d3da88",
+          "colorTo": "7f909e00",
+          "lightOpacity": 0
+        },
+        "collidesGround": false,
+        "collidesTiles": false,
+        "targetBlocks": false,
+        "explodeRange": 26,
+        "splashDamage": 56,
+        "splashDamageRadius": 42,
+        "despawnEffect": "none"
+      },
+      "shoot": {
+        "shots": 2,
+        "shotDelay": 4
+      }
+    },
+    {
+      "name": "tide-aa",
+      "x": 22,
+      "y": -18,
+      "shootY": 2.5,
+      "mirror": true,
+      "rotate": true,
+      "rotateSpeed": 15,
+      "shootCone": 20,
+      "reload": 26,
+      "shootSound": "shootScatter",
+      "controllable": false,
+      "autoTarget": true,
+      "useAttackRange": false,
+      "targetInterval": 6,
+      "targetSwitchInterval": 14,
+      "alternate": false,
+      "shootSoundVolume": 0.36,
+      "recoil": 0.35,
+      "bullet": {
+        "type": "FlakBulletType",
+        "damage": 32,
+        "speed": 11,
+        "lifetime": 22,
+        "keepVelocity": false,
+        "collidesAir": true,
+        "width": 4.5,
+        "height": 9,
+        "trailWidth": 1.1,
+        "trailLength": 5,
+        "frontColor": "edfbff",
+        "backColor": "8abcd1",
+        "trailColor": "8abcd1",
+        "hitColor": "8abcd1",
+        "hitEffect": {
+          "type": "MultiEffect",
+          "effects": [
+            {
+              "type": "WaveEffect",
+              "lifetime": 16,
+              "sizeFrom": 4,
+              "sizeTo": 36,
+              "strokeFrom": 2.4,
+              "strokeTo": 0,
+              "interp": "pow3Out",
+              "colorFrom": "d8f6ff",
+              "colorTo": "8abcd100"
+            },
+            {
+              "type": "ParticleEffect",
+              "particles": 7,
+              "length": 26,
+              "baseLength": 3,
+              "lifetime": 38,
+              "sizeFrom": 4.2,
+              "sizeTo": 1.2,
+              "interp": "pow3Out",
+              "sizeInterp": "pow2In",
+              "colorFrom": "3a434ecc",
+              "colorTo": "262e3800",
+              "lightOpacity": 0
+            },
+            {
+              "type": "ParticleEffect",
+              "particles": 8,
+              "length": 30,
+              "baseLength": 2,
+              "lifetime": 14,
+              "line": true,
+              "lenFrom": 6.5,
+              "lenTo": 1,
+              "strokeFrom": 1.3,
+              "strokeTo": 0.2,
+              "interp": "pow3Out",
+              "colorFrom": "fff0c8",
+              "colorTo": "8abcd100"
+            }
+          ]
+        },
+        "smokeEffect": {
+          "type": "ParticleEffect",
+          "followParent": false,
+          "rotWithParent": false,
+          "particles": 3,
+          "cone": 26,
+          "length": 14,
+          "baseLength": 1,
+          "lifetime": 44,
+          "sizeFrom": 1.8,
+          "sizeTo": 3.8,
+          "interp": "pow3Out",
+          "colorFrom": "c8d3da88",
+          "colorTo": "7f909e00",
+          "lightOpacity": 0
+        },
+        "collidesGround": false,
+        "collidesTiles": false,
+        "targetBlocks": false,
+        "explodeRange": 26,
+        "splashDamage": 56,
+        "splashDamageRadius": 42,
+        "despawnEffect": "none"
+      },
+      "shoot": {
+        "shots": 2,
+        "shotDelay": 4
+      }
+    }
+  ],
+  "armor": 14,
+  "abilities": [
+    {
+      "type": "UnitSpawnAbility",
+      "unit": "detuned-string-frontier-equinox",
+      "spawnY": -40.0,
+      "spawnTime": 600.0,
+      "spawnX": 17.0
+    },
+    {
+      "type": "SpawnDeathAbility",
+      "unit": "detuned-string-frontier-wreck",
+      "spread": 0.0,
+      "faceOutwards": false
+    }
+  ],
+  "hideDetails": false,
+  "parts": [
+    {
+      "type": "RegionPart",
+      "suffix": "-glow",
+      "heatLight": true,
+      "recoilIndex": 0.0,
+      "colorTo": "ffffffff",
+      "outline": false,
+      "color": "ffffff00"
+    },
+    {
+      "type": "RegionPart",
+      "name": "detuned-string-frontier-saiun",
+      "x": 1.25,
+      "y": -24.0,
+      "layerOffset": 0.02,
+      "outline": false,
+      "moveY": 20.0
+    },
+    {
+      "type": "RegionPart",
+      "name": "detuned-string-frontier-saiun",
+      "clampProgress": false,
+      "x": -12.0,
+      "rotation": -135.0,
+      "outline": false
+    },
+    {
+      "type": "RegionPart",
+      "name": "detuned-string-frontier-saiun",
+      "clampProgress": false,
+      "y": 12.0,
+      "x": -12.0,
+      "rotation": -135.0,
+      "outline": false
+    },
+    {
+      "type": "RegionPart",
+      "name": "detuned-string-frontier-saiun",
+      "clampProgress": false,
+      "y": 25.0,
+      "x": -15.0,
+      "rotation": -135.0,
+      "outline": false
+    },
+    {
+      "type": "RegionPart",
+      "name": "detuned-string-frontier-equinox",
+      "x": -20.0,
+      "y": -30.0,
+      "rotation": -45.0,
+      "layerOffset": 0.01,
+      "outline": false
+    },
+    {
+      "type": "RegionPart",
+      "name": "detuned-string-frontier-equinox",
+      "x": -12.0,
+      "y": -45.0,
+      "layerOffset": 0.01,
+      "outline": false,
+      "rotation": -45.0
+    }
+  ],
+  "shownPlanets": [
+    "serpulo"
+  ],
+  "type": "naval",
+  "targetFlags": [
+    "turret",
+    "core"
+  ]
+}

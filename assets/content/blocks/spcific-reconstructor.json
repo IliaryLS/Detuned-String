@@ -1,1 +1,86 @@
-{"size":2.0,"category":"units","databaseTag":"units","upgrades":[["crawler","atomic-states-mygalix"],["flare","atomic-states-equinox"],["retusa","atomic-states-cyanonorm"],["risso","atomic-states-wake"],["mono","atomic-states-plantago"],["nova","atomic-states-prelude"]],"consumes":{"liquid":{"liquid":"atomic-states-steam-water","amount":0.05},"items":{"items":[{"item":"titanium","amount":15.0}]}},"capacities":[0.0,0.0,0.0,0.0,0.0,0.0,40.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"constructTime":780.0,"createSoundVolume":0.2,"credit":"DP-原子物态","type":"Reconstructor","buildVisibility":"shown","requirements":[{"amount":30.0},{"item":"titanium","amount":80.0},{"item":"graphite","amount":20.0}],"shownPlanets":["serpulo"],"hideDetails":false}
+{
+  "alwaysUnlocked": true,
+  "size": 2.0,
+  "category": "units",
+  "databaseTag": "units",
+  "upgrades": [
+    [
+      "crawler",
+      "detuned-string-mygalix"
+    ],
+    [
+      "flare",
+      "detuned-string-glint"
+    ],
+    [
+      "retusa",
+      "detuned-string-cyanonorm"
+    ],
+    [
+      "risso",
+      "detuned-string-wake"
+    ],
+    [
+      "mono",
+      "detuned-string-plantago"
+    ],
+    [
+      "nova",
+      "detuned-string-prelude"
+    ]
+  ],
+  "consumes": {
+    "liquid": {
+      "liquid": "detuned-string-steam-water",
+      "amount": 0.05
+    },
+    "items": {
+      "items": [
+        {
+          "item": "titanium",
+          "amount": 15.0
+        }
+      ]
+    }
+  },
+  "capacities": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    40.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "constructTime": 780.0,
+  "createSoundVolume": 0.2,
+  "credit": "DP-原子物态",
+  "type": "Reconstructor",
+  "buildVisibility": "shown",
+  "requirements": [
+    {
+      "item": "copper",
+      "amount": 30.0
+    },
+    {
+      "item": "titanium",
+      "amount": 80.0
+    },
+    {
+      "item": "graphite",
+      "amount": 20.0
+    }
+  ],
+  "shownPlanets": [
+    "serpulo"
+  ],
+  "hideDetails": false
+}

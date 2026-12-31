@@ -1,1 +1,55 @@
-{"size":"2","heatRequirement":8.0,"maxEfficiency":4.0,"consumes":{"liquid":{"liquid":"water","amount":0.4}},"rotate":"false","lockRotation":"true","credit":"DP-原子物态","quickRotate":"false","category":"crafting","databaseTag":"crafting","alwaysUnlocked":"true","buildVisibility":"shown","drawer":{"type":"DrawMulti","drawers":[{"type":"DrawRegion","name":"atomic-states-heat-exchanger-bottom"},{"type":"DrawLiquidTile","drawLiquid":"water","padBottom":0.0},{"type":"DrawBubbles","color":"dfdfdfff","amount":22.0,"radius":1.6,"sides":8.0,"recurrence":5.0,"spread":7.0,"fill":"true"},{"type":"DrawRegion","name":"atomic-states-heat-exchanger-fans","drawPlan":"false","buildingRotate":"true","rotateSpeed":6.0},{"type":"DrawLiquidTile","drawLiquid":"atomic-states-steam-water"},{"type":"DrawRegion","suffix":"-top"},{"type":"DrawHeatInput"}]},"canOverdrive":"false","updateEffectChance":0.0,"requirements":[{"amount":75.0},{"item":"metaglass","amount":50.0},{"item":"graphite","amount":25.0}],"outputLiquid":{"liquid":"atomic-states-steam-water","amount":0.4},"shownPlanets":["serpulo"],"type":"HeatCrafter","hideDetails":false}
+{
+  "size": "2",
+  "heatRequirement": 8.0,
+  "maxEfficiency": 4.0,
+  "consumes": {
+    "liquid": {
+      "liquid": "water",
+      "amount": 0.4
+    }
+  },
+  "rotate": false,
+  "lockRotation": true,
+  "credit": "DP-原子物态",
+  "quickRotate": false,
+  "category": "crafting",
+  "databaseTag": "crafting",
+  "alwaysUnlocked": true,
+  "buildVisibility": "shown",
+  "fullOverride": "detuned-string-heat-exchanger-full",
+  "drawer": {
+    "type": "DrawMulti",
+    "iconOverride": ["-full"],
+    "drawers": [
+      {"type": "DrawRegion", "suffix": "-bottom"},
+      {"type": "DrawLiquidTile", "drawLiquid": "water", "padding": 4.0},
+      {"type": "DrawDefault"},
+      {"type": "DrawHeatInput"}
+    ]
+  },
+  "canOverdrive": false,
+  "updateEffectChance": 0.0,
+  "requirements": [
+    {
+      "item": "copper",
+      "amount": 75.0
+    },
+    {
+      "item": "metaglass",
+      "amount": 50.0
+    },
+    {
+      "item": "graphite",
+      "amount": 25.0
+    }
+  ],
+  "outputLiquid": {
+    "liquid": "detuned-string-steam-water",
+    "amount": 0.4
+  },
+  "shownPlanets": [
+    "serpulo"
+  ],
+  "type": "HeatCrafter",
+  "hideDetails": false
+}

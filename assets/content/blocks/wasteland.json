@@ -1,4 +1,5 @@
 {
+  "alwaysUnlocked": true,
   "type": "ItemTurret",
   "credit": "DP-原子物态",
   "category": "turret",
@@ -24,11 +25,11 @@
       "amount": 380
     },
     {
-      "item": "atomic-states-crystal-thorium",
+      "item": "detuned-string-crystal-thorium",
       "amount": 160
     },
     {
-      "item": "atomic-states-doralia",
+      "item": "detuned-string-doralia",
       "amount": 35
     }
   ],
@@ -58,13 +59,14 @@
   "recoil": 0.65,
   "recoilTime": 26,
   "shake": 2.6,
-  "fullOverride": "atomic-states-wasteland-full",
+  "fullOverride": "detuned-string-wasteland-full",
   "drawer": {
     "type": "DrawTurret",
     "parts": [
       {
         "type": "RegionPart",
-        "name": "atomic-states-wasteland-barrel",
+        "name": "detuned-string-wasteland-barrel",
+        "outline": false,
         "layerOffset": 0.01,
         "progress": "recoil",
         "moveY": -3.25,
@@ -77,12 +79,14 @@
       },
       {
         "type": "RegionPart",
-        "name": "atomic-states-wasteland-hub",
+        "name": "detuned-string-wasteland-hub",
+        "outline": false,
         "layerOffset": 0.02
       },
       {
         "type": "RegionPart",
-        "name": "atomic-states-wasteland-left",
+        "name": "detuned-string-wasteland-left",
+        "outline": false,
         "layerOffset": 0.03,
         "progress": "warmup",
         "moveX": -1.25,
@@ -97,7 +101,8 @@
       },
       {
         "type": "RegionPart",
-        "name": "atomic-states-wasteland-right",
+        "name": "detuned-string-wasteland-right",
+        "outline": false,
         "layerOffset": 0.03,
         "progress": "warmup",
         "moveX": 1.25,
@@ -126,7 +131,7 @@
           "layerOffset": 0.04
         }
       ],
-      "atomic-states-doralia": [
+      "detuned-string-doralia": [
         {
           "type": "ShapePart",
           "y": -5.75,
@@ -140,7 +145,7 @@
           "layerOffset": 0.04
         }
       ],
-      "atomic-states-einsteinium": [
+      "detuned-string-einsteinium": [
         {
           "type": "ShapePart",
           "y": -5.75,
@@ -202,7 +207,7 @@
                 "colorTo": "61271100",
                 "lightOpacity": 0,
                 "colorInterp": "pow5In",
-                "region": "atomic-states-wasteland-scorch"
+                "region": "detuned-string-wasteland-scorch"
               },
               {
                 "type": "WaveEffect",
@@ -301,7 +306,7 @@
               },
               {
                 "type": "ParticleEffect",
-                "region": "atomic-states-wasteland-embers",
+                "region": "detuned-string-wasteland-embers",
                 "particles": 1,
                 "length": 0,
                 "sizeFrom": 36,
@@ -396,7 +401,7 @@
                   },
                   {
                     "type": "ParticleEffect",
-                    "region": "atomic-states-wasteland-embers",
+                    "region": "detuned-string-wasteland-embers",
                     "particles": 1,
                     "length": 0,
                     "sizeFrom": 36,
@@ -500,7 +505,7 @@
       "collidesGround": true,
       "speed": 2.3333333
     },
-    "atomic-states-doralia": {
+    "detuned-string-doralia": {
       "type": "MultiBulletType",
       "damage": 0,
       "scaleLife": true,
@@ -640,7 +645,7 @@
                 "sizeInterp": "pow2Out",
                 "colorInterp": "linear",
                 "lightOpacity": 0,
-                "region": "atomic-states-doralia",
+                "region": "detuned-string-doralia",
                 "spin": 5
               },
               {
@@ -655,7 +660,7 @@
                 "colorTo": "367c3800",
                 "lightOpacity": 0,
                 "colorInterp": "pow5In",
-                "region": "atomic-states-wasteland-corrosion"
+                "region": "detuned-string-wasteland-corrosion"
               },
               {
                 "type": "WaveEffect",
@@ -898,7 +903,7 @@
             "despawnEffect": "none",
             "sticky": true,
             "stickyExtraLifetime": 120,
-            "status": "atomic-states-assimtherizing",
+            "status": "detuned-string-assimtherizing",
             "statusDuration": 60,
             "fragOnHit": false,
             "fragBullet": {
@@ -948,7 +953,7 @@
               "despawnEffect": "none",
               "sticky": true,
               "stickyExtraLifetime": 120,
-              "status": "atomic-states-assimtherizing",
+              "status": "detuned-string-assimtherizing",
               "statusDuration": 60,
               "fragOnHit": false,
               "homingDelay": 12,
@@ -1002,7 +1007,7 @@
                 "despawnEffect": "none",
                 "sticky": true,
                 "stickyExtraLifetime": 120,
-                "status": "atomic-states-assimtherizing",
+                "status": "detuned-string-assimtherizing",
                 "statusDuration": 60,
                 "fragOnHit": false,
                 "homingDelay": 12,
@@ -1056,7 +1061,7 @@
                   "despawnEffect": "none",
                   "sticky": true,
                   "stickyExtraLifetime": 120,
-                  "status": "atomic-states-assimtherizing",
+                  "status": "detuned-string-assimtherizing",
                   "statusDuration": 60,
                   "fragOnHit": false,
                   "homingDelay": 12,
@@ -1128,7 +1133,7 @@
                   "lightOpacity": 0,
                   "hitEffect": {
                     "type": "ParticleEffect",
-                    "region": "atomic-states-wasteland-veins",
+                    "region": "detuned-string-wasteland-veins",
                     "particles": 1,
                     "length": 0,
                     "useRotation": false,
@@ -1380,7 +1385,7 @@
       "collidesGround": true,
       "speed": 2.3333333
     },
-    "atomic-states-einsteinium": {
+    "detuned-string-einsteinium": {
       "type": "MultiBulletType",
       "damage": 0,
       "scaleLife": true,

@@ -1,1 +1,17 @@
-{"credit":"Iliary艾铭","allDatabaseTabs":"true","alwaysUnlocked":"false","hideDetails":"false","selectionSize":48.0,"type":"StaticProp","shownPlanets":["serpulo"],"buildVisibility":"editorOnly"}
+{
+  "credit": "Iliary艾铭",
+  "allDatabaseTabs": true,
+  "alwaysUnlocked": false,
+  "hideDetails": false,
+  "selectionSize": 48.0,
+  "type": "StaticProp",
+  "size": 2,
+  "update": true,
+  "unitMoveBreakable": false,
+  "targetable": false,
+  "drawTeamOverlay": false,
+  "shownPlanets": [
+    "serpulo"
+  ],
+  "buildVisibility": "editorOnly"
+}

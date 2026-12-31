@@ -1,1 +1,35 @@
-{"type":"LiquidRouter","size":2.0,"hideDetails":"false","liquidPadding":5.0,"shownPlanets":["serpulo"],"buildVisibility":"shown","consumes":{"liquids":{"liquids":[{"liquid":"atomic-states-steam-water"}],"optional":"true"}},"liquidCapacity":3500.0,"requirements":[{"item":"metaglass","amount":10.0},{"item":"thorium","amount":15.0}],"category":"liquid","credit":"DP-原子物态"}
+{
+  "alwaysUnlocked": true,
+  "fullOverride": "detuned-string-highpress-tank-full",
+  "type": "LiquidRouter",
+  "size": 2.0,
+  "hideDetails": false,
+  "liquidPadding": 4.5,
+  "shownPlanets": [
+    "serpulo"
+  ],
+  "buildVisibility": "shown",
+  "consumes": {
+    "liquids": {
+      "liquids": [
+        {
+          "liquid": "detuned-string-steam-water"
+        }
+      ],
+      "optional": true
+    }
+  },
+  "liquidCapacity": 3500.0,
+  "requirements": [
+    {
+      "item": "metaglass",
+      "amount": 10.0
+    },
+    {
+      "item": "thorium",
+      "amount": 15.0
+    }
+  ],
+  "category": "liquid",
+  "credit": "DP-原子物态"
+}

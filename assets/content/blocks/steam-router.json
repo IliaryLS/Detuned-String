@@ -1,1 +1,65 @@
-{"type":"HeatProducer","rotate":"false","quickRotate":"false","warmupRate":0.1,"ignoreLiquidFullness":"false","outputsLiquid":"true","conductivePower":"false","consumes":{"liquids":{"liquids":[{"liquid":"atomic-states-steam-water","amount":0.4}]}},"floating":"true","outputLiquids":[{"amount":0.4},{"liquid":"atomic-states-steam-water","amount":0.0}],"buildVisibility":"shown","category":"liquid","credit":"DP-原子物态","requirements":[{"amount":2.0},{"item":"metaglass","amount":4.0}],"ambientSound":"none","alwaysUnlocked":"true","databaseTag":"liquid","heatOutput":2.0,"liquidPressure":50.0,"dumpExtraLiquid":"false","shownPlanets":["serpulo"],"hideDetails":false}
+{
+  "fullOverride": "detuned-string-steam-router-full",
+  "drawer": {
+    "type": "DrawMulti",
+    "iconOverride": ["-full"],
+    "drawers": [
+      {"type": "DrawRegion", "suffix": "-bottom"},
+      {"type": "DrawLiquidTile", "drawLiquid": "detuned-string-steam-water", "padding": 0.75},
+      {"type": "DrawLiquidTile", "drawLiquid": "water", "padding": 0.75},
+      {"type": "DrawDefault"},
+      {"type": "DrawHeatOutput", "heatColor": "ffffffff", "heatPulse": 0.08, "drawGlow": false}
+    ]
+  },
+  "type": "HeatProducer",
+  "rotate": false,
+  "quickRotate": false,
+  "warmupRate": 1000000,
+  "canOverdrive": false,
+  "ignoreLiquidFullness": false,
+  "outputsLiquid": true,
+  "conductivePower": false,
+  "consumes": {
+    "liquids": {
+      "liquids": [
+        {
+          "liquid": "detuned-string-steam-water",
+          "amount": 0.4
+        }
+      ]
+    }
+  },
+  "floating": true,
+  "outputLiquids": [
+    {
+      "amount": 0.4
+    },
+    {
+      "liquid": "detuned-string-steam-water",
+      "amount": 0.0
+    }
+  ],
+  "buildVisibility": "shown",
+  "category": "liquid",
+  "credit": "DP-原子物态",
+  "requirements": [
+    {
+      "item": "copper",
+      "amount": 2.0
+    },
+    {
+      "item": "metaglass",
+      "amount": 4.0
+    }
+  ],
+  "ambientSound": "none",
+  "alwaysUnlocked": true,
+  "databaseTag": "liquid",
+  "heatOutput": 2.0,
+  "liquidPressure": 50.0,
+  "dumpExtraLiquid": false,
+  "shownPlanets": [
+    "serpulo"
+  ],
+  "hideDetails": false
+}

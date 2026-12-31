@@ -1,0 +1,15 @@
+{
+  "name": "原子物态浮光系重构",
+  "block": {
+    "additive-reconstructor": {
+      "upgrades.+": [
+        ["detuned-string-glint", "detuned-string-skim"]
+      ]
+    },
+    "multiplicative-reconstructor": {
+      "upgrades.+": [
+        ["detuned-string-skim", "detuned-string-equinox"]
+      ]
+    }
+  }
+}

@@ -1,17 +1,18 @@
-# DataPatcher → 原生 Mod 迁移说明
+# DataPatcher → 原生 Mod 迁移说明（失准弦 · Detuned String）
 
-## 命名空间与资源路径变化
+## 命名空间与基线变化
 
-- 原 DataPatcher 固定使用 `dp-` 前缀；原生 Mod 使用 `mod.hjson` 中的 `name: "atomic-states"`，对应 `atomic-states-` 前缀。
-- 所有 `assets/content/**/*.json`、`assets/bundles/*.properties`、`assets/patches/*.json` 中的小写 `dp-` 引用均已迁移为 `atomic-states-`（保留大写 `"DP-原子物态"` 署名文案）。
-- `assets/sprites/generated/` 已移除，不再随 Mod 打包旧版缓存，由 Mindustry 原生图标与描边管线在加载时统一生成。
-- `assets/patches/*.json`（2 份原版方块/单位扩展补丁）由 `VanillaPatchLoader` 在 `EventType.ContentInitEvent` 触发时通过 `DataPatcher` 自动应用。
+- 项目由 `AtomicStatesMod`（`atomic-states`）重命名升级为 **失准弦 · Detuned String**（目录 `D:\Develop\DetunedString`，Mod ID `detuned-string`，主类 `detunedstring.DetunedStringMod`，输出产物 `build/libs/DetunedString.jar`）。
+- 内容基线同步至原仓库 `AtomicStates` 的 `origin/main`（`148a853`，V3.31+ / PR #296）：
+  - 142 个内容 JSON：75 方块、5 物品、2 液体、15 状态、44 单位、1 天气。
+  - 6 份原版扩展补丁（`assets/patches/*.json`）。
+  - 682 张非缓存贴图（覆盖根目录、`blocks/environment/`、`blocks/props/`），彻底排除 `sprites/generated/`。
+  - 16 条音效（15 `.ogg` + `sonar.mp3`，保留原 `as-*` 与 `sonar` 文件名及引用）。
+  - 2 份中英文双语包（`assets/bundles/*.properties`）。
+  - 83 份旧版世处脚本（归档于 `docs/legacy-wp-scripts/`）。
+- 原 DataPatcher 固定使用 `dp-` 前缀；迁移时统一将小写 `dp-`（正则 `(?<![A-Za-z0-9_])dp-(?=[A-Za-z0-9])`）重写为 `detuned-string-`，保留大写 `"DP-原子物态"` 署名文案与 `as-*` 音效名。
+- `assets/patches/*.json` 由 `VanillaPatchLoader` 在 `EventType.ContentInitEvent` 触发时通过 `DataPatcher` 自动应用。
 
 ## 阶段二规划（世处原生 Java 化）
 
-`docs/legacy-wp-scripts/` 已归档原 DP 的 5 套世界处理器脚本供阶段二逐项原生 Java 化：
-1. `entangle-logistics-wp.mlog` → 纠缠物流网络（`EntangleAnchor` / `EntangleController` / `EntangleVault` / `OperatorSynthesizer`）
-2. `doralia-ecology-wp.mlog` → 多诺莉安泰伯利亚生态（矿脉扩散、晶芽感染、同化换队）
-3. `mcv-core-wp.mlog` → MCV 基地车变形核心
-4. `scathe-antimissile-wp.mlog` → 反导拦截系统
-5. `radiation-sickness-wp.mlog` → 辐射生态与活化多诺晶爆发事件
+`docs/legacy-wp-scripts/` 已归档原 DP 的 83 份世界处理器脚本供阶段二逐项原生 Java 化（核心机制涵盖纠缠物流、多诺莉安泰伯利亚生态与采矿、MCV 基地车变形核心、反导拦截、辐射病事件、恒存城叙事与地貌/潮汐等）。

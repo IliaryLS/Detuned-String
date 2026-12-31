@@ -1,1 +1,13 @@
-{"variantRegions":["atomic-states-ore-un1","atomic-states-ore-un2","atomic-states-ore-un3"],"itemDrop":"atomic-states-doralia","buildVisibility":"editorOnly","hasShadow":"false","type":"OreBlock","solid":"false","hideDetails":false}
+{
+  "variantRegions": [
+    "detuned-string-ore-un1",
+    "detuned-string-ore-un2",
+    "detuned-string-ore-un3"
+  ],
+  "itemDrop": "detuned-string-doralia",
+  "buildVisibility": "editorOnly",
+  "hasShadow": false,
+  "type": "OreBlock",
+  "solid": false,
+  "hideDetails": false
+}

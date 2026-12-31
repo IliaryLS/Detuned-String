@@ -1,5 +1,8 @@
 {
+  "alwaysUnlocked": true,
   "type": "Separator",
+  "ambientSound": "detuned-string-as-quench",
+  "ambientSoundVolume": 0.055,
   "credit": "DP-原子物态",
   "category": "crafting",
   "databaseTag": "crafting",
@@ -15,7 +18,7 @@
   "itemCapacity": 30,
   "liquidCapacity": 90,
   "craftTime": 24,
-  "fullOverride": "atomic-states-phase-quench-smelter-full",
+  "fullOverride": "detuned-string-phase-quench-smelter-full",
   "consumes": {
     "power": 14.0,
     "items": {
@@ -33,7 +36,7 @@
           "amount": 0.3
         },
         {
-          "liquid": "atomic-states-liquid-doralian",
+          "liquid": "detuned-string-liquid-doralian",
           "amount": 0.1
         }
       ]
@@ -41,7 +44,7 @@
   },
   "results": [
     {
-      "item": "atomic-states-myriad-alloy",
+      "item": "detuned-string-myriad-alloy",
       "amount": 10
     },
     {
@@ -81,15 +84,15 @@
       "amount": 7
     },
     {
-      "item": "atomic-states-crystal-thorium",
+      "item": "detuned-string-crystal-thorium",
       "amount": 7
     },
     {
-      "item": "atomic-states-doralia",
+      "item": "detuned-string-doralia",
       "amount": 5
     },
     {
-      "item": "atomic-states-einsteinium",
+      "item": "detuned-string-einsteinium",
       "amount": 3
     }
   ],
@@ -107,28 +110,19 @@
       },
       {
         "type": "DrawLiquidRegion",
-        "drawLiquid": "atomic-states-liquid-doralian",
+        "drawLiquid": "detuned-string-liquid-doralian",
         "suffix": "-doralian"
       },
       {
         "type": "DrawBubbles",
         "color": "ffd280ff",
-        "amount": 12,
+        "amount": 15,
         "sides": 6,
         "spread": 7.5,
-        "radius": 2.2,
+        "radius": 2.4,
         "timeScl": 45,
         "recurrence": 4,
         "strokeMin": 0.3
-      },
-      {
-        "type": "DrawPistons",
-        "suffix": "-piston",
-        "sides": 4,
-        "sinMag": 2.0,
-        "sinScl": 4.5,
-        "lenOffset": -1.5,
-        "sideOffset": 0
       },
       {
         "type": "DrawDefault"
@@ -136,18 +130,20 @@
       {
         "type": "DrawGlowRegion",
         "suffix": "-glow",
-        "color": "ff8a47ff"
+        "color": "ff8a47ff",
+        "alpha": 1.0,
+        "glowIntensity": 0.55
       },
       {
         "type": "DrawParticles",
         "color": "ff9a52",
-        "alpha": 0.22,
+        "alpha": 0.25,
         "poly": false,
         "blending": "normal",
-        "particles": 18,
+        "particles": 22,
         "particleLife": 150.0,
         "particleRad": 17.0,
-        "particleSize": 7.5,
+        "particleSize": 8.0,
         "particleInterp": "smoother",
         "particleSizeInterp": "slope",
         "fadeMargin": 0.35,
@@ -177,11 +173,11 @@
       "amount": 150
     },
     {
-      "item": "atomic-states-crystal-thorium",
+      "item": "detuned-string-crystal-thorium",
       "amount": 140
     },
     {
-      "item": "atomic-states-doralia",
+      "item": "detuned-string-doralia",
       "amount": 80
     }
   ],

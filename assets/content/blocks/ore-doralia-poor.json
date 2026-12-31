@@ -1,0 +1,13 @@
+{
+  "type": "OreBlock",
+  "itemDrop": "detuned-string-doralia",
+  "variantRegions": [
+    "detuned-string-ore-un-poor1",
+    "detuned-string-ore-un-poor2",
+    "detuned-string-ore-un-poor3"
+  ],
+  "buildVisibility": "editorOnly",
+  "hasShadow": false,
+  "solid": false,
+  "hideDetails": false
+}

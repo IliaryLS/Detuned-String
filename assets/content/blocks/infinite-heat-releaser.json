@@ -1,0 +1,71 @@
+{
+  "type": "HeatProducer",
+  "credit": "DP-原子物态",
+  "category": "crafting",
+  "databaseTag": "crafting",
+  "buildVisibility": "shown",
+  "shownPlanets": [
+    "serpulo"
+  ],
+  "alwaysUnlocked": true,
+  "size": 1,
+  "health": 720,
+  "rotate": true,
+  "rotateDraw": false,
+  "quickRotate": true,
+  "canOverdrive": false,
+  "heatOutput": 400,
+  "warmupRate": 1000000,
+  "liquidCapacity": 600,
+  "ignoreLiquidFullness": true,
+  "dumpExtraLiquid": false,
+  "consumes": {
+    "liquid": {
+      "liquid": "detuned-string-steam-water",
+      "amount": 20.48
+    }
+  },
+  "outputLiquid": {
+    "liquid": "water",
+    "amount": 20.48
+  },
+  "updateEffectChance": 0,
+  "drawer": {
+    "type": "DrawMulti",
+    "iconOverride": ["-full"],
+    "drawers": [
+      {
+        "type": "DrawRegion",
+        "suffix": "-bottom"
+      },
+      {
+        "type": "DrawLiquidRegion",
+        "suffix": "-water",
+        "drawLiquid": "water"
+      },
+      {
+        "type": "DrawLiquidRegion",
+        "suffix": "-steam",
+        "drawLiquid": "detuned-string-steam-water"
+      },
+      {
+        "type": "DrawRegion",
+        "suffix": ""
+      },
+      {
+        "type": "DrawHeatOutput",
+        "heatColor": "ff7838ff",
+        "heatPulse": 0.12,
+        "drawGlow": false
+      }
+    ]
+  },
+  "fullOverride": "detuned-string-infinite-heat-releaser-full",
+  "requirements": [
+    {"item": "metaglass", "amount": 75},
+    {"item": "titanium", "amount": 60},
+    {"item": "phase-fabric", "amount": 35},
+    {"item": "detuned-string-myriad-alloy", "amount": 13}
+  ],
+  "hideDetails": false
+}

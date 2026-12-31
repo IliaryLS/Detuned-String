@@ -1,1 +1,28 @@
-{"itemDrop":"atomic-states-crystal-thorium","health":2080.0,"playerUnmineable":"true","alwaysUnlocked":"false","type":"Wall","instantDeconstruct":"true","category":"defense","databaseTag":"defense","buildVisibility":"shown","requirements":[{"item":"atomic-states-crystal-thorium","amount":12.0},{"item":"atomic-states-doralia","amount":8.0}],"credit":"DP-原子物态","hideDetails":"false","variants":0.0,"fullOverride":"atomic-states-crystal-thorium-wall6","shownPlanets":["serpulo"]}
+{
+  "itemDrop": "detuned-string-crystal-thorium",
+  "health": 2080.0,
+  "playerUnmineable": true,
+  "alwaysUnlocked": true,
+  "type": "Wall",
+  "instantDeconstruct": true,
+  "category": "defense",
+  "databaseTag": "defense",
+  "buildVisibility": "shown",
+  "requirements": [
+    {
+      "item": "detuned-string-crystal-thorium",
+      "amount": 12.0
+    },
+    {
+      "item": "detuned-string-doralia",
+      "amount": 8.0
+    }
+  ],
+  "credit": "DP-原子物态",
+  "hideDetails": false,
+  "variants": 0.0,
+  "fullOverride": "detuned-string-crystal-thorium-wall5",
+  "shownPlanets": [
+    "serpulo"
+  ]
+}

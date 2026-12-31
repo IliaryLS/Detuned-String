@@ -1,0 +1,14 @@
+{
+  "name": "原子物态潮痕系重构",
+  "block": {
+    "additive-reconstructor": {
+      "upgrades.+": [["detuned-string-wake", "detuned-string-flux"]]
+    },
+    "multiplicative-reconstructor": {
+      "upgrades.+": [["detuned-string-flux", "detuned-string-momentum"]]
+    },
+    "exponential-reconstructor": {
+      "upgrades.+": [["detuned-string-momentum", "detuned-string-apex"]]
+    }
+  }
+}

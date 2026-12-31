@@ -1,11 +1,11 @@
 {
   "opposites": [
-    "atomic-states-resonancing"
+    "detuned-string-resonancing"
   ],
   "dynamic": false,
-  "reactive": "false",
-  "intervalDamagePierce": "true",
-  "permanent": "true",
+  "reactive": false,
+  "intervalDamagePierce": true,
+  "permanent": true,
   "buildSpeedMultiplier": 0.2,
   "affinities": [
     "wet",
@@ -13,17 +13,17 @@
     "blasted"
   ],
   "applyExtend": false,
-  "parentizeApplyEffect": "true",
+  "parentizeApplyEffect": true,
   "healthMultiplier": 1.8,
   "effectChance": 0.012,
-  "parentizeEffect": "true",
+  "parentizeEffect": true,
   "transitionDamage": 60.0,
   "dragMultiplier": 3.0,
   "color": "4fb648ff",
   "speedMultiplier": 0.79674,
   "intervalDamageTime": 10800.0,
   "intervalDamage": 102000.0,
-  "hideDetails": "false",
+  "hideDetails": false,
   "credit": "DP-原子物态",
   "applyEffect": {
     "type": "MultiEffect",
@@ -43,7 +43,7 @@
       {
         "type": "ParticleEffect",
         "particles": 3,
-        "region": "atomic-states-doralia",
+        "region": "detuned-string-doralia",
         "lifetime": 32,
         "length": 5,
         "sizeFrom": 0,
@@ -60,7 +60,7 @@
   "reloadMultiplier": 0.8,
   "effect": {
     "type": "ParticleEffect",
-    "region": "atomic-states-doralia",
+    "region": "detuned-string-doralia",
     "particles": 1,
     "lifetime": 180,
     "length": 1.2,

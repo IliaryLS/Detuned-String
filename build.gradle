@@ -2,7 +2,7 @@ plugins {
     id 'java'
 }
 
-group = 'atomicstates'
+group = 'detunedstring'
 version = property('modVersion')
 
 def mindustryVersion = property('mindustryVersion')
@@ -66,7 +66,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 jar {
-    archiveFileName = "AtomicStatesMod.jar"
+    archiveFileName = "DetunedString.jar"
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 
     from('mod.hjson')
@@ -79,8 +79,8 @@ jar {
 tasks.register('verifyMod', JavaExec) {
     dependsOn tasks.named('jar'), tasks.named('compileTestJava')
     group = 'verification'
-    description = 'Runs headless Mindustry v160.8 mod loader verification against AtomicStatesMod.jar'
+    description = 'Runs headless Mindustry v160.8 mod loader verification against DetunedString.jar'
     classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
-    mainClass = 'atomicstates.HeadlessModVerify'
+    mainClass = 'detunedstring.HeadlessModVerify'
     args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
 }

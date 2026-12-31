@@ -1,0 +1,53 @@
+{
+  "alwaysUnlocked": true,
+  "fullOverride": "detuned-string-combustion-boiler-full",
+  "size": 2.0,
+  "type": "HeaterGenerator",
+  "drawer": {
+    "type": "DrawMulti",
+    "iconOverride": ["-full"],
+    "drawers": [
+      {"type": "DrawRegion", "suffix": "", "buildingRotate": false},
+      {"type": "DrawSideRegion"},
+      {"type": "DrawGlowRegion", "suffix": "-heat", "rotate": true, "color": "ffffffff", "alpha": 0.48, "glowIntensity": 0.12}
+    ]
+  },
+  "itemDuration": 79.9999,
+  "itemDurationMultipliers": {
+    "spore-pod": 1.15,
+    "pyratite": 1.4
+  },
+  "hasPower": false,
+  "outputsPower": false,
+  "powerProduction": 0,
+  "baseExplosiveness": 0,
+  "explosionBreaksProps": false,
+  "consumeEffect": "none",
+  "generateEffect": "none",
+  "group": "none",
+  "heatOutput": 6,
+  "rotate": true,
+  "rotateDraw": false,
+  "rotateDrawEditor": false,
+  "consumes": {
+    "itemFlammable": {
+      "minFlammability": 0.5
+    }
+  },
+  "requirements": [
+    {
+      "item": "copper",
+      "amount": 60.0
+    },
+    {
+      "item": "metaglass",
+      "amount": 20.0
+    },
+    {
+      "item": "silicon",
+      "amount": 35.0
+    }
+  ],
+  "category": "crafting",
+  "hideDetails": false
+}
