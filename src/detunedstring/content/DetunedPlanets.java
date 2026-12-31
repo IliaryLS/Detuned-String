@@ -19,14 +19,14 @@ import mindustry.type.Planet;
  * - Invisible barycenter root (so PlanetRenderer traverses both mutually orbiting stars)
  * - Yaoyang ("曜阳", 1.15 M☉, 1.70 L☉, 6180 K, gold-white)
  * - Chaoyang ("潮阳", 0.92 M☉, 0.75 L☉, 5600 K, cyan-white)
- * - Tideworld ("潮汐母星" placeholder, ~88% ocean, 3-tier shattered Sky Ring at 1.431 Rp)
+ * - Chorda ("克罗多", ~88% ocean, 3-tier shattered Sky Ring at 1.431 Rp)
  * - Tide Moon ("潮月", inner high-tide moon) & Frost Moon ("霜月", outer icy moon)
  */
 public class DetunedPlanets {
     public static Planet barycenter;
     public static Planet yaoyang;
     public static Planet chaoyang;
-    public static Planet tideworld;
+    public static Planet chorda;
     public static Planet tideMoon;
     public static Planet frostMoon;
 
@@ -87,8 +87,8 @@ public class DetunedPlanets {
             );
         }};
 
-        // Mother planet (placeholder name "tideworld"): P-type orbit, period = 7.65 × binary period
-        tideworld = new Planet("tideworld", barycenter, 1.0f, 2) {{
+        // Mother planet: Chorda (克罗多) — P-type orbit, period = 7.65 × binary period
+        chorda = new Planet("chorda", barycenter, 1.0f, 2) {{
             generator = new TideworldPlanetGenerator();
             orbitRadius = 15.0f;
             orbitTime = 306f;
@@ -120,7 +120,7 @@ public class DetunedPlanets {
         }};
 
         // Inner moon: Tide Moon (潮月) — 300,000 km, 0.8 M☽, 15.596 d period
-        tideMoon = new Planet("tide-moon", tideworld, 0.24f) {{
+        tideMoon = new Planet("tide-moon", chorda, 0.24f) {{
             orbitRadius = 2.55f;
             orbitTime = 15.6f;
             accessible = false;
@@ -132,7 +132,7 @@ public class DetunedPlanets {
         }};
 
         // Outer moon: Frost Moon (霜月) — 550,000 km (1.83×), 0.15 M☽, 38.820 d (2.49×)
-        frostMoon = new Planet("frost-moon", tideworld, 0.14f) {{
+        frostMoon = new Planet("frost-moon", chorda, 0.14f) {{
             orbitRadius = 4.67f;
             orbitTime = 38.8f;
             accessible = false;

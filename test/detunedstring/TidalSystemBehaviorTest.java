@@ -42,14 +42,14 @@ public class TidalSystemBehaviorTest {
         Planet bary = findPlanet("tidal-barycenter");
         Planet yaoyang = findPlanet("yaoyang");
         Planet chaoyang = findPlanet("chaoyang");
-        Planet tideworld = findPlanet("tideworld");
+        Planet chorda = findPlanet("chorda");
         Planet tideMoon = findPlanet("tide-moon");
         Planet frostMoon = findPlanet("frost-moon");
 
         assertTrue(bary != null, "T1: tidal-barycenter missing");
         assertTrue(yaoyang != null, "T1: yaoyang missing");
         assertTrue(chaoyang != null, "T1: chaoyang missing");
-        assertTrue(tideworld != null, "T1: tideworld missing");
+        assertTrue(chorda != null, "T1: chorda missing");
         assertTrue(tideMoon != null, "T1: tide-moon missing");
         assertTrue(frostMoon != null, "T1: frost-moon missing");
 
@@ -59,11 +59,11 @@ public class TidalSystemBehaviorTest {
 
         assertTrue(yaoyang.solarSystem == bary, "T1: yaoyang solarSystem must be barycenter");
         assertTrue(chaoyang.solarSystem == bary, "T1: chaoyang solarSystem must be barycenter");
-        assertTrue(tideworld.solarSystem == bary, "T1: tideworld solarSystem must be barycenter");
-        assertTrue(tideMoon.parent == tideworld, "T1: tide-moon parent must be tideworld");
-        assertTrue(frostMoon.parent == tideworld, "T1: frost-moon parent must be tideworld");
-        assertTrue(tideworld.clipRadius >= 2.0f, "T1: tideworld clipRadius must fit broken ring (got " + tideworld.clipRadius + ")");
-        assertTrue(tideworld.accessible, "T1: tideworld must be accessible");
+        assertTrue(chorda.solarSystem == bary, "T1: chorda solarSystem must be barycenter");
+        assertTrue(tideMoon.parent == chorda, "T1: tide-moon parent must be chorda");
+        assertTrue(frostMoon.parent == chorda, "T1: frost-moon parent must be chorda");
+        assertTrue(chorda.clipRadius >= 2.0f, "T1: chorda clipRadius must fit broken ring (got " + chorda.clipRadius + ")");
+        assertTrue(chorda.accessible, "T1: chorda must be accessible");
 
         System.out.println("[PASS] Test 1: All 6 celestial bodies registered with valid barycenter hierarchy");
     }
@@ -71,7 +71,7 @@ public class TidalSystemBehaviorTest {
     private static void test2OrbitalRatiosMatchAgeOfTidesBaseline() {
         Planet yaoyang = findPlanet("yaoyang");
         Planet chaoyang = findPlanet("chaoyang");
-        Planet tideworld = findPlanet("tideworld");
+        Planet chorda = findPlanet("chorda");
         Planet tideMoon = findPlanet("tide-moon");
         Planet frostMoon = findPlanet("frost-moon");
 
@@ -79,7 +79,7 @@ public class TidalSystemBehaviorTest {
         float offsetDiff = Math.abs(Mathf.mod(chaoyang.orbitOffset - yaoyang.orbitOffset, 360f));
         assertNear(offsetDiff, 180f, 0.1f, "T2: binary stars must be 180 degrees opposite");
         assertNear(yaoyang.orbitRadius / chaoyang.orbitRadius, 0.8f, 0.01f, "T2: star orbit radius ratio must match inverse mass ratio (4:5 = 0.8)");
-        assertNear(tideworld.orbitTime / yaoyang.orbitTime, 7.65f, 0.05f, "T2: tideworld period / binary period must be ~7.65");
+        assertNear(chorda.orbitTime / yaoyang.orbitTime, 7.65f, 0.05f, "T2: chorda period / binary period must be ~7.65");
         assertNear(frostMoon.orbitRadius / tideMoon.orbitRadius, 1.83f, 0.02f, "T2: moon radius ratio must be ~1.83");
         assertNear(frostMoon.orbitTime / tideMoon.orbitTime, 2.49f, 0.02f, "T2: moon period ratio must be ~2.49");
 
