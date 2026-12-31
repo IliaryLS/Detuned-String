@@ -4,6 +4,7 @@ import arc.Events;
 import arc.util.Log;
 import detunedstring.ai.DetunedMissileAI;
 import detunedstring.ai.McvDeployCommand;
+import detunedstring.content.DetunedBlockOrder;
 import detunedstring.content.DetunedPlanets;
 import detunedstring.content.DetunedSectors;
 import detunedstring.content.DetunedTechTree;
@@ -44,6 +45,7 @@ public class DetunedStringMod extends Mod {
 
         Events.on(EventType.ContentInitEvent.class, e -> {
             VanillaPatchLoader.applyBundledPatches();
+            DetunedBlockOrder.apply();
             DetunedTechTree.attach();
         });
         EntangleNetwork.registerEvents();

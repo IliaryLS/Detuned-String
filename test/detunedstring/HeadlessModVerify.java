@@ -157,6 +157,21 @@ public class HeadlessModVerify {
         }
         System.out.printf("Client load() checks passed: blocks=%d units=%d%n", loadedBlocks, loadedUnits);
 
+        // Verify block ID-index invariant and curated build-menu ordering
+        var allBlocks = Vars.content.blocks();
+        for (int i = 0; i < allBlocks.size; i++) {
+            var blk = allBlocks.get(i);
+            if (blk.id != i) {
+                throw new AssertionError("Block ID-index drift at " + i + ": " + blk.name + " has id=" + blk.id);
+            }
+        }
+        assertOrder(allBlocks, "combustion-boiler", "heat-exchanger", "infinite-heat-exchanger",
+            "infinite-heat-releaser", "phonon-transmitter", "emagnetic-concentrator", "atomic-transmutator");
+        assertOrder(allBlocks, "entangle-conveyor", "entangle-anchor", "entangle-vault");
+        assertOrder(allBlocks, "cutstream", "annealing", "canticle", "peregrine", "meridian");
+        assertOrder(allBlocks, "quantum-processor", "entangle-controller", "operator-synthesizer");
+        System.out.printf("Block ID-index & curated ordering checks passed (blocks=%d)%n", allBlocks.size);
+
         if (total < 141) {
             throw new AssertionError("Expected at least 141 loaded mod content items, got " + total);
         }
@@ -199,6 +214,23 @@ public class HeadlessModVerify {
         }
         if (loaded.state != Mods.ModState.enabled) {
             throw new AssertionError("Unexpected mod state: " + loaded.state);
+        }
+    }
+
+    private static void assertOrder(arc.struct.Seq<mindustry.world.Block> allBlocks, String... names) {
+        int prev = -1;
+        String prevName = null;
+        for (String shortName : names) {
+            String full = DetunedStringMod.name(shortName);
+            int idx = allBlocks.indexOf(b -> full.equals(b.name));
+            if (idx < 0) {
+                throw new AssertionError("Missing ordered block: " + full);
+            }
+            if (idx <= prev) {
+                throw new AssertionError("Block order violation: " + prevName + " (" + prev + ") should precede " + full + " (" + idx + ")");
+            }
+            prev = idx;
+            prevName = full;
         }
     }
 }
