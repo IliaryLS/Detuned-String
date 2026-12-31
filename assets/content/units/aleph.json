@@ -7,8 +7,11 @@
   "rotateSpeed": 3,
   "commands": [
     "move",
-    "enterPayload"
+    "enterPayload",
+    "detuned-string-mcv-deploy"
   ],
+  "crushDamage": 2.5,
+  "useUnitCap": false,
   "trailLength": 30,
   "trailScl": 2,
   "abilities": [

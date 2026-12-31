@@ -39,3 +39,13 @@
   - `EntangleNetwork`：全 256 队伍 20 Hz 调度，无世界单元及 96/208 建筑上限；完整保留 Pass 1（普通锚点 >30 → 普通仓库 100→200 / 通配符采样→消耗→激活批量→禁用重置 → 兜底核心回收并保留 30 算子与开关阻断）、Pass 2（核心锚点 → 普通仓库双倍算子消耗）、Pass 3 状态指示与 `Call.setItem` 联机同步；使用 `ObjectSet<Item>` 存储卸载器过滤集。
   - `OperatorSynthesizerBlock`（继承 `GenericCrafter`）：保留 Track A 对数被动算力（禁用紧邻同阵营处理器）与 Track B 61 槽迷你区块链 PoW（紧邻 `MemoryCell`，正确解奖励 `+8` 算子）双轨逻辑与 `MessageBlock` 指南文本填充。
 - **验证覆盖**：`EntangleBehaviorTest`（`./gradlew.bat testEntangle`）覆盖全部 6 项无头行为测试（普通定向传输与 30/31 阈值、通配符采样/批量/重置、核心回收与 30 算子保留/开关阻断、核心锚点双倍算子消耗与禁止核心↔核心、算子合成器双轨独立验证、仓库按物品名存档读档），并通过 `verifyMod` 全量校验（141 项内容、6 份补丁 0 错误、681 张贴图）。无头测试不等同于桌面客户端渲染与实机联机验收。
+
+### 已完成：MCV 基地车变形核心原生 Java 化
+
+- **替换脚本**：`mcv-core-wp.mlog` 与 `mcv-display-wp.mlog`（不再依赖世界单元、爆炸碾压与私有用例标记）。
+- **核心类与指令**：
+  - `detunedstring.ai.McvDeployCommand` / `McvDeployAI`：注册专用 RTS 指令 `detuned-string-mcv-deploy`（展开核心 / Deploy Core），挂接至 `aleph`、`bet`、`gimel`；支持原地展开或驶入目标点 3 格范围内蓄力展开。
+  - `detunedstring.world.mcv.McvSystem`：全 256 队伍支持；使用 `ObjectIntMap<Item>` 保存打包核心时的溢出物资（不受 64 物品限制），并在重新展开核心或定时回收时自动补回；默认 `keepLastCores = 1` 防止打包最后一座核心；保留手控接管蓄力收起（0.5s）/展开（1.0s）及地形/建筑/敌方非实心建筑/地面单位占位检测（允许浅水与友方非实心传送带）。
+  - `detunedstring.graphics.McvFx`：提供原生 `packEffect` / `deployEffect`（无头服务端通过 `Call.effect` 广播）、展开占地预览框与蓄力进度环。
+- **单位配置调整**：`aleph.json`、`bet.json`、`gimel.json` 加入 `"detuned-string-mcv-deploy"` 指令、原生 `crushDamage`（2.5 / 4.0 / 6.0），并设置 `"useUnitCap": false` 防止满人口打包核心时 MCV 被单位上限直接销毁。
+- **验证覆盖**：`McvBehaviorTest`（`./gradlew.bat testMcv`）覆盖全部 6 项无头行为测试（指令注册、保底核心保护与血量/溢出物资守恒、原地 CommandAI 展开与库存恢复、地形/障碍/敌方建筑/单位占位检测、远距 6 格移动展开、三阶核心双向往返），并同步通过 `verifyMod` 与 `testEntangle`。无头测试不等同于桌面客户端渲染与实机联机验收。

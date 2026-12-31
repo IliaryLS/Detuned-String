@@ -9,8 +9,11 @@
   "rotateSpeed": 2,
   "commands": [
     "move",
-    "enterPayload"
+    "enterPayload",
+    "detuned-string-mcv-deploy"
   ],
+  "crushDamage": 4.0,
+  "useUnitCap": false,
   "abilities": [
     {
       "type": "MoveEffectAbility",

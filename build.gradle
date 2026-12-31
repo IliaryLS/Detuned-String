@@ -96,3 +96,12 @@ tasks.register('testEntangle', JavaExec) {
     mainClass = 'detunedstring.EntangleBehaviorTest'
     args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
 }
+
+tasks.register('testMcv', JavaExec) {
+    dependsOn tasks.named('jar'), tasks.named('compileTestJava')
+    group = 'verification'
+    description = 'Runs headless behavioral tests for native Java MCV mobile cores and Deploy Core command'
+    classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
+    mainClass = 'detunedstring.McvBehaviorTest'
+    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
+}

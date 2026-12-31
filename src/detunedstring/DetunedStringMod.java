@@ -2,11 +2,13 @@ package detunedstring;
 
 import arc.Events;
 import arc.util.Log;
+import detunedstring.ai.McvDeployCommand;
 import detunedstring.core.VanillaPatchLoader;
 import detunedstring.world.blocks.entangle.EntangleAnchorBlock;
 import detunedstring.world.blocks.entangle.EntangleNetwork;
 import detunedstring.world.blocks.entangle.EntangleVaultBlock;
 import detunedstring.world.blocks.entangle.OperatorSynthesizerBlock;
+import detunedstring.world.mcv.McvSystem;
 import mindustry.game.EventType;
 import mindustry.mod.ClassMap;
 import mindustry.mod.Mod;
@@ -25,12 +27,14 @@ public class DetunedStringMod extends Mod {
             VanillaPatchLoader.applyBundledPatches();
         });
         EntangleNetwork.registerEvents();
+        McvSystem.registerEvents();
     }
 
     @Override
     public void loadContent() {
         registerCustomClasses();
-        Log.info("[@] Registered native Java content classes.", MOD_NAME);
+        McvDeployCommand.load();
+        Log.info("[@] Registered native Java content classes and unit commands.", MOD_NAME);
     }
 
     public static void registerCustomClasses() {
