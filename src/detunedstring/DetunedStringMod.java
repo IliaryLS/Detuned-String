@@ -13,6 +13,7 @@ import detunedstring.entities.abilities.MissileFuseAbility;
 import detunedstring.entities.bullet.DetunedBulletType;
 import detunedstring.entities.bullet.DetunedExplosionBulletType;
 import detunedstring.entities.bullet.DetunedSpawnBulletType;
+import detunedstring.graphics.InterplanetaryWarpFx;
 import detunedstring.type.DetunedWeapon;
 import detunedstring.world.blocks.defense.PeregrineTurretBlock;
 import detunedstring.world.blocks.entangle.EntangleAnchorBlock;
@@ -44,6 +45,7 @@ public class DetunedStringMod extends Mod {
         McvSystem.registerEvents();
         DoraliaSystem.registerEvents();
         CampaignStorySystem.registerEvents();
+        InterplanetaryWarpFx.registerEvents();
     }
 
     @Override

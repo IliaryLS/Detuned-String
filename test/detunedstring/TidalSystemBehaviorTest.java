@@ -27,8 +27,9 @@ public class TidalSystemBehaviorTest {
         test3SkyRingGeometryValidWithFractureGaps();
         test4TideworldGeneratorOceanCoverage();
         test5TidalEphemerisEpochMath();
+        test6InterplanetaryWarpCurves();
 
-        System.out.println("ALL 5 TIDAL SYSTEM BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 6 TIDAL SYSTEM BEHAVIORAL TESTS PASSED!");
     }
 
     private static Planet findPlanet(String baseName) {
@@ -200,6 +201,28 @@ public class TidalSystemBehaviorTest {
         assertTrue(r0 != r1, "T5: Sky Ring epoch angle must advance smoothly");
 
         System.out.println("[PASS] Test 5: TidalEphemeris deterministic real-clock epoch math verified");
+    }
+
+    private static void test6InterplanetaryWarpCurves() throws Exception {
+        Class<?> fx = loaded.loader.loadClass("detunedstring.graphics.InterplanetaryWarpFx");
+        Method alpha = fx.getMethod("computeWarpAlpha", float.class);
+        Method zoom = fx.getMethod("computeWarpZoom", float.class);
+
+        float a0 = (float) alpha.invoke(null, 0f);
+        float aPeak = (float) alpha.invoke(null, 0.16f);
+        float aEnd = (float) alpha.invoke(null, 1f);
+        assertTrue(a0 >= 0f, "T6: warp alpha at t=0 must be >= 0");
+        assertTrue(aPeak > 0.5f, "T6: warp alpha peak at t=0.16 must exceed 0.5, got " + aPeak);
+        assertNear(aEnd, 0f, 0.001f, "T6: warp alpha at t=1 must fade to 0");
+
+        float z0 = (float) zoom.invoke(null, 0f);
+        float zMid = (float) zoom.invoke(null, 0.35f);
+        float zEnd = (float) zoom.invoke(null, 1f);
+        assertTrue(z0 > 2.2f, "T6: warp zoom start must be > 2.2, got " + z0);
+        assertTrue(z0 > zMid && zMid >= zEnd, "T6: warp zoom must ease monotonically inward");
+        assertNear(zEnd, 1.15f, 0.01f, "T6: warp zoom end must settle near 1.15");
+
+        System.out.println("[PASS] Test 6: InterplanetaryWarpFx alpha & zoom easing curves verified");
     }
 
     private static void assertTrue(boolean cond, String msg) {
