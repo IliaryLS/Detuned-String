@@ -157,20 +157,34 @@ public class HeadlessModVerify {
         }
         System.out.printf("Client load() checks passed: blocks=%d units=%d%n", loadedBlocks, loadedUnits);
 
-        // Verify block ID-index invariant and curated build-menu ordering
+        // Verify block ID-index invariant and vanilla-anchored interleaved ordering
         var allBlocks = Vars.content.blocks();
+        if (allBlocks.get(0) != mindustry.content.Blocks.air) {
+            throw new AssertionError("Blocks.air must stay at index 0, got: " + allBlocks.get(0).name);
+        }
         for (int i = 0; i < allBlocks.size; i++) {
             var blk = allBlocks.get(i);
             if (blk.id != i) {
                 throw new AssertionError("Block ID-index drift at " + i + ": " + blk.name + " has id=" + blk.id);
             }
         }
-        assertOrder(allBlocks, "combustion-boiler", "heat-exchanger", "infinite-heat-exchanger",
-            "infinite-heat-releaser", "phonon-transmitter", "emagnetic-concentrator", "atomic-transmutator");
-        assertOrder(allBlocks, "entangle-conveyor", "entangle-anchor", "entangle-vault");
-        assertOrder(allBlocks, "cutstream", "annealing", "canticle", "peregrine", "meridian");
-        assertOrder(allBlocks, "quantum-processor", "entangle-controller", "operator-synthesizer");
-        System.out.printf("Block ID-index & curated ordering checks passed (blocks=%d)%n", allBlocks.size);
+        assertAdjacent(allBlocks, "plastanium-conveyor", DetunedStringMod.name("entangle-conveyor"));
+        assertAdjacent(allBlocks, "tsunami", DetunedStringMod.name("cutstream"));
+        assertAdjacent(allBlocks, "ripple", DetunedStringMod.name("wasteland"));
+        assertAdjacent(allBlocks, "thorium-reactor", DetunedStringMod.name("spc-thorium-reactor"));
+        assertAdjacent(allBlocks, "hyper-processor",
+            DetunedStringMod.name("quantum-processor"),
+            DetunedStringMod.name("entangle-controller"),
+            DetunedStringMod.name("operator-synthesizer"));
+        assertAdjacent(allBlocks, "disassembler",
+            DetunedStringMod.name("combustion-boiler"),
+            DetunedStringMod.name("heat-exchanger"),
+            DetunedStringMod.name("infinite-heat-exchanger"),
+            DetunedStringMod.name("infinite-heat-releaser"),
+            DetunedStringMod.name("phonon-transmitter"),
+            DetunedStringMod.name("phonon-router"),
+            DetunedStringMod.name("phonon-waveguide"));
+        System.out.printf("Block ID-index & vanilla-interleaved ordering checks passed (blocks=%d)%n", allBlocks.size);
 
         if (total < 141) {
             throw new AssertionError("Expected at least 141 loaded mod content items, got " + total);
@@ -217,20 +231,20 @@ public class HeadlessModVerify {
         }
     }
 
-    private static void assertOrder(arc.struct.Seq<mindustry.world.Block> allBlocks, String... names) {
-        int prev = -1;
-        String prevName = null;
-        for (String shortName : names) {
-            String full = DetunedStringMod.name(shortName);
-            int idx = allBlocks.indexOf(b -> full.equals(b.name));
-            if (idx < 0) {
-                throw new AssertionError("Missing ordered block: " + full);
+    private static void assertAdjacent(arc.struct.Seq<mindustry.world.Block> allBlocks, String... exactNames) {
+        int start = allBlocks.indexOf(b -> exactNames[0].equals(b.name));
+        if (start < 0) {
+            throw new AssertionError("Missing anchor block: " + exactNames[0]);
+        }
+        for (int i = 1; i < exactNames.length; i++) {
+            int expected = start + i;
+            if (expected >= allBlocks.size) {
+                throw new AssertionError("Block index out of range for " + exactNames[i]);
             }
-            if (idx <= prev) {
-                throw new AssertionError("Block order violation: " + prevName + " (" + prev + ") should precede " + full + " (" + idx + ")");
+            String actual = allBlocks.get(expected).name;
+            if (!exactNames[i].equals(actual)) {
+                throw new AssertionError("Expected " + exactNames[i] + " at index " + expected + " (after " + exactNames[0] + "), got " + actual);
             }
-            prev = idx;
-            prevName = full;
         }
     }
 }
