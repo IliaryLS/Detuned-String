@@ -15,6 +15,7 @@ import mindustry.Vars;
 import mindustry.ai.UnitCommand;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
+import mindustry.content.Planets;
 import mindustry.content.UnitTypes;
 import mindustry.core.ContentLoader;
 import mindustry.core.FileTree;
@@ -139,8 +140,9 @@ public class McvBehaviorTest {
         test4TerrainAndObstacleValidation();
         test5MoveToTargetDeployViaCommandAI();
         test6AllThreeTiersRoundTrip();
+        test7CampaignMcvUnlockGate();
 
-        System.out.println("ALL 6 MCV BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 7 MCV BEHAVIORAL TESTS PASSED!");
     }
 
     private static void resetWorld() throws Exception {
@@ -338,6 +340,28 @@ public class McvBehaviorTest {
             Vars.world.tile(20, 20).setAir();
         }
         System.out.println("[PASS] Test 6: All 3 tiers round-trip (shard<->aleph, foundation<->bet, nucleus<->gimel)");
+    }
+
+    private static void test7CampaignMcvUnlockGate() throws Exception {
+        resetWorld();
+        Team t = Team.sharded;
+        place(Blocks.coreShard, 6, 6, t);
+        CoreBlock.CoreBuild core2 = (CoreBlock.CoreBuild) place(Blocks.coreShard, 18, 18, t);
+
+        Vars.state.rules.sector = Planets.serpulo.sectors.first();
+        try {
+            aleph.clearUnlock();
+            Unit blocked = pack(core2, 0f);
+            assertTrue(blocked == null, "T7: Must NOT pack coreShard before unlocking aleph in campaign");
+            assertTrue(core2.isValid() && Vars.world.build(18, 18) == core2, "T7: Core must remain intact when pack is blocked");
+
+            aleph.unlock();
+            Unit allowed = pack(core2, 0f);
+            assertTrue(allowed != null && allowed.type == aleph, "T7: Must pack coreShard after unlocking aleph in campaign");
+        } finally {
+            Vars.state.rules.sector = null;
+        }
+        System.out.println("[PASS] Test 7: Campaign MCV unlock gate blocks packing until unlocked");
     }
 
     private static void assertTrue(boolean cond, String msg) {

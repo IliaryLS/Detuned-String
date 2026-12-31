@@ -194,11 +194,26 @@ public final class McvSystem {
         return !tmpBlocked[0];
     }
 
+    public static boolean isMcvUnlockedForCore(Block coreBlock) {
+        UnitType uType = unitForCore(coreBlock);
+        if (uType == null || uType.isBanned()) return false;
+        if (Vars.state != null && Vars.state.isCampaign() && !uType.unlockedNowHost()) {
+            return false;
+        }
+        return true;
+    }
+
+    public static boolean canPackCore(CoreBlock.CoreBuild core) {
+        return core != null
+            && core.isValid()
+            && core.team != null
+            && core.team.cores().size > keepLastCores
+            && isMcvUnlockedForCore(core.block);
+    }
+
     public static Unit packCore(CoreBlock.CoreBuild core, float facingRotation) {
-        if (core == null || !core.isValid() || core.team == null) return null;
+        if (!canPackCore(core)) return null;
         UnitType uType = unitForCore(core.block);
-        if (uType == null) return null;
-        if (core.team.cores().size <= keepLastCores) return null;
 
         Team team = core.team;
         Tile coreTile = core.tile;
@@ -366,8 +381,7 @@ public final class McvSystem {
                     Building b = Vars.world.buildWorld(player.mouseX, player.mouseY);
                     if (b instanceof CoreBlock.CoreBuild core
                         && core.team == player.team()
-                        && unitForCore(core.block) != null
-                        && core.team.cores().size > keepLastCores) {
+                        && canPackCore(core)) {
                         HoldState hs = packHolds.get(player);
                         if (hs == null || hs.targetCore != core) {
                             hs = new HoldState(core, core.tileX(), core.tileY(), 0f);
