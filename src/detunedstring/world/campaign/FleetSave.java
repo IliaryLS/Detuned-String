@@ -26,7 +26,7 @@ final class FleetSave implements SaveFileReader.CustomChunk {
 
     private static boolean present() {
         return local != null && state.getSector() == local.plans.origin &&
-            (FleetSea.active() || !local.orders.isEmpty() || !local.receipts.isEmpty() || !local.plans.fleets().isEmpty());
+            (FleetSea.active() || StoryLanding.active() || !local.orders.isEmpty() || !local.receipts.isEmpty() || !local.plans.fleets().isEmpty());
     }
 
     static void index() {
@@ -34,6 +34,7 @@ final class FleetSave implements SaveFileReader.CustomChunk {
             state.rules.tags.remove(key);
             return;
         }
+        if (StoryLanding.active()) StoryLanding.capacity(0);
         // Saves already caches these headers. Only decompress sectors that can have
         // an offer for us or a receipt we need, regardless of the number of visited seas.
         var targets = new StringBuilder("|");
@@ -47,13 +48,14 @@ final class FleetSave implements SaveFileReader.CustomChunk {
 
     @Override public void write(DataOutput out) throws IOException {
         boolean sea = FleetSea.active();
-        out.writeByte(sea ? 3 : 1);
+        boolean landing = StoryLanding.active();
+        out.writeByte(landing ? 4 : sea ? 3 : 1);
         out.writeInt(local.plans.origin.id);
         out.writeInt(local.team.id);
         out.writeInt(local.plans.nextNumber);
         out.writeInt(local.receipts.size());
         for (var id : local.receipts) writeId(out, id);
-        if (sea) {
+        if (sea || landing) {
             out.writeInt(local.declined.size());
             for (var id : local.declined) writeId(out, id);
         }
@@ -89,6 +91,7 @@ final class FleetSave implements SaveFileReader.CustomChunk {
             writeShips(out, fleet.members());
         }
         if (sea) local.encounter.write(out);
+        if (landing) local.encounter.writeRoster(out);
     }
 
     private static void writeId(DataOutput out, UUID id) throws IOException {
@@ -139,7 +142,7 @@ final class FleetSave implements SaveFileReader.CustomChunk {
 
     private static FleetVoyages decode(DataInput in, Sector at, boolean bind) throws IOException {
         int version = in.readUnsignedByte();
-        if (version < 1 || version > 3 || in.readInt() != at.id) throw new IOException("Wrong fleet version or sector");
+        if (version < 1 || version > 4 || in.readInt() != at.id) throw new IOException("Wrong fleet version or sector");
         var data = new FleetVoyages(at, Team.get(in.readInt()));
         var sectors = at.planet.sectors;
         data.plans.nextNumber = in.readInt();
@@ -182,7 +185,10 @@ final class FleetSave implements SaveFileReader.CustomChunk {
         // Foreign reads are bounded to this one chunk and only inspect orders and receipts.
         // Never bind a different sector's combat IDs to entities in the current world.
         if (bind) {
-            if (version >= 2) {
+            if (version == 4) {
+                if (!StoryLanding.active()) throw new IOException("Unexpected landing roster");
+                data.encounter.readRoster(in, data, version);
+            } else if (version >= 2) {
                 if (!FleetSea.active()) throw new IOException("Unexpected sea encounter");
                 data.encounter.read(in, data, version);
             } else if (FleetSea.active()) data.encounter.migrate(data);

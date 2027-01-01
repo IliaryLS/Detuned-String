@@ -42,7 +42,7 @@ public final class FleetPlans {
         if (here == null || here.planet != content.planet(name("chorda")) || here.tile.tiles.length == 0
             || !state.isGame() || state.gameOver || state.isEditor() || net.active()
             || player == null || player.team() != state.rules.defaultTeam
-            || player.team().core() == null && !FleetSea.active()) return null;
+            || player.team().core() == null && !FleetSea.active() && !StoryLanding.active()) return null;
         return here;
     }
 

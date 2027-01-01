@@ -4,6 +4,7 @@ import arc.Core;
 import arc.Events;
 import arc.struct.Seq;
 import detunedstring.entities.units.DetunedMcvUnit;
+import detunedstring.world.campaign.StoryLanding;
 import mindustry.Vars;
 import mindustry.game.EventType.*;
 import mindustry.game.Rules;
@@ -70,6 +71,18 @@ public final class McvVictory {
         return team.cores().any() || mobile.contains(team);
     }
 
+    public static boolean hasMobile(Team team) {
+        collect();
+        return mobile.contains(team);
+    }
+
+    public static boolean hasMarine(Team team) {
+        var marine = Vars.content.unit(detunedstring.DetunedStringMod.name("marine-mcv"));
+        if (Groups.unit.contains(u -> u.team == team && u.type == marine && u.isValid() && u.health > 0)) return true;
+        collect();
+        return inTransit.contains(b -> b.team == team && b.getPayload() instanceof UnitPayload p && p.unit.type == marine);
+    }
+
     private static void restore() {
         if (sampled != null) sampled.canGameOver = true;
         sampled = null;
@@ -79,6 +92,7 @@ public final class McvVictory {
         restore();
         pending = null;
         if (Vars.net.client() || !Vars.state.isGame() || Vars.state.gameOver || Vars.state.isEditor()) return;
+        if (StoryLanding.active() && !Vars.net.active()) return;
         Rules rules = Vars.state.rules;
         collect();
         updateEliminations(rules);

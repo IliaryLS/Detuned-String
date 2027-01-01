@@ -44,14 +44,31 @@ public final class FleetVoyages {
     public static void registerEvents() {
         SaveVersion.addCustomChunk(FleetSave.key, new FleetSave());
         Events.on(EventType.ResetEvent.class, e -> local = null);
+        Events.on(EventType.WorldLoadEndEvent.class, e -> StoryMission.openEbb());
+        Events.on(EventType.PlayEvent.class, e -> restoreHandoff());
         Events.on(EventType.WorldLoadEvent.class, e -> local = null);
         Events.on(EventType.SaveWriteEvent.class, e -> FleetSave.index());
         Events.on(EventType.SaveWriteEvent.class, e -> SeaRaids.index());
         Events.on(EventType.TurnEvent.class, e -> SeaRaids.turn());
         Events.run(EventType.Trigger.update, FleetSea::rules);
+        Events.run(EventType.Trigger.update, StoryLanding::guard);
         Events.run(EventType.Trigger.afterGameUpdate, () -> {
             if (FleetPlans.currentBase() != null) current().update();
+            StoryMission.update();
         });
+    }
+
+    // A new attempt can replace the map before the previous sender was revisited.
+    // Retain its receipts and ships already at sea, never bind the lost world's IDs.
+    private static void restoreHandoff() {
+        var here = state.getSector();
+        if (!StoryLanding.retry(here) || net.active() || state.isEditor()) return;
+        try {
+            local = FleetSave.readOther(here, true);
+            if (local == null || local.team != state.rules.defaultTeam) throw new IOException("Missing fleet history");
+        } catch (IOException error) {
+            throw new IllegalStateException("Cannot recover previous story landing", error);
+        }
     }
 
     public static FleetVoyages current() {
@@ -168,7 +185,7 @@ public final class FleetVoyages {
 
     public boolean canEnter(Sector sector) {
         return !unavailable.contains(sector) && !sector.hasBase()
-            && sector.preset == null && (sector.save == null || FleetSea.saved(sector))
+            && (sector.preset == null ? sector.save == null || FleetSea.saved(sector) : StoryLanding.canLead(sector))
             && orders.stream().anyMatch(v -> v.stop() == sector && !v.assembling() && !v.returning && v.remaining() == 0);
     }
 
@@ -201,6 +218,7 @@ public final class FleetVoyages {
         }
         if (checkLanding) receive();
         if (FleetSea.active()) encounter.update();
+        if (StoryLanding.active()) StoryLanding.update(this);
         SeaRaids.update();
     }
 
@@ -218,6 +236,8 @@ public final class FleetVoyages {
 
     private boolean land(Voyage v, Sector via) {
         if (v.unreadable) return false;
+        if (!v.returning && plans.origin.preset != null && (!StoryLanding.coastal(plans.origin)
+            || !StoryLanding.unlocked(plans.origin))) return false;
         List<Ship> members;
         try {
             members = v.land(team, SeaExit.find(plans.origin, via));
@@ -232,6 +252,7 @@ public final class FleetVoyages {
             || orders.stream().anyMatch(o -> o != v && o.number == v.number);
         plans.restore(taken ? plans.nextNumber : v.number, members, null, via);
         if (FleetSea.active()) encounter.landed(members, via);
+        else if (StoryLanding.supported(plans.origin)) StoryLanding.enlist(this, members, via);
         return true;
     }
 

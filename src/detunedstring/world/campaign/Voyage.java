@@ -86,13 +86,14 @@ public final class Voyage {
     List<Ship> land(Team team, SeaExit gate) {
         if (gate == null || crossed.isEmpty()) return List.of();
         var counts = new HashMap<UnitType, Integer>();
+        boolean beachhead = StoryLanding.active() && team.core() == null;
         int needed = 0;
         for (Hull hull : crossed) {
             var type = hull.type();
             if (type == null || !FleetPlans.oceanGoing(type)) return List.of();
             if (type.useUnitCap) needed = Math.max(needed, team.data().countType(type) + counts.merge(type, 1, Integer::sum));
         }
-        if (needed > Units.getCap(team)) return List.of();
+        if (!beachhead && needed > Units.getCap(team)) return List.of();
         var positions = gate.landingSites(crossed.stream().map(Hull::type).toList());
         if (positions.isEmpty()) return List.of();
         var members = new ArrayList<Ship>();
@@ -101,10 +102,12 @@ public final class Voyage {
             members.add(new Ship(u.id, u));
         }
         try {
+            if (beachhead) StoryLanding.capacity(needed);
             for (Ship ship : members) ship.unit().add();
             for (Ship ship : members) ship.unit().afterReadAll();
         } catch (RuntimeException error) {
             for (Ship ship : members) if (ship.unit().isAdded()) ship.unit().remove();
+            if (beachhead) StoryLanding.capacity(0);
             throw error;
         }
         return members;

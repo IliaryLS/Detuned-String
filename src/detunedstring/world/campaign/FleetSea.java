@@ -78,32 +78,42 @@ public final class FleetSea {
         });
     }
 
+    private static boolean accessible(Sector sector, Sector home) {
+        if (net.active() || sector == state.getSector() && state.isGame()) return false;
+        if (StoryLanding.saved(sector)) return StoryLanding.canLead(sector);
+        if (home == null || sector == home || sector.planet != home.planet) return false;
+        return saved(sector) || (sector.save == null || StoryLanding.retry(sector)) && FleetVoyages.current().canEnter(sector);
+    }
+
     /** Control.playSector treats a coreless save as a lost base and regenerates it. */
     public static void enter(Sector sector) {
         Sector home = FleetPlans.currentBase();
-        if (home == null || sector == home || sector.planet != home.planet || sector.preset != null
-            || !(saved(sector) || sector.save == null && FleetVoyages.current().canEnter(sector))) return;
+        if (!accessible(sector, home)) return;
         if (sector.save == null && control.saves.getSectorFile(sector).exists()) {
             ui.showErrorMessage("@save.corrupted");
             return;
         }
         ui.planet.hide();
         ui.loadAnd(() -> {
-            if (home != FleetPlans.currentBase()) return;
+            if (home != FleetPlans.currentBase() || !accessible(sector, home)) return;
             var saves = control.saves;
             try {
                 // The source must be durable before a single ship can appear in another world.
-                saves.saveSector(home);
+                if (home != null) saves.saveSector(home);
+                else if (saves.getCurrent() != null && state.isGame()) saves.getCurrent().save();
                 saves.resetSave();
                 var reloader = new WorldReloader();
                 reloader.begin();
-                if (sector.save == null) {
-                    generate(sector);
+                if (sector.save == null || StoryLanding.retry(sector)) {
+                    if (sector.preset == null) generate(sector);
+                    else StoryLanding.generate(sector);
                     Events.fire(new EventType.RulesLoadEvent(state.rules));
                     logic.play();
                 } else {
                     sector.save.load(world.makeSectorContext(sector));
+                    sector.save.setAutosave(true);
                     rules();
+                    StoryLanding.guard();
                     Events.fire(new EventType.RulesLoadEvent(state.rules, true));
                     state.set(GameState.State.playing);
                 }

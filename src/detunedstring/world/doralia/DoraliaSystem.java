@@ -259,6 +259,7 @@ public final class DoraliaSystem {
 
         int harvested = 0;
         for (Unit seed : tmpSeeds) {
+            if (detunedstring.world.campaign.StoryMission.sample(seed)) continue;
             int sx = Math.round(seed.x / Vars.tilesize);
             int sy = Math.round(seed.y / Vars.tilesize);
 

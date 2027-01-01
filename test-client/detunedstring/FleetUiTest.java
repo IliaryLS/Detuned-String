@@ -19,6 +19,7 @@ import arc.util.ScreenUtils;
 import arc.util.Time;
 import mindustry.ClientLauncher;
 import mindustry.content.Blocks;
+import mindustry.content.Items;
 import mindustry.content.Planets;
 import mindustry.content.UnitTypes;
 import mindustry.game.EventType;
@@ -290,10 +291,109 @@ public final class FleetUiTest extends ClientLauncher {
         ui.planet.show();
     }
 
+    private int landingId, experimentFrames;
+
+    /** Private origin fixture, unmodified destination map, native campaign dialog and loadout. */
+    private void landing() throws Exception {
+        if (frame == 569 && !state.rules.tags.containsKey("detuned-string-story-cleared") && experimentFrames++ < 800) return;
+        switch (++frame) {
+            case 12 -> {
+                start();
+                Core.settings.put("skipcoreanimation", true);
+                origin.info.wasCaptured = true;
+                state.rules.waves = state.rules.attackMode = false;
+                for (var item : content.items()) player.team().core().items.set(item, 3800);
+                target = origin.planet.sectors.get(15);
+                target.clearInfo();
+                target.preset.unlock();
+                target.info.shown = true;
+                origin.planet.sectors.get(2).preset.clearUnlock();
+                wake.set(90f, 448f);
+                wake.health = hp = 137.5f;
+            }
+            case 35 -> {
+                control.input.commandMode = true;
+                control.input.selectedUnits.clear().add(wake);
+                Events.fire(EventType.Trigger.unitCommandChange);
+            }
+            case 54 -> click("detuned-string-dispatch");
+            case 76 -> pick(target);
+            case 82 -> click("fleet-save");
+            case 89 -> click("fleet-save");
+            case 310 -> {
+                check(!wake.isAdded(), "ship failed to sail " + wake.x + " " + wake.y);
+                universe.setSeconds(universe.secondsf() + 31);
+                ui.planet.show();
+            }
+            case 336 -> click("detuned-string-fleets");
+            case 350 -> click("fleet-enter");
+            case 440 -> {
+                check(state.isPlaying() && state.getSector() == target && !target.hasBase() && !target.isCaptured()
+                    && stationed() == 1 && player.team().core() == null, "no fleet-first landing " + state.getSector()
+                    + " " + state.getState() + " over=" + state.gameOver + " base=" + target.hasBase() + " capture="
+                    + target.isCaptured() + " ships=" + stationed() + " core=" + player.team().core());
+                Unit lead = Groups.unit.find(u -> u.type == content.unit("detuned-string-wake"));
+                check(lead.health == hp, "health reset");
+                landingId = lead.id;
+                Core.camera.position.set(lead.x - 125f, lead.y);
+                // Keep the sample lifetime on the same clock as the processor's real @tick.
+                Time.setDeltaProvider(() -> arc.math.Mathf.clamp(Core.graphics.getDeltaTime() * 60f, .0001f, maxDeltaClient));
+                world.build(378, 115).configTapped();
+            }
+            case 463 -> shot("landing");
+            case 570 -> {
+                Time.setDeltaProvider(() -> 1f);
+                check(!target.isCaptured() && state.rules.tags.containsKey("detuned-string-story-cleared")
+                    && !origin.planet.sectors.get(2).preset.unlocked(), "experiment did not reach waiting state");
+                control.playSector(origin);
+            }
+            case 655 -> {
+                check(state.getSector() == origin && stationed() == 0 && !target.hasBase(), "duplicate at source");
+                ui.planet.show();
+            }
+            case 685 -> ui.planet.selectSector(target);
+            case 700 -> {
+                shot("resume");
+                click("fleet-resume");
+            }
+            case 785 -> {
+                check(state.getSector() == target && stationed() == 1 && player.team().core() == null
+                    && Groups.unit.getByID(landingId).health == hp && !target.isCaptured(), "resume regenerated map");
+                ui.planet.show();
+            }
+            case 814 -> click("detuned-string-fleets");
+            case 832 -> {
+                shot("waiting");
+                click("fleet-launch-core");
+            }
+            case 850 -> click("fleet-source-41");
+            case 873 -> {
+                shot("loadout");
+                click(nativeButton(Core.bundle.get("launch.text")), "launch");
+            }
+            case 950 -> {
+                check(state.getSector() == target && target.hasBase() && target.isCaptured() && stationed() == 1
+                    && Groups.unit.getByID(landingId).health == hp && player.team().cores().size == 1
+                    && origin.info.items.get(Items.copper) < 3800 && origin.planet.sectors.get(2).preset.unlocked(),
+                    "late core failed " + target.info.wasCaptured + " " + player.team().cores().size);
+                Core.camera.position.set(player.team().core());
+            }
+            case 980 -> {
+                shot("occupied");
+                System.out.println("[PASS] Fleet-first story map, experiment, coreless return, native loadout and occupation");
+                System.exit(0);
+            }
+        }
+    }
+
     @Override public void update() {
         try {
             super.update();
             if (!clientLoaded) return;
+            if (dir.name().startsWith("landing-ui")) {
+                landing();
+                return;
+            }
             if (frame == 229 && rulesFrame < 110) {
                 difficulty();
                 return;

@@ -57,6 +57,7 @@ public final class FleetVoyageTest {
         SeaEncounterTest.run();
         FleetRetreatTest.run();
         SeaRaidTest.run();
+        StoryLandingTest.run();
     }
 
     private static void edges() {
@@ -110,6 +111,7 @@ public final class FleetVoyageTest {
         player.team(Team.sharded);
         state.set(GameState.State.playing);
         FleetSea.rules();
+        StoryLanding.guard();
         var data = FleetVoyages.current();
         check(data != null && data.plans.origin == s, "wrong local sector " + s);
         return data;

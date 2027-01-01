@@ -19,6 +19,7 @@ import detunedstring.world.campaign.FleetSea;
 import detunedstring.world.campaign.FleetVoyages;
 import detunedstring.world.campaign.SeaExit;
 import detunedstring.world.campaign.SeaRaids;
+import detunedstring.world.campaign.StoryLanding;
 import detunedstring.world.campaign.Voyage;
 import mindustry.game.EventType;
 import mindustry.gen.Icon;
@@ -31,7 +32,9 @@ import mindustry.ui.Bar;
 import mindustry.ui.Styles;
 import mindustry.ui.dialogs.BaseDialog;
 import mindustry.ui.dialogs.CampaignRulesDialog;
+import mindustry.ui.dialogs.LaunchLoadoutDialog;
 import mindustry.ui.dialogs.PlanetDialog;
+import mindustry.world.blocks.storage.CoreBlock;
 
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -61,6 +64,18 @@ public final class FleetDialog extends BaseDialog {
         });
         // PlanetDialog rebuilds the full-screen stack every time it opens.
         PlanetDialog dialog = ui.planet;
+        dialog.update(() -> landingButton(dialog));
+        // Double-clicking a sector bypasses its action button. Stop the native launch
+        // before the dialog can charge its source or regenerate a coreless save.
+        dialog.loadouts.shown(() -> {
+            Sector target = dialog.selected;
+            if (!redirect(dialog, target)) return;
+            Core.app.post(() -> {
+                if (!dialog.loadouts.isShown() || dialog.selected != target) return;
+                dialog.loadouts.hide(null);
+                if (StoryLanding.prerequisite(target)) FleetSea.enter(target);
+            });
+        });
         dialog.shown(() -> {
             if (dialog.mode != PlanetDialog.Mode.look || FleetPlans.currentBase() == null) return;
             TextButton difficulty = dialog.find(e -> e instanceof TextButton b
@@ -76,6 +91,24 @@ public final class FleetDialog extends BaseDialog {
                     && dialog.state.planet == state.getPlanet() && FleetPlans.currentBase() != null).row();
             menu.add().height(64f);
         });
+    }
+
+    private static boolean redirect(PlanetDialog dialog, Sector target) {
+        return dialog.mode == PlanetDialog.Mode.look && target != null && !target.hasBase()
+            && !target.isBeingPlayed() && (StoryLanding.saved(target) || !StoryLanding.prerequisite(target));
+    }
+
+    private static void landingButton(PlanetDialog dialog) {
+        Sector target = dialog.selected;
+        if (!redirect(dialog, target) || dialog.sectorTop.getCells().isEmpty()) return;
+        var cell = dialog.sectorTop.getCells().peek();
+        if (!(cell.get() instanceof TextButton original) || "fleet-resume".equals(original.name)) return;
+        boolean allowed = StoryLanding.prerequisite(target);
+        var button = new TextButton(text(allowed ? "resume" : "prerequisite"), original.getStyle());
+        button.name = "fleet-resume";
+        button.setDisabled(!allowed || net.active());
+        button.clicked(() -> FleetSea.enter(target));
+        cell.setElement(button);
     }
 
     private static void addRaidRule() {
@@ -200,20 +233,26 @@ public final class FleetDialog extends BaseDialog {
                 hint.margin(12f);
                 hint.label(this::mapHint).color(Color.sky);
             }).pad(10f).row();
-            if (FleetSea.active()) {
+            if (FleetSea.active() || StoryLanding.active() && state.rules.mission != null) {
                 right.table(Styles.black8, status -> {
                     status.margin(12f);
-                    status.label(() -> state.rules.mission).name("fleet-encounter")
+                    var mission = status.label(() -> state.rules.mission).name("fleet-encounter")
                         .color(FleetSea.cleared(plans.origin) ? Pal.heal : Pal.accent);
+                    if (StoryLanding.active()) mission.wrap().width(300f);
                 }).right().padRight(10f).row();
             }
             right.add().grow().row();
+            if (StoryLanding.canLaunch()) {
+                right.button(text("launch-core"), Icon.upOpen, this::chooseBase).name("fleet-launch-core")
+                    .right().height(50f).padRight(10f).padBottom(6f).row();
+            }
             if (campaign.fighting()) {
                 right.button(text("abandon"), Icon.cancel, Styles.flatt,
                     () -> confirmAbandon(campaign, this)).name("fleet-abandon")
                     .right().height(48f).padRight(10f).row();
             }
-            var seas = plans.origin.planet.sectors.select(s -> s != plans.origin && FleetSea.saved(s));
+            var seas = plans.origin.planet.sectors.select(s -> s != plans.origin && (FleetSea.saved(s)
+                || StoryLanding.saved(s) && !s.hasBase()));
             if (seas.any()) {
                 right.button(text("seas"), Icon.map, () -> {
                     var list = new BaseDialog(text("seas"));
@@ -223,7 +262,7 @@ public final class FleetDialog extends BaseDialog {
                             hide();
                             FleetSea.enter(s);
                         }).name("fleet-sea-" + s.id).size(320f, 54f);
-                        if (!map.fixed && !selected.isEmpty() && "fighting".equals(FleetSea.status(s))
+                        if (!map.fixed && !selected.isEmpty() && ("fighting".equals(FleetSea.status(s)) || StoryLanding.saved(s))
                             && map.chart.firstStop(map.chart.route(s)) == s) {
                             rows.button(text("reinforce"), Icon.units, () -> {
                                 list.hide();
@@ -249,12 +288,36 @@ public final class FleetDialog extends BaseDialog {
         });
     }
 
+    private void chooseBase() {
+        var picker = new BaseDialog(text("source"));
+        var sources = plans.origin.planet.sectors.select(StoryLanding::launcher);
+        if (sources.isEmpty()) picker.cont.add(text("no-source")).wrap().width(340f);
+        else picker.cont.pane(rows -> sources.each(from -> {
+            rows.button(from.name(), Icon.home, () -> {
+                picker.hide();
+                if (!plans.active() || !StoryLanding.canLaunch() || !StoryLanding.launcher(from)) return;
+                new LaunchLoadoutDialog().show((CoreBlock)from.info.bestCoreType, from, plans.origin, () -> {
+                    if (plans.active() && StoryLanding.launch(from, universe.getLastLoadout(), universe.getLaunchResources())) {
+                        hide();
+                        ui.planet.hide();
+                        Core.camera.position.set(player.team().core());
+                    } else {
+                        ui.showInfo(text("launch-failed"));
+                    }
+                });
+            }).name("fleet-source-" + from.id).size(320f, 54f).row();
+        }));
+        picker.addCloseButton();
+        picker.show();
+    }
+
     private static String text(String suffix, Object... args) {
         return args.length == 0 ? Core.bundle.get(key + suffix) : Core.bundle.format(key + suffix, args);
     }
 
     private String describe(Sector sector) {
         if (SeaRaids.threatened(sector)) return text("sector", sector.name(), "[scarlet]" + text("raids") + "[]");
+        if (StoryLanding.saved(sector) && !sector.hasBase()) return text("sector", sector.name(), text("ashore"));
         String status = switch (FleetSea.status(sector)) {
             case "fighting" -> "[accent]" + text("fighting") + "[]";
             case "lost", "abandoned" -> "[scarlet]" + text("lost") + "[]";
