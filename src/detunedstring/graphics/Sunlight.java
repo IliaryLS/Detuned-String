@@ -30,6 +30,8 @@ import mindustry.type.Sector;
 import mindustry.type.UnitType;
 import mindustry.world.Tile;
 import mindustry.world.meta.Attribute;
+import mindustry.world.blocks.defense.AutoDoor;
+import mindustry.world.blocks.defense.Door;
 import mindustry.world.blocks.defense.Wall;
 import mindustry.world.blocks.defense.turrets.Turret;
 import mindustry.world.draw.DrawTurret;
@@ -117,8 +119,7 @@ final class Sunlight {
                 @Override public void apply() {
                     // LightRenderer supplies the actual campaign / scripted ambient just before blitting.
                     // Keep the stock shader's lamp mask and never modify the Rules object.
-                    boolean natural = Math.abs(ambient.r - .01f) < .004f && Math.abs(ambient.g - .01f) < .004f
-                        && Math.abs(ambient.b - .04f) < .004f;
+                    boolean natural = naturalNight(ambient);
                     float t = skyTint.a * (natural ? 1f : 0.35f);
                     setUniformf("u_ambient", Mathf.lerp(ambient.r, skyTint.r, t),
                         Mathf.lerp(ambient.g, skyTint.g, t), Mathf.lerp(ambient.b, skyTint.b, t),
@@ -249,6 +250,23 @@ final class Sunlight {
 
     private static float darkness(Planet p, float light) {
         return 1f - Mathf.clamp(Mathf.map(light, p.lightSrcFrom, p.lightSrcTo, p.lightDstFrom, p.lightDstTo));
+    }
+
+    private static boolean naturalNight(Color ambient) {
+        return Math.abs(ambient.r - .01f) < .004f && Math.abs(ambient.g - .01f) < .004f && Math.abs(ambient.b - .04f) < .004f;
+    }
+
+    // Match the ambient applied by the compositor, including scripted nights.
+    float ambientDarkness() {
+        if (!state.rules.lighting) return 0f;
+        Color ambient = state.rules.ambientLight;
+        boolean binarySky = skyTint.a >= .001f && localLight != null && naturalNight(ambient)
+            && Shaders.light != null && Shaders.light.getClass() == Shaders.LightShader.class;
+        return binarySky ? binaryDarkness : ambient.a;
+    }
+
+    float daylightGain() {
+        return smooth(1f - ambientDarkness() / .72f);
     }
 
     private void beginLight() {
@@ -443,15 +461,47 @@ final class Sunlight {
         return Math.min(200, 48 + b.size * 32);
     }
 
-    private TextureRegion profile(Tile tile) {
+    // Shadows and mirrors must follow the same fixed sprite, including when
+    // a door changes shape or a multi-tile building has several variants.
+    static TextureRegion profile(Tile tile) {
         var block = tile.block();
-        if (tile.build == null || block instanceof Wall) return null;
+        if (block instanceof Door door && tile.build instanceof Door.DoorBuild b) return b.open ? door.openRegion : door.region;
+        if (block instanceof AutoDoor door && tile.build instanceof AutoDoor.AutoDoorBuild b) return b.open ? door.openRegion : door.region;
         TextureRegion region = block.fullIcon;
         if (block instanceof Turret turret && turret.drawer instanceof DrawTurret draw) region = draw.base;
-        else if (block.variants > 0 && block.variantRegions != null) {
-            region = block.variantRegions[Mathf.randomSeed(tile.pos(), 0, block.variants - 1)];
+        else if (block.variants > 0 && block.variantRegions != null && block.variantRegions.length > 0) {
+            int seed = tile.build == null ? tile.pos() : tile.build.tile.pos();
+            region = block.variantRegions[Mathf.randomSeed(seed, 0, block.variantRegions.length - 1)];
         }
         return region != null && region.found() ? region : null;
+    }
+
+    static boolean shaped(Tile tile) {
+        return tile.build != null && (!(tile.block() instanceof Wall) || tile.block() instanceof Door || tile.block() instanceof AutoDoor);
+    }
+
+    static void drawProfile(Tile t, TextureRegion r, float color, float[] quad) {
+        // Clip each tile separately so a hidden part of a multiblock
+        // never writes height into a revealed neighbour.
+        int size = t.block().size, rot = t.block().rotate && t.block().rotateDraw ? t.build.rotation & 3 : 0;
+        float dx = t.x - t.build.x / tilesize, dy = t.y - t.build.y / tilesize;
+        for (int k = 0; k < 4; k++) {
+            float a = k < 2 ? -0.5f : 0.5f, b = k == 1 || k == 2 ? 0.5f : -0.5f;
+            float u = (dx + a) / size, v = (dy + b) / size;
+            for (int n = 0; n < rot; n++) {
+                float tmp = u;
+                u = v;
+                v = -tmp;
+            }
+            int q = k * 6;
+            quad[q] = t.x + a;
+            quad[q + 1] = t.y + b;
+            quad[q + 2] = color;
+            quad[q + 3] = Mathf.lerp(r.u, r.u2, u + 0.5f);
+            quad[q + 4] = Mathf.lerp(r.v2, r.v, v + 0.5f);
+            quad[q + 5] = Color.whiteFloatBits;
+        }
+        Draw.vert(r.texture, quad, 0, quad.length);
     }
 
     // Rasterise only visible building footprints. A sample stores the local
@@ -488,30 +538,10 @@ final class Sunlight {
                 int height = heights[p];
                 if (height == 0) continue;
                 Tile t = world.tile(x0 + i, y0 + j);
+                if (!shaped(t)) continue;
                 TextureRegion r = profile(t);
                 if (r == null) continue;
-                // Clip each tile separately so a hidden part of a multiblock
-                // never writes height into a revealed neighbour.
-                int size = t.block().size, rot = t.block().rotate && t.block().rotateDraw ? t.build.rotation & 3 : 0;
-                float dx = t.x - t.build.x / tilesize, dy = t.y - t.build.y / tilesize;
-                float color = Color.toFloatBits(height, 0, 0, 254);
-                for (int k = 0; k < 4; k++) {
-                    float a = k < 2 ? -0.5f : 0.5f, b = k == 1 || k == 2 ? 0.5f : -0.5f;
-                    float u = (dx + a) / size, v = (dy + b) / size;
-                    for (int n = 0; n < rot; n++) {
-                        float tmp = u;
-                        u = v;
-                        v = -tmp;
-                    }
-                    int q = k * 6;
-                    quad[q] = t.x + a;
-                    quad[q + 1] = t.y + b;
-                    quad[q + 2] = color;
-                    quad[q + 3] = Mathf.lerp(r.u, r.u2, u + 0.5f);
-                    quad[q + 4] = Mathf.lerp(r.v2, r.v, v + 0.5f);
-                    quad[q + 5] = Color.whiteFloatBits;
-                }
-                Draw.vert(r.texture, quad, 0, quad.length);
+                drawProfile(t, r, Color.toFloatBits(height, 0, 0, 254), quad);
                 heights[p] = 0;
                 int span = Math.min(margin, Mathf.ceil((height / 125f * scale + 0.34f) * extent));
                 for (int y = 0; y <= Math.min(j, span); y++) for (int x = 0; x <= Math.min(i, span); x++) {
@@ -550,7 +580,7 @@ final class Sunlight {
             Tile tile = world.tile(x, y);
             reachMask[i] = 0;
             heights[i++] = height(tile, viewer);
-            if (heights[i - 1] > 0 && tile.build != null && !(tile.block() instanceof Wall)) buildings = true;
+            if (heights[i - 1] > 0 && shaped(tile)) buildings = true;
         }
         if (buildings) profiles(x0, y0, stride, y1 - y0 + margin, margin);
 

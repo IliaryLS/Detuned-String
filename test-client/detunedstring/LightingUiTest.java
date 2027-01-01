@@ -25,14 +25,18 @@ import arc.util.Time;
 import mindustry.ClientLauncher;
 import mindustry.ai.UnitStance;
 import mindustry.content.Blocks;
+import mindustry.content.Fx;
 import mindustry.content.UnitTypes;
 import mindustry.core.GameState.State;
 import mindustry.entities.abilities.Ability;
+import mindustry.entities.units.WeaponMount;
 import mindustry.game.EventType;
 import mindustry.game.Team;
+import mindustry.gen.Groups;
 import mindustry.gen.Unit;
 import mindustry.graphics.Layer;
 import mindustry.type.UnitType;
+import mindustry.type.Weapon;
 import mindustry.world.Block;
 import mindustry.world.Tile;
 import mindustry.world.blocks.defense.turrets.BaseTurret.BaseTurretBuild;
@@ -59,6 +63,7 @@ public class LightingUiTest extends ClientLauncher {
     private boolean coverNose;
     private Color outline, matte;
     private TextureRegion originalMask, originalBody, originalCell;
+    private WeaponMount[] originalMounts;
     private boolean originalDrawCell;
     private Texture marker;
 
@@ -251,6 +256,9 @@ public class LightingUiTest extends ClientLauncher {
 
     private void probeBody(Unit u) {
         probe = u;
+        originalMounts = u.mounts;
+        // Isolate the body and lamp markers from the real protruding barrels.
+        if (state.isPaused()) u.mounts = new WeaponMount[0];
         outline = u.type.outlineColor;
         originalMask = u.type.shadowRegion;
         originalBody = u.type.region;
@@ -368,6 +376,7 @@ public class LightingUiTest extends ClientLauncher {
     }
 
     private void restoreProbe() {
+        probe.mounts = originalMounts;
         probe.type.outlineColor = outline;
         probe.type.shadowRegion = originalMask;
         probe.type.region = originalBody;
@@ -429,6 +438,7 @@ public class LightingUiTest extends ClientLauncher {
 
     private void checkNose() {
         byte[] pixels = ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
+        plane.mounts = originalMounts;
         float reach = 40f * plane.type.region.scl();
         plane.type.region = originalBody;
         plane.type.shadowRegion = originalMask;
@@ -611,16 +621,16 @@ public class LightingUiTest extends ClientLauncher {
     private final int[] reference = new int[2];
     private float horizonLight;
 
-    private void lightScene() {
+    private void lightScene(boolean weapons) {
         logic.reset();
-        state.map = new mindustry.maps.Map(StringMap.of("name", "Night flight"));
+        state.map = new mindustry.maps.Map(StringMap.of("name", weapons ? "Weapon mirrors" : "Night flight"));
         state.rules.canGameOver = state.rules.pvpAutoPause = state.rules.waves = false;
-        state.rules.lighting = true;
+        state.rules.lighting = !weapons;
         state.rules.unitLight = false;
         state.rules.ambientLight.set(0.08f, 0.10f, 0.18f, 0.78f);
         world.loadGenerator(128, 104, tiles -> {
             for (int x = 0; x < tiles.width; x++) for (int y = 0; y < tiles.height; y++) {
-                tiles.set(x, y, new Tile(x, y, Blocks.deepwater, Blocks.air, Blocks.air));
+                tiles.set(x, y, new Tile(x, y, weapons && x >= 64 ? Blocks.ice : Blocks.deepwater, Blocks.air, Blocks.air));
             }
             tiles.getn(19, 77).setBlock(Blocks.coreShard, Team.sharded);
         });
@@ -630,13 +640,18 @@ public class LightingUiTest extends ClientLauncher {
         Core.settings.put("drawlight", true);
         renderer.setScale(7f);
         renderer.camerascale = renderer.getScale();
-        unit(UnitTypes.zenith, 57, 27, 35);
-        unit(UnitTypes.horizon, 71, 22, 140);
-        horizonLight = UnitTypes.horizon.lightRadius;
+        if (weapons) {
+            ship = unit(UnitTypes.risso, 57, 24, 90);
+            plane = unit(UnitTypes.zenith, 71, 25, 90);
+        } else {
+            plane = unit(UnitTypes.zenith, 57, 27, 35);
+            unit(UnitTypes.horizon, 71, 22, 140);
+            horizonLight = UnitTypes.horizon.lightRadius;
+        }
         // Isolate the two reflections before the native night overlay, sprites
         // and shadow correction. Only sample on frames used in the comparison.
         Events.run(EventType.Trigger.draw, () -> {
-            if (frame < 728 || frame > 752 || frame % 4 != 0) return;
+            if (weapons ? frame < 805 || frame > 815 : frame < 728 || frame > 752 || frame % 4 != 0) return;
             float z = Draw.z();
             Draw.draw(Layer.debris - 0.71f, () -> beforeLight = lightPixels());
             Draw.draw(Layer.debris - 0.69f, () -> afterLight = lightPixels());
@@ -647,6 +662,165 @@ public class LightingUiTest extends ClientLauncher {
     private byte[] lightPixels() {
         Draw.flush();
         return ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
+    }
+
+    // A one-sided barrel extends 11.5 world units from the centre of a
+    // six-unit hull. Read only the mirror, before the gun itself is drawn.
+    private void barrel() {
+        baseline = afterLight;
+        Weapon weapon = new Weapon("mirror-probe");
+        weapon.load();
+        weapon.rotate = true;
+        weapon.x = weapon.y = 0f;
+        weapon.recoil = 5f;
+        Pixmap pixels = new Pixmap(16, 96);
+        pixels.fillRect(2, 2, 12, 49, 0xffa665ff);
+        weapon.region = new TextureRegion(new Texture(pixels));
+        pixels.dispose();
+        probe.mounts = new WeaponMount[]{new WeaponMount(weapon)};
+    }
+
+    private void checkBarrel(int phase) {
+        int body = 0, leak = 0, nose = 0, side = 0, inner = 0;
+        for (int i = 0; i < baseline.length; i += 4) {
+            var p = Core.camera.unproject(i / 4 % width + 0.5f, i / 4 / width + 0.5f);
+            float x = p.x - probe.x, y = p.y - probe.y + drop();
+            boolean diff = changed(baseline, afterLight, i);
+            if (Math.abs(x) < 1f && Math.abs(y) < 1f) {
+                if (changed(beforeLight, baseline, i)) body++;
+                if (diff) leak++;
+            }
+            if (!diff) continue;
+            if (Math.abs(x) < 0.7f && Math.abs(y - 9f) < 0.7f) nose++;
+            if (Math.abs(y) < 0.7f && Math.abs(x - 9f) < 0.7f) side++;
+            if (Math.abs(y) < 0.7f && Math.abs(x - 5f) < 0.7f) inner++;
+        }
+        System.out.printf("[BARREL] %s phase=%d body=%d leak=%d forward=%d side=%d root=%d%n",
+            probe.type.name, phase, body, leak, nose, side, inner);
+        check(body > 40 && leak == 0, "weapon visible through reflected hull");
+        check(phase == 0 ? nose > 20 && side == 0 && inner == 0 :
+            nose == 0 && inner > 20 && (phase == 1 ? side > 20 : side == 0), "reflected barrel angle or recoil");
+        if (phase == 0) probe.mounts[0].rotation = -90f;
+        if (phase == 1) probe.mounts[0].recoil = 1f;
+        if (phase == 2) {
+            probe.mounts[0].weapon.region.texture.dispose();
+            restoreProbe();
+        }
+    }
+
+    // Sample the bank pass alone. A continuous shadow used to hide holes in
+    // the mirror, and the stock layer can draw the building before this pass.
+    private void bankScene() {
+        state.rules.lighting = false;
+        Core.settings.put("detuned-string-side-shadows", false);
+        Core.settings.put("detuned-string-reflections", true);
+        Core.settings.put(iceKey, true);
+        for (int x = 54; x <= 61; x++) for (int y = 16; y <= 20; y++) {
+            world.tile(x, y).setFloor((x < 58 ? Blocks.ice : Blocks.metalFloor3).asFloor());
+        }
+        world.tile(57, 24).setBlock(Blocks.powerNodeLarge, Team.sharded);
+        world.tile(60, 24).setBlock(Blocks.powerNode, Team.sharded);
+        world.tile(64, 24).setBlock(Blocks.coreAcropolis, Team.sharded);
+        world.tile(70, 24).setBlock(Blocks.impactDrill, Team.sharded);
+        world.tile(55, 18).setBlock(Blocks.powerNodeLarge, Team.sharded);
+        world.tile(59, 18).setBlock(Blocks.powerNodeLarge, Team.sharded);
+        world.tile(64, 18).setBlock(Blocks.doorLarge, Team.sharded);
+        world.tile(70, 18).setBlock(Blocks.powerNodeLarge, Team.sharded);
+        for (int x = 70; x <= 71; x++) world.tile(x, 17).setBlock(Blocks.titaniumWall, Team.sharded);
+        Events.run(EventType.Trigger.draw, () -> {
+            if (frame != 756 && frame != 760) return;
+            float z = Draw.z();
+            Draw.draw(Layer.debris - 0.73f, () -> beforeLight = lightPixels());
+            Draw.draw(Layer.debris - 0.71f, () -> afterLight = lightPixels());
+            Draw.z(z);
+        });
+    }
+
+    // Probe centres in art pixels, from the bottom left of the whole block.
+    private int bankPixel(Tile t, float x, float y) {
+        float half = t.block().size * 0.5f;
+        var p = Core.camera.project(t.drawx() + (x / 32f - half) * tilesize, t.drawy() + (y / 32f - half) * tilesize);
+        return ((int)p.y * width + (int)p.x) * 4;
+    }
+
+    private void checkBank(int x, int y, float u, float v, boolean reflected) {
+        int index = bankPixel(world.tile(x, y), u, v);
+        check(changed(beforeLight, afterLight, index) == reflected,
+            "waterline " + world.tile(x, y).block().name + " at " + u + "," + v + " expected mirror=" + reflected);
+    }
+
+    private void checkBanks() {
+        for (int i = 2; i <= 13; i++) {
+            checkBank(57, 24, i, 14 - i, true);
+            checkBank(57, 24, i, -2, true);
+            checkBank(55, 18, i, 14 - i, true);
+            checkBank(59, 18, i, 14 - i, false);
+            // A crisp ice mirror must not stretch antialiasing into stripes.
+            Tile ice = world.tile(55, 18);
+            int pixel = bankPixel(ice, i, -2);
+            int base = beforeLight[pixel] & 255;
+            float alpha = (base - (afterLight[pixel] & 255)) / (base - ice.block().outlineColor.r * 255f);
+            check(Math.abs(alpha - 0.85f * 0.54f) < 0.025f, "ice bevel alpha " + i + " = " + alpha);
+        }
+        checkBank(57, 24, 32, 6, false); // opaque centre
+        checkBank(57, 24, 3, 61, false); // no mirror above the bevel
+        checkBank(60, 24, 2, 2, true);
+        for (int slot : new int[]{59, 79, 113, 133}) checkBank(64, 24, slot, 2, true);
+        checkBank(70, 24, 64, 2, true); // recessed bottom edge, across the tile seam
+        checkBank(64, 18, 32, -2, true);
+        checkBank(64, 18, 32, 51, false);
+        baseline = afterLight;
+        world.tile(64, 18).build.configured(null, true);
+        world.tile(70, 18).setAir();
+        world.tile(56, 26).setBlock(Blocks.surgeTower, Team.sharded);
+    }
+
+    private void checkOpenDoor() {
+        checkBank(64, 18, 20, 51, true);
+        // A tower immediately north of the node reaches across both
+        // sides of the exposed bevel. Neither side can end at the grid.
+        for (int x = -2; x <= 6; x++) checkBank(57, 24, x, 59, true);
+        Tile wall = world.tile(70, 17);
+        for (int x = 4; x < 55; x++) for (int y = -2; y >= -9; y--) {
+            int i = bankPixel(wall, x, y);
+            check(!changed(baseline, afterLight, i), "node reflected through wall");
+        }
+        System.out.println("[PASS] Bank bevels on water and ice, solid deck, recessed slots, open door and wall occlusion");
+    }
+
+    private void overflight() {
+        var node = world.tile(57, 24);
+        float elevation = plane.type.shadowElevationScl;
+        plane.set(node.drawx() - 6.65f - UnitType.shadowTX * elevation, node.drawy() + 6.65f - UnitType.shadowTY * elevation);
+        plane.shadowAlpha = plane.elevation = 1f;
+        plane.rotation = 90f;
+        Events.run(EventType.Trigger.draw, () -> {
+            if (frame != 764) return;
+            float z = Draw.z();
+            Draw.draw(Layer.darkness - 0.04f, () -> baseline = lightPixels());
+            Draw.draw(Layer.darkness + 0.04f, () -> afterLight = lightPixels());
+            Draw.z(z);
+        });
+    }
+
+    private void checkFlight() {
+        var node = world.tile(57, 24);
+        float water = darkness(afterLight, node.drawx() - 6.65f, node.drawy() + 6.65f);
+        float roof = darkness(afterLight, node.drawx() - 5f, node.drawy() + 5f);
+        System.out.printf("[FLIGHT] corner=%.3f roof=%.3f%n", water, roof);
+        check(water > 0f && water < 0.06f && roof > 0.17f, "square aircraft shadow in exposed corner");
+    }
+
+    private void checkFlash() {
+        int hits = 0, effects = 0;
+        for (var e : Groups.effect) if (e.data == ship && e.effect == Fx.shootBig) effects++;
+        for (int i = 0; i < baseline.length; i += 4) {
+            if (!changed(baseline, afterLight, i)) continue;
+            var p = Core.camera.unproject(i / 4 % width + 0.5f, i / 4 / width + 0.5f);
+            if (p.within(ship.x + 24f, ship.y - 0.32f * ship.hitSize, 3f)) hits++;
+        }
+        System.out.printf("[FLASH] reflected=%d live effects=%d%n", hits, effects);
+        check(hits > 100 && effects == 1, "missing or duplicated muzzle flash");
     }
 
     private void mirrorStrength(String scene, float ambient) {
@@ -775,6 +949,8 @@ public class LightingUiTest extends ClientLauncher {
                 }
                 case 373 -> {
                     state.set(State.paused);
+                    originalMounts = plane.mounts;
+                    plane.mounts = new WeaponMount[0];
                     coverNose = true;
                 }
                 case 374 -> {
@@ -792,7 +968,7 @@ public class LightingUiTest extends ClientLauncher {
                     paintBody();
                 }
                 case 377 -> {
-                    // No reflection yet. Confirm the ship's weapons leave its reflected centre visible.
+                    // Capture the bare water before the ship's colour probe.
                     baseline = ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
                     Core.settings.put("detuned-string-reflections", true);
                 }
@@ -901,7 +1077,7 @@ public class LightingUiTest extends ClientLauncher {
                         check(!java.util.Arrays.equals(off, chorda), "Chorda should use both stars automatically");
                         state.rules.planet = mindustry.content.Planets.serpulo;
                     }
-                    lightScene();
+                    lightScene(false);
                 }
                 case 725 -> state.set(State.paused);
                 case 729 -> {
@@ -939,6 +1115,19 @@ public class LightingUiTest extends ClientLauncher {
                     check(!Core.settings.getBool(water + "enabled") && Core.settings.getBool("detuned-string-reflections"),
                         "vanilla mode changed individual controls");
                     options.find(water + "balanced").fireClick();
+                    bankScene();
+                }
+                case 757 -> {
+                    shot("bank-contours");
+                    checkBanks();
+                }
+                case 761 -> {
+                    checkOpenDoor();
+                    Core.settings.put("detuned-string-side-shadows", true);
+                    overflight();
+                }
+                case 765 -> {
+                    checkFlight();
                     ui.settings.show();
                 }
                 case 777 -> {
@@ -987,6 +1176,25 @@ public class LightingUiTest extends ClientLauncher {
                     }
                     Core.settings.manualSave();
                     System.out.println("[PASS] Lighting presets, native rendering, custom sliders and reset");
+                    ui.settings.hide(null);
+                    lightScene(true);
+                }
+                case 805, 809 -> {
+                    if (frame == 809) checkBarrel(2);
+                    state.set(State.paused);
+                    probeBody(frame == 805 ? ship : plane);
+                    probe.rotation = 90f;
+                }
+                case 806, 810 -> barrel();
+                case 807, 811 -> checkBarrel(0);
+                case 808, 812 -> checkBarrel(1);
+                case 813 -> checkBarrel(2);
+                case 815 -> {
+                    baseline = afterLight;
+                    Fx.shootBig.at(ship.x + 16f, ship.y, 0f, Color.white, ship);
+                }
+                case 816 -> {
+                    checkFlash();
                     System.out.println("[PASS] Lighting, ice, vanilla wrecks, building edges, twin suns and local lights");
                     System.exit(0);
                 }

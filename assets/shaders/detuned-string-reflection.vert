@@ -5,15 +5,21 @@ attribute vec4 a_color;
 attribute vec4 a_mix_color;
 attribute vec2 a_texCoord0;
 varying vec4 v_edge;
+varying vec2 v_bank;
 varying vec4 v_region;
 varying vec4 v_point;
 varying float v_surge;
 
 void main(){
-    // Bank distances are in quarter tiles. Unit RGB carries fore/side lighting and the aircraft flag.
-    v_edge = u_pass == 0 ? vec4(0.25 * floor(a_color.rg * 255.0 + 0.5) - 2.0, floor(a_color.b * 255.0 + 0.5), a_color.a * 2.04) : a_color;
+    v_edge = a_color;
+    v_bank = vec2(0.);
+    if(u_pass == 0){
+        vec3 data = floor(a_color.rgb * 255.0 + 0.5);
+        v_bank = vec2(1.0 + floor(data.b / 16.0), dot(floor(data.rg / 32.0), vec2(1.0, 8.0)));
+        v_edge = vec4(mod(data.rg, 32.0) - 2.0, mod(data.b, 16.0), a_color.a * 2.04);
+    }
     v_surge = (a_mix_color.a * 255.0 - 126.0) / 126.0;
-    v_region = vec4(a_texCoord0, u_pass == 0 ? a_mix_color.rg / 16.0 : (a_mix_color.rg * 255.0 - 127.0) / 127.0);
+    v_region = vec4(a_texCoord0, u_pass == 0 ? a_mix_color.rg * (255.0 / 4096.0) : (a_mix_color.rg * 255.0 - 127.0) / 127.0);
     if(u_pass == 4){
         float diameter = dot(floor(a_mix_color.rg * 255.0 + 0.5), vec2(1.0, 1.0 / 256.0));
         v_region.z = 1.0 / diameter;

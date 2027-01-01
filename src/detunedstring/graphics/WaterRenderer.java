@@ -43,6 +43,9 @@ public final class WaterRenderer {
     private final Rand drops = new Rand(0L);
     private Shader wake;
     private final Sunlight sunlight;
+    private final WaterLightRays rays = new WaterLightRays();
+    private final WaterLight light = new WaterLight();
+    private final WaterBounce bounce;
     private WaterReflection reflection;
     private final Rect view = new Rect();
     private final WaterProjection surface = new WaterProjection();
@@ -73,6 +76,7 @@ public final class WaterRenderer {
         this.concealed = concealed;
         sunlight = new Sunlight(sky);
         waves = new WaterWaves(surface, contacts, sunlight);
+        bounce = new WaterBounce(waves, sunlight, light);
         Events.on(EventType.ClientLoadEvent.class, e -> {
             try {
                 wake = new Shader(tree.get("shaders/detuned-string-water.vert"), tree.get("shaders/detuned-string-water.frag")) {
@@ -93,7 +97,7 @@ public final class WaterRenderer {
             }
             sunlight.load();
             try {
-                reflection = new WaterReflection(surface, waves, sunlight);
+                reflection = new WaterReflection(surface, waves, sunlight, light);
             } catch (RuntimeException ex) {
                 Log.warn("[detuned-string] Reflections unavailable: @", ex.getMessage());
             }
@@ -103,6 +107,8 @@ public final class WaterRenderer {
                     table.checkPref(setting, true);
                     table.checkPref(iceSetting, true);
                     table.checkPref(WaterLight.setting, false);
+                    table.checkPref(WaterLightRays.setting, false);
+                    table.checkPref(WaterBounce.setting, false);
                     table.checkPref(Sunlight.setting, true);
                     if (sky != null) table.checkPref(Sunlight.ambientSetting, true);
                     table.sliderPref(Sunlight.lengthSetting, 100, 50, 150, 5, value -> value + "%");
@@ -127,6 +133,7 @@ public final class WaterRenderer {
         Events.run(EventType.Trigger.draw, this::draw);
         Events.run(EventType.Trigger.drawOver, this::hideTrails);
         Events.run(EventType.Trigger.postDraw, this::restoreTrails);
+        Events.run(EventType.Trigger.postDraw, rays::restore);
         Events.run(EventType.Trigger.postDraw, sunlight::restoreLight);
         // Recover before the next simulation tick if another draw handler aborted the frame.
         Events.run(EventType.Trigger.update, this::restoreTrails);
@@ -157,6 +164,9 @@ public final class WaterRenderer {
     private void clear() {
         restoreTrails();
         contacts.clear();
+        light.clear();
+        bounce.dispose();
+        rays.dispose();
         sunlight.clear();
         waves.clear();
         ordnance.clear();
@@ -261,6 +271,9 @@ public final class WaterRenderer {
         float z = Draw.z(), stroke = Lines.getStroke();
         Draw.z(Layer.debris - 1.2f);
         sunlight.schedule(viewer, reflect ? reflection::replaces : null);
+        rays.schedule(viewer);
+        boolean indirect = bounce.schedule(viewer);
+        light.begin(reflect || ice, indirect);
         if (reflection != null && (reflect || ice || sunlight.binary())) reflection.schedule(viewer, reflect, ice);
         contacts.begin(now);
         Groups.unit.intersect(view.x, view.y, view.width, view.height, this::unit);
@@ -369,8 +382,10 @@ public final class WaterRenderer {
         if (u.isMissile() || !u.type.drawBody || !surface.visible(u.x, u.y)) return;
         if (!u.isValid()) {
             // Native aircraft remain drawable from death until ground contact.
-            if (reflection != null && (reflect || ice || sunlight.binary())
-                && !u.inFogTo(viewer) && !concealed.get(u, viewer)) reflection.falling(u);
+            if (!u.inFogTo(viewer) && !concealed.get(u, viewer)) {
+                if (u.dead && u.type.flying) rays.unit(u);
+                if (reflection != null && (reflect || ice || sunlight.binary())) reflection.falling(u);
+            }
             return;
         }
         boolean dived = submerged.get(u);
@@ -393,6 +408,7 @@ public final class WaterRenderer {
             track.sample();
         }
         if (dived || !visible) return;
+        rays.unit(u);
         sunlight.unit(u);
         if (reflection != null && (reflect || ice || sunlight.binary())) reflection.add(u);
     }

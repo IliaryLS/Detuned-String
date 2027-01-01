@@ -24,10 +24,10 @@ final class WaterLight implements Runnable {
         sample = false;
     }
 
-    void begin(boolean reflecting) {
-        darkness = reflecting && Core.settings.getBool(setting, false) && enableLight && renderer.lights.enabled()
-            ? state.rules.ambientLight.a : 0f;
-        if (darkness <= 0f) {
+    void begin(boolean reflecting, boolean bounce) {
+        boolean active = enableLight && renderer.lights.enabled();
+        darkness = active && reflecting && Core.settings.getBool(setting, false) ? state.rules.ambientLight.a : 0f;
+        if (!active || (darkness <= 0f && !bounce)) {
             clear();
             return;
         }
@@ -54,12 +54,16 @@ final class WaterLight implements Runnable {
 
     void uniforms(Shader shader) {
         shader.setUniformf("u_darkness", darkness);
+        if (darkness > 0f) mapUniforms(shader);
+    }
+
+    void mapUniforms(Shader shader) {
         if (sample) {
             map.getTexture().bind(5);
             Gl.activeTexture(Gl.texture0);
             shader.setUniformi("u_lights", 5);
             shader.setUniformf("u_lightArea", area.x, area.y, 1f / area.width, 1f / area.height);
-        } else if (darkness > 0f) {
+        } else {
             shader.setUniformf("u_lightArea", 0f, 0f, 0f, 0f);
         }
     }
