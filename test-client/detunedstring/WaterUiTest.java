@@ -49,7 +49,7 @@ public class WaterUiTest extends ClientLauncher {
     private static final int cx = 512, cy = 416;
     private int frame;
     private long lastFrame;
-    private Unit sub, ship, skim, plane, scout, enemySub;
+    private Unit sub, ship, skim, plane, scout, enemySub, escort;
     private UnitStance dive;
     private Button toggle;
     private final double[] off = new double[120], on = new double[120];
@@ -143,17 +143,18 @@ public class WaterUiTest extends ClientLauncher {
 
     private void comparison() {
         byte[] pixels = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
-        int water = 0, land = 0;
+        int water = 0, land = 0, open = 0;
         for (int i = 0; i < pixels.length; i += 4) {
             if (pixels[i] == withReflections[i] && pixels[i + 1] == withReflections[i + 1]
                 && pixels[i + 2] == withReflections[i + 2]) continue;
             Vec2 p = Core.camera.unproject(i / 4 % 1280 + 0.5f, i / 4 / 1280 + 0.5f);
             Tile t = world.tileWorld(p.x, p.y);
+            if (p.y < cy - 68f) open++;
             if (t != null && t.floor().isLiquid) water++;
             else land++;
         }
-        System.out.println("Reflection pixel delta water=" + water + " land=" + land);
-        check(water > 750 && land == 0, "coast clipping");
+        System.out.println("Reflection pixel delta water=" + water + " land=" + land + " open=" + open);
+        check(water > 750 && land == 0 && open == 0, "coast clipping or tinted open water");
     }
 
     private void fleet() {
@@ -161,7 +162,7 @@ public class WaterUiTest extends ClientLauncher {
         ui.hudfrag.shown = false;
         renderer.setScale(3f);
         for (int x = 0; x < 12; x++) for (int y = 0; y < 8; y++) {
-            spawn((x + y) % 3 == 0 ? "flux" : "wake", own, 347 + x * 30, 200 + y * 24, 30 + 10 * y);
+            spawn((x + y) % 3 == 0 ? "flux" : "wake", own, 308 + x * 27, 200 + y * 24, 0);
         }
     }
 
@@ -430,10 +431,78 @@ public class WaterUiTest extends ClientLauncher {
             }
             ui.content.hide(null);
             System.out.println("[PASS] Water UI, stance clicks, coastal clipping, reveal, zoom, pause and map change");
-            System.exit(0);
+            return;
         }
         if (Boolean.getBoolean("detuned.recordWater") && tick >= 4 && tick % 2 == 0) {
             shot("radar-%03d".formatted((tick - 4) / 2));
+        }
+    }
+
+    private void maneuver(int t) {
+        if (t == 0) {
+            map();
+            Core.settings.put("animatedwater", true);
+            ui.hudfrag.shown = false;
+            ship = spawn("momentum", own, cx - 145, cy - 7, -17);
+        }
+        Core.camera.position.set(cx, cy);
+        if (!player.dead()) player.unit().set(150, 650);
+        if (t == 95) {
+            plane = UnitTypes.zenith.spawn(own, cx - 174, cy + 23);
+            plane.command().setStance(UnitStance.holdFire);
+        }
+        if (t >= 95 && t < 195) {
+            plane.rotation = -6f;
+            plane.vel.trns(-6, 1.02f);
+        }
+        if (t == 195) plane.kill();
+        if (t >= 195 && plane.isAdded()) plane.elevation = Math.min(plane.elevation, 0.035f);
+        if (t < 251) {
+            float p = Mathf.clamp((t - 68f) / 129f);
+            ship.rotation = -17f + 41f * p * p * (3f - 2f * p);
+            ship.vel.trns(ship.rotation, 0.86f);
+        }
+        if (t == 251) ship.kill();
+        switch (t) {
+            case 184 -> shot("turn");
+            case 232 -> shot("crash");
+            case 302 -> shot("wave");
+            case 428 -> shot("sinking");
+            case 468 -> shot("ripple");
+            case 484 -> shot("ring");
+            case 584 -> shot("calm");
+            case 600 -> {
+                check(!ship.isAdded() && !plane.isAdded(), "still present");
+                System.out.println("[PASS] Moving hull, aircraft impact and sinking");
+                map();
+                ui.hudfrag.shown = false;
+                for (int x = 44; x <= 84; x++) for (int y = 38; y <= 56; y++) {
+                    if (y < shore(x) - 3) world.tile(x, y).setFloor(Blocks.deepTaintedWater.asFloor());
+                }
+                ship = spawn("momentum", own, cx - 78, cy - 22, 0);
+                escort = UnitTypes.risso.spawn(own, cx - 70, cy + 2);
+                escort.command().setStance(UnitStance.holdFire);
+            }
+            case 728 -> {
+                check(ship.floorOn() == Blocks.deepTaintedWater && escort.floorOn() == Blocks.deepTaintedWater
+                    && !ship.tileOn().getFloorColor().equals(Blocks.deepwater.mapColor), "wrong local palette");
+                shot("tainted");
+            }
+            case 740 -> ship.kill();
+            case 960 -> shot("tainted-ripple");
+            case 1060 -> {
+                check(!ship.isAdded() && escort.isValid(), "tainted-water wreck");
+                shot("tainted-calm");
+                System.out.println("[PASS] Tainted water, native trails and wave cleanup");
+                System.exit(0);
+            }
+        }
+        if (t >= 600 && t < 740) {
+            ship.vel.trns(0, 0.86f);
+            escort.vel.trns(0, 0.79f);
+        }
+        if (Boolean.getBoolean("detuned.recordWater") && t % 2 == 0 && t >= 60 && t < 600) {
+            shot("turn-%03d".formatted((t - 60) / 2));
         }
     }
 
@@ -539,8 +608,7 @@ public class WaterUiTest extends ClientLauncher {
                     plane.kill();
                 }
                 case 181 -> shot("impact");
-                case 303 -> shot("roll");
-                case 340 -> shot("capsize");
+                case 340 -> shot("submerging");
                 case 395 -> shot("sink");
                 case 505 -> {
                     check(!Groups.unit.contains(u -> u.type.name.endsWith("-sinking") || u.type.name.endsWith("skim-echo")),
@@ -561,7 +629,8 @@ public class WaterUiTest extends ClientLauncher {
                 }
             }
             if (stats > 0 && frame <= stats + 120) radarPages(frame - stats);
-            if (stats > 0 && frame >= stats + 120) radarPass(frame - stats - 120);
+            if (stats > 0 && frame >= stats + 120 && frame <= stats + 266) radarPass(frame - stats - 120);
+            if (stats > 0 && frame >= stats + 267) maneuver(frame - stats - 267);
             if (frame >= 95 && frame < 505 && !state.isPaused()) {
                 if (frame < 195) sub.vel.trns(12f + 13f * Mathf.sin(frame * 0.05f), 0.34f);
                 if (frame == 260) sub.command().commandPosition(new Vec2(cx - 70, cy - 44));
@@ -574,6 +643,11 @@ public class WaterUiTest extends ClientLauncher {
             }
             if (Boolean.getBoolean("detuned.recordWater") && frame >= 96 && frame <= 504 && frame % 2 == 0) {
                 shot("water-%03d".formatted((frame - 96) / 2));
+            }
+            if (frame >= 520 && frame < 861) {
+                Groups.unit.each(u -> {
+                    if (u.type.naval) u.vel.set(0.34f, 0f);
+                });
             }
             if (frame >= 581 && frame < 861) {
                 int sample = frame - 581, pass = sample / 70, i = sample % 70;

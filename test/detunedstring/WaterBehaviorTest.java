@@ -6,6 +6,7 @@ import arc.struct.StringMap;
 import arc.util.Time;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
+import detunedstring.graphics.WaterRippleTest;
 import mindustry.ai.UnitStance;
 import mindustry.ai.types.LogicAI;
 import mindustry.content.Blocks;
@@ -60,6 +61,8 @@ public final class WaterBehaviorTest {
         submarine();
         flight();
         radar();
+        reset();
+        WaterRippleTest.run(loaded.loader);
         System.out.println("[PASS] Water interaction regression suite");
     }
 

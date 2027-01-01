@@ -11,15 +11,30 @@ import mindustry.content.Blocks;
 import mindustry.core.World;
 import mindustry.game.Team;
 import mindustry.type.UnitType;
+import mindustry.world.Tile;
 
 import static mindustry.Vars.*;
 
 /** Clip a rotated sprite to contiguous spans of visible water. Texture coordinates
  * are interpolated at the coast, so no screen texture, stencil or shader is needed. */
 final class WaterProjection {
-    private static final Color shade = Color.valueOf("142344");
+    private final Color shade = new Color();
     private final float[] corners = new float[16], a = new float[32], b = new float[32], quad = new float[24];
     private Team viewer;
+
+    static Color color(Tile tile) {
+        Color base = tile.getFloorColor();
+        return base.equals(Color.black) && tile.floor().liquidDrop != null ? tile.floor().liquidDrop.color : base;
+    }
+
+    boolean clear(float x, float y, float reach) {
+        for (int j = World.toTile(y - reach); j <= World.toTile(y + reach); j++) {
+            for (int i = World.toTile(x - reach); i <= World.toTile(x + reach); i++) {
+                if (!water(i, j)) return false;
+            }
+        }
+        return true;
+    }
 
     void view(Team viewer) {
         this.viewer = viewer;
@@ -47,9 +62,28 @@ final class WaterProjection {
         corner(4, x + dx, y + dy, white.u, white.v2);
         corner(8, x + width + dx, y + height + dy, white.u2, white.v2);
         corner(12, x + width, y + height, white.u2, white.v);
-        Draw.color(shade, width > 0 ? 0.56f : 0.68f);
-        project(white, true, Math.max(-dx, -dy));
+        var edge = world.tileWorld(x + width * 0.5f - (width == 0 ? 1f : 0f),
+            y + height * 0.5f - (height == 0 ? 1f : 0f));
+        if (edge == null) return;
+        Draw.color(shade.set(color(edge)).mul(0.31f), width > 0 ? 0.56f : 0.68f);
+        project(white, true, Math.max(-dx, -dy), false);
         Draw.reset();
+    }
+
+    /** Wake UVs measure signed distance across the beam and distance aft in hull lengths. */
+    void strip(float ax, float ay, float nx, float ny, float start, float bx, float by, float mx, float my,
+               float end, float halfBeam) {
+        float aWidth = 1.52f + Math.max(0f, start) * 0.86f;
+        float bWidth = 1.52f + Math.max(0f, end) * 0.86f;
+        nx *= halfBeam * aWidth;
+        ny *= halfBeam * aWidth;
+        mx *= halfBeam * bWidth;
+        my *= halfBeam * bWidth;
+        corner(0, ax - nx, ay - ny, -aWidth, start);
+        corner(4, ax + nx, ay + ny, aWidth, start);
+        corner(8, bx + mx, by + my, bWidth, end);
+        corner(12, bx - mx, by - my, -bWidth, end);
+        project(Core.atlas.white(), false, 0f, true);
     }
 
     void draw(TextureRegion image, float x, float y, float w, float h, float degrees, boolean reflected) {
@@ -62,10 +96,10 @@ final class WaterProjection {
         corner(8, x + dx + ux, y + dy + uy, image.u2, image.v);
         corner(12, x + dx - ux, y + dy - uy, image.u2, image.v2);
 
-        project(image, reflected, 0f);
+        project(image, reflected, 0f, false);
     }
 
-    private void project(TextureRegion image, boolean mirror, float depth) {
+    private void project(TextureRegion image, boolean mirror, float depth, boolean wake) {
         float minX = corners[0], maxX = minX, minY = corners[1], maxY = minY;
         for (int i = 4; i < 16; i += 4) {
             minX = Math.min(minX, corners[i]);
@@ -74,13 +108,37 @@ final class WaterProjection {
             maxY = Math.max(maxY, corners[i + 1]);
         }
         float half = tilesize / 2f;
-        int left = World.toTile(minX - 2f), right = World.toTile(maxX + 2f), top = World.toTile(maxY);
+        float margin = mirror ? 2f : 0f;
+        int left = World.toTile(minX - margin), right = World.toTile(maxX + margin), top = World.toTile(maxY);
         float alpha = Draw.getColor().a, mix = Draw.getMixColorPacked();
+        // An unbroken sheet of open water needs only one quad, even for a wide wake.
+        if (!mirror) {
+            Tile first = world.tile(left, top);
+            boolean open = first != null;
+            for (int ty = World.toTile(minY); ty <= top && open; ty++) {
+                for (int tx = left; tx <= right; tx++) {
+                    if (!water(tx, ty) || (wake && world.tile(tx, ty).floor() != first.floor())) {
+                        open = false;
+                        break;
+                    }
+                }
+            }
+            if (open) {
+                System.arraycopy(corners, 0, b, 0, 16);
+                float tint = Draw.getColorPacked();
+                if (wake) mix = color(first).toFloatBits();
+                for (int j = 0; j < 4; j++) vertex(j * 6, j * 4, 0f, tint, mix);
+                Draw.vert(image.texture, quad, 0, quad.length);
+                return;
+            }
+        }
         for (int ty = World.toTile(minY); ty <= top; ty++) {
             int start = left;
             for (int tx = left; tx <= right + 1; tx++) {
-                if (tx <= right && water(tx, ty)) continue;
+                boolean wet = tx <= right && water(tx, ty);
+                if (wet && (!wake || start == tx || world.tile(tx, ty).floor() == world.tile(start, ty).floor())) continue;
                 if (tx > start) {
+                    if (wake) mix = color(world.tile(start, ty)).toFloatBits();
                     float x1 = start * tilesize - half, x2 = tx * tilesize - half;
                     int bands = mirror ? 5 : 1;
                     float band = (float)tilesize / bands;
@@ -92,7 +150,7 @@ final class WaterProjection {
                             float phase = (y1 + Time.time * 0.13f) * 0.78f;
                             float ripple = Mathf.sin(phase) + Mathf.sin(phase * 2.7f - Time.time * 0.14f) * 0.56f;
                             float distance = depth == 0 ? 0.6f : Mathf.clamp((maxY - y1) / depth);
-                            shift = ripple * (0.32f + 0.92f * distance);
+                            shift = ripple * (0.18f + 0.64f * distance);
                             opacity = (1f - 0.49f * distance) * (0.88f + ripple * 0.17f);
                         }
                         float tint = Draw.getColor().a(alpha * opacity).toFloatBits();
@@ -109,7 +167,7 @@ final class WaterProjection {
                         }
                     }
                 }
-                start = tx + 1;
+                start = wet ? tx : tx + 1;
             }
         }
         Draw.alpha(alpha);

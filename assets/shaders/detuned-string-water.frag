@@ -1,39 +1,26 @@
 #define HIGHP
-
-uniform sampler2D u_texture;
-uniform float u_time;
-uniform vec2 u_light;
-varying vec2 v_world;
-varying vec4 v_shore;
+varying vec3 v_wake;
+varying vec3 v_water;
 varying vec2 v_uv;
 
-// One white quad per stretch of visible sea. The four packed shore heights are
-// shared at tile corners. Neither a screen copy nor a second world texture is needed.
+float rim(float x, float width){
+    return 1.0 - smoothstep(0.0, width, abs(x));
+}
+
+// This pass only covers a ship's swept wake. The floor keeps its vanilla shader.
 void main(){
-    vec2 p = floor(v_world * 2.0) * 0.5;
-    vec2 local = fract(v_world / 8.0 + 0.5);
-    float shore = mix(mix(v_shore.r, v_shore.g, local.x), mix(v_shore.a, v_shore.b, local.x), local.y);
-    float t = u_time;
-    float sun = dot(p, u_light);
-    float wind = dot(p, vec2(-u_light.y, u_light.x));
-    float swell = sin(sun * 0.225 + t * 0.87 + sin(wind * 0.16 - t * 0.37));
-    float chop = sin(p.x * 0.36 + p.y * 0.65 - t * 1.05) + sin(p.y * 0.91 + t * 1.34);
-    float ripple = sin(p.x * 0.21 + t * 0.53 + chop * 1.35) + sin(wind * 0.49 - 0.6 * t);
-    float shoal = smoothstep(0.04, 0.95, shore + 0.06 * swell + 0.035 * ripple);
-    float foam = shore + 0.055 * ripple + 0.025 * chop + 0.08 * sin(t * 1.6 + wind * 0.085);
-    float lace = smoothstep(0.84, 0.93, foam) * (0.65 + swell * 0.3)
-        + (1.0 - smoothstep(0.012, 0.044, abs(foam - 0.74))) * smoothstep(-0.32, 0.94, swell);
-    // Sunlit bands move along the same diagonal as the engine's water and unit shadows.
-    // Short cross-waves split each crest into intermittent, stepped silver flecks.
-    float band = sin(sun * 0.115 - wind * 0.035 - t * 0.28 + ripple * 0.32);
-    float peak = sin(p.y * 2.48 + t * 1.85 + 0.72 * ripple + sin(p.x * 0.54 + t * 1.28));
-    float facet = peak + 0.47 * band + 0.27 * swell + 0.11 * chop;
-    float light = smoothstep(1.32, 1.79, facet);
-    float silver = smoothstep(1.72, 1.91, facet);
-    vec3 sea = mix(vec3(0.20, 0.70, 0.91), vec3(0.28, 0.90, 0.92), shoal);
-    vec3 color = mix(sea, vec3(0.76, 0.96, 1.0), clamp(lace + light, 0.0, 1.0));
-    color = mix(color, vec3(1.0, 1.0, 0.94), silver);
-    float edge = 1.0 - smoothstep(0.88, 1.0, shore);
-    float alpha = (0.31 * shoal + 0.045 * max(band, 0.0) + 0.43 * lace + 0.52 * light + 0.39 * silver) * edge;
-    gl_FragColor = vec4(color, min(alpha, 0.94) * texture2D(u_texture, v_uv).a);
+    float bank = (v_wake.g * 2.0 - 1.0) * sign(v_uv.x);
+    float tail = v_wake.b * 8.0;
+    float y = v_uv.y, x = abs(v_uv.x) * (1.0 + 0.085 * bank);
+    float life = v_wake.r * (1.0 - smoothstep(0.46 * tail, tail, y)) * (1.0 - 0.27 * bank);
+    float d = max(0.0, y - 0.38);
+    float blade = 1.50 * sqrt(max(0.0, y + 0.021));
+    float lip = x - min(blade, 0.93 + 0.53 * d);
+    float bow = 1.0 - smoothstep(0.12, 0.81, y);
+    float crest = rim(lip, 0.082 + 0.044 * d) * (0.37 + 0.31 * bow);
+    float echo = rim(lip + 0.165, 0.043) * smoothstep(0.38, 0.72, y) * 0.26;
+    float shadow = rim(lip - 0.095, 0.133 + 0.04 * d) * 0.15;
+    float value = crest + echo - shadow;
+    vec3 color = value > 0.0 ? mix(v_water, vec3(1.0), 0.54) : v_water * 0.30;
+    gl_FragColor = vec4(color, clamp(abs(value) * life * smoothstep(-0.014, 0.059, y), 0.0, 1.0));
 }
