@@ -17,7 +17,7 @@ import static mindustry.Vars.*;
 final class WaterProjection {
     private final float[] corners = new float[16], a = new float[32], b = new float[32], quad = new float[24];
     private Team viewer;
-    private boolean wakePass;
+    private boolean wakePass, release;
 
     static Color color(Tile tile) {
         Color base = tile.getFloorColor();
@@ -43,6 +43,14 @@ final class WaterProjection {
 
     void wakes(boolean enabled) {
         wakePass = enabled;
+    }
+
+    void release(boolean detach) {
+        release = detach;
+    }
+
+    private float wakeMix(Tile t, float light) {
+        return wakePass ? packed(release ? Color.white : Color.black, light) : packed(color(t), light);
     }
 
     boolean liquid(int x, int y) {
@@ -131,7 +139,7 @@ final class WaterProjection {
         }
         if (open) {
             System.arraycopy(corners, 0, b, 0, 16);
-            if (wake) mix = packed(color(first), bowLight);
+            if (wake) mix = wakeMix(first, bowLight);
             for (int j = 0; j < 4; j++) vertex(j * 6, j * 4, tint, mix);
             Draw.vert(image.texture, quad, 0, quad.length);
             return;
@@ -142,7 +150,7 @@ final class WaterProjection {
                 boolean wet = tx <= right && water(tx, ty);
                 if (wet && (!wake || start == tx || world.tile(tx, ty).floor() == world.tile(start, ty).floor())) continue;
                 if (tx > start) {
-                    if (wake) mix = packed(color(world.tile(start, ty)), bowLight);
+                    if (wake) mix = wakeMix(world.tile(start, ty), bowLight);
                     float x1 = start * tilesize - half, x2 = tx * tilesize - half;
                     float y1 = ty * tilesize - half;
                     int n = clip(corners, 4, a, 1, y1, true);

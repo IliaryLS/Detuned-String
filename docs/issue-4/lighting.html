@@ -41,7 +41,9 @@ img,video,.split{position:absolute;inset:0;width:100%;height:100%;user-select:no
 .selector button{padding:4px 12px}
 .selector [aria-pressed=true]{background:#3f3b32;color:var(--gold)}
 @media(max-width:480px){.selector button{padding:4px 7px;font-size:12px}.selector span{font-size:12px}}
-footer{min-height:34px;gap:16px;justify-content:center;margin-top:11px;color:var(--muted);font-size:13px}
+.controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 20px;margin-top:11px}
+.controls .selector{position:static;transform:none}
+footer{min-height:34px;gap:16px;justify-content:center;color:var(--muted);font-size:13px}
 footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color:#e5edf1}
 #shore{position:absolute;inset:0;display:grid;grid-template-columns:1fr 1fr;gap:4px}
 #shore div{position:relative;overflow:hidden}
@@ -55,28 +57,33 @@ footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color
 @media(max-width:900px){
  main{width:95%;padding:12px 0}
  header{flex-direction:column;align-items:start;gap:14px;margin-bottom:10px}
- nav{width:100%;display:grid;grid-template-columns:4fr 3fr 5fr 4fr 4fr 4fr 3fr}
+ nav{width:100%;display:grid;grid-template-columns:4fr 3fr 5fr 4fr 4fr 4fr 3fr 3fr}
  nav button{padding:9px 0;font-size:13px}
  h1{font-size:17px}
  .badge,.captions span{padding:3px 7px;font-size:12px}
  .badge{top:8px;left:8px}
  .badge.on{right:8px}
  .line svg{width:28px;height:28px}
- footer{gap:8px;margin-top:8px;font-size:12px}
+ .controls{gap:6px 12px;margin-top:8px}
+ footer{gap:8px;font-size:12px}
  footer button{padding:6px 8px;font-size:12px}
 }
-@media(max-width:560px) and (orientation:portrait){
- nav{grid-template-columns:repeat(12,1fr)}
- nav button{grid-column:span 3}
- nav button:nth-child(n+5){grid-column:span 4}
+@media(max-width:560px){
+ nav{grid-template-columns:repeat(4,1fr)}
 }
 @media(max-height:500px) and (orientation:landscape){
- main{padding:6px 0;width:min(96%,max(435px,calc(160dvh - 160px)))}
+ main{padding:6px 0;width:min(96%,max(382px,calc(160dvh - 160px)))}
  header{margin-bottom:5px}
  .brand{display:none}
- nav{display:grid;width:100%;grid-template-columns:4fr 3fr 5fr 4fr 4fr 4fr 3fr}
+ nav{display:grid;width:100%;grid-template-columns:4fr 3fr 5fr 4fr 4fr 4fr 3fr 3fr}
  nav button{padding:5px 0;font-size:12px}
- footer{margin-top:5px}
+ .controls{margin-top:5px;gap:5px}
+ .controls .selector{padding:3px;gap:1px}
+ .controls .selector button,footer button{padding:4px 6px;font-size:12px}
+ .controls .selector:not([hidden]) ~ footer span{display:none}
+}
+@media(max-width:420px) and (orientation:landscape){
+ nav{grid-template-columns:repeat(4,1fr)}
 }
 </style>
 </head>
@@ -90,8 +97,9 @@ footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color
       <button aria-pressed="false">材质与影长</button>
       <button aria-pressed="false">动态实录</button>
       <button aria-pressed="false">岸线渐变</button>
-      <button aria-pressed="false">冰面反射</button>
-      <button aria-pressed="false">潜航</button>
+      <button aria-pressed="false" data-title="原版 · 光影对照">冰面反射</button>
+      <button aria-pressed="false" data-title="黑藻 · 潜航">潜航</button>
+      <button aria-pressed="false" data-title="海试">海试</button>
     </nav>
   </header>
   <figure class="stage">
@@ -112,7 +120,7 @@ footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color
     </div>
     <section id="shore" aria-label="同一场景的岸线处理" hidden>
       <div><img src="chorda-before.png" alt="调整前的飞机投影"><span class="badge">调整前</span></div>
-      <div><img src="chorda-after.png" alt="飞机投影从黑色过渡到描边色"><span class="badge on">描边色渐变</span></div>
+      <div><img src="chorda-after.png" alt="飞机投影从黑色过渡到机腹灰"><span class="badge on">机腹灰渐变</span></div>
       <div class="wall"><img src="chorda-before.png" alt="调整前的岸墙投影"><span class="badge">调整前</span></div>
       <div class="wall"><img src="chorda-after.png" alt="岸墙投影从黑色过渡到边缘色"><span class="badge on">边缘色渐变</span></div>
     </section>
@@ -126,17 +134,39 @@ footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color
       </div>
     </section>
     <video controls muted playsinline loop preload="none" src="chorda-ac.mp4" aria-label="克罗多光影实录" hidden></video>
+    <video id="waves" controls muted playsinline loop preload="none" src="wave-stop.mp4" aria-label="停船余波" hidden></video>
+    <img id="crossing" src="ice-crossing.png" alt="跨冰面飞行" hidden>
   </figure>
-  <footer>
-    <button data-value="100">关闭</button>
-    <button data-value="50">对照</button>
-    <button data-value="0">开启</button>
-    <span>左右拖动分隔线</span>
-  </footer>
+  <div class="controls">
+    <div id="shadow-options" class="selector" role="group" aria-label="侧影对照" hidden>
+      <button aria-pressed="true">开关对照</button>
+      <button aria-pressed="false">不规则建筑</button>
+    </div>
+    <div id="ice-options" class="selector" role="group" aria-label="冰面反射" hidden>
+      <button aria-pressed="true" data-ice="off">开关对照</button>
+      <button aria-pressed="false" data-ice="outline">旧版描边</button>
+      <button aria-pressed="false" data-ice="crossing">跨冰面</button>
+    </div>
+    <div id="wave-options" class="selector" role="group" aria-label="海试实录" hidden>
+      <span>半速</span>
+      <button aria-pressed="true" data-video="wave-stop.mp4">停船余波</button>
+      <button aria-pressed="false" data-video="wave-salvo.mp4">炮击</button>
+    </div>
+    <footer>
+      <button data-value="100">关闭</button>
+      <button data-value="50">对照</button>
+      <button data-value="0">开启</button>
+      <span>左右拖动分隔线</span>
+    </footer>
+  </div>
 </main>
 <script>
 const split = document.querySelector(".split"), movie = document.querySelector("video");
 const buttons = document.querySelectorAll("nav button");
+const waves = document.querySelector("#waves"), waveOptions = document.querySelector("#wave-options");
+const crossing = document.querySelector("#crossing"), iceOptions = document.querySelector("#ice-options");
+const footer = document.querySelector("footer");
+const shadowOptions = document.querySelector("#shadow-options");
 const on = document.getElementById("on"), off = document.getElementById("off");
 const left = document.getElementById("left"), right = document.getElementById("right");
 let cut = 50;
@@ -144,7 +174,7 @@ function slide(value) {
   cut = Math.max(0, Math.min(100, value));
   split.style.setProperty("--cut", cut+"%");
   split.setAttribute("aria-valuenow", Math.round(cut));
-  const margin = 100 * (split.clientWidth < 760 ? 64 : 84) / split.clientWidth;
+  const margin = 100 * (split.clientWidth < 760 ? 78 : 106) / split.clientWidth;
   left.hidden = cut < margin;
   right.hidden = cut > 100 - margin;
   split.querySelector(".line").hidden = cut === 0 || cut === 100;
@@ -164,39 +194,77 @@ split.onkeydown = event => {
   if (target !== undefined) { event.preventDefault(); slide(target); }
 };
 document.querySelectorAll("footer button").forEach(b => b.onclick = () => slide(+b.dataset.value));
+function compare(base, overlay, before, after, oldStyle = false) {
+  split.hidden = footer.hidden = false;
+  on.src = base+".png";
+  off.src = overlay+".png";
+  on.alt = right.textContent = after;
+  off.alt = left.textContent = before;
+  footer.querySelector('[data-value="100"]').textContent = oldStyle ? before : "关闭";
+  footer.querySelector('[data-value="0"]').textContent = oldStyle ? after : "开启";
+  slide(50);
+}
+function select(group, button) {
+  group.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+}
+shadowOptions.querySelectorAll("button").forEach((button, i) => button.onclick = () => {
+  select(shadowOptions, button);
+  document.querySelector("h1").textContent = i === 0 ? "克罗多 · 光影对照" : "原版 · 建筑轮廓";
+  if (i === 0) compare("chorda-light", "chorda-stock", "侧影关", "侧影开");
+  else compare("shadow-contours", "shadow-boxes", "旧版占地", "贴图轮廓", true);
+});
+iceOptions.querySelectorAll("button").forEach(button => button.onclick = () => {
+  select(iceOptions, button);
+  const mode = button.dataset.ice;
+  crossing.hidden = mode !== "crossing";
+  if (!crossing.hidden) split.hidden = footer.hidden = true;
+  else if (mode === "outline") compare("ice-on", "ice-outline", "旧版描边", "机腹灰", true);
+  else compare("ice-on", "ice-off", "反射关", "反射开");
+});
+waveOptions.querySelectorAll("button").forEach(button => button.onclick = () => {
+  select(waveOptions, button);
+  if (waves.getAttribute("src") !== button.dataset.video) {
+    waves.pause();
+    waves.src = button.dataset.video;
+    waves.setAttribute("aria-label", button.textContent);
+  }
+  if (!waves.hidden) waves.play().catch(()=>{});
+});
 buttons.forEach((button,i) => button.onclick = () => {
-  buttons.forEach(b => b.setAttribute("aria-pressed", String(b===button)));
-  document.querySelector("h1").textContent = i === 5 ? "原版 · 光影对照" : i === 6 ? "黑藻 · 潜航" : "克罗多 · 光影对照";
-  split.hidden = document.querySelector("footer").hidden = i > 1 && i !== 5;
+  select(document.querySelector("nav"), button);
+  document.querySelector("h1").textContent = button.dataset.title || "克罗多 · 光影对照";
+  split.hidden = footer.hidden = crossing.hidden = true;
+  iceOptions.hidden = i !== 5;
+  shadowOptions.hidden = i !== 1;
   document.querySelector("#length").hidden = document.querySelector("#ground").hidden = document.querySelector(".materials").hidden = i !== 2;
   document.querySelector("#shore").hidden = i !== 4;
   document.querySelector("#dive").hidden = i !== 6;
   movie.hidden = i !== 3;
+  waves.hidden = waveOptions.hidden = i !== 7;
+  if (movie.hidden) movie.pause();
+  if (waves.hidden) waves.pause();
+  if (i === 0) compare("chorda-light", "chorda-dry", "倒影关", "倒影开");
+  if (i === 1) shadowOptions.querySelector("button").click();
   if (i === 3) movie.play().catch(()=>{});
-  else movie.pause();
-  if (!split.hidden) {
-    const name = i === 5 ? "反射" : i === 1 ? "侧影" : "倒影";
-    on.src = i === 5 ? "ice-on.png" : "chorda-light.png";
-    off.src = i === 5 ? "ice-off.png" : i === 1 ? "chorda-stock.png" : "chorda-dry.png";
-    on.alt = name+"开启";
-    off.alt = name+"关闭";
-    left.textContent = name+"关";
-    right.textContent = name+"开";
-    slide(50);
-  }
+  if (i === 5) iceOptions.querySelector("button").click();
+  if (i === 7) waveOptions.querySelector("button").click();
 });
 function imageSelector(group, target) {
-  const options = document.querySelectorAll(group+" button");
-  options.forEach(button => button.onclick = () => {
-    options.forEach(b => b.setAttribute("aria-pressed", String(b===button)));
+  const panel = document.querySelector(group);
+  panel.querySelectorAll("button").forEach(button => button.onclick = () => {
+    select(panel, button);
     document.querySelector(target).src = button.dataset.image+".png";
   });
 }
 imageSelector("#length", "#ground");
 imageSelector("#phase", "#hulls");
 function openSection() {
-  const index = ["#water", "#shadow", "#length", "#video", "#shore", "#ice", "#dive"].indexOf(location.hash);
+  const index = ["#water", "#shadow", "#length", "#video", "#shore", "#ice", "#dive", "#waves"].indexOf(location.hash);
   if (index >= 0) buttons[index].click();
+  if (location.hash === "#contours") {
+    buttons[1].click();
+    shadowOptions.querySelector("button:last-child").click();
+  }
 }
 window.addEventListener("hashchange", openSection);
 openSection();

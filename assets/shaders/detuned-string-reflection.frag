@@ -101,12 +101,16 @@ void main(){
     float phase = u_time * 0.047 * u_motion;
     float y = floor(v_point.y * 0.8);
     float wave = sin(y * 0.82 + phase) + 0.55 * sin(y * 2.11 - phase * 1.13 + v_point.x * 0.028);
-    float bend = 0.56 * swell + 0.15 * wave + 1.18 * v_surge + waveField(v_point.xy).w;
+    float impact = 1.18 * v_surge + waveField(v_point.xy).w;
+    float bend = 0.56 * swell + 0.15 * wave + impact;
     if(u_pass == 2){
         // Convert a horizontal offset into the rotated sprite's local coordinates.
-        vec2 uv = v_region.xy + v_region.zw * u_invSize * (bend * wet);
-        float mask = softMask(uv, 1.1, 0.85);
-        gl_FragColor = vec4(v_edge.rgb * 0.68, mask * v_point.w * wet);
+        // Calm water only softens the edge by a fraction of a world unit.
+        // Actual ship waves and impacts still deflect the whole silhouette.
+        float drift = 0.20 * swell + 0.06 * wave * u_motion + impact;
+        vec2 uv = v_region.xy + v_region.zw * u_invSize * (drift * wet);
+        float mask = softMask(uv, 0.42, 0.60);
+        gl_FragColor = vec4(v_edge.rgb, mask * v_point.w * wet);
         return;
     }
     float depth;

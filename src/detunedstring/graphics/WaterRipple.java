@@ -19,6 +19,14 @@ final class WaterRipple {
     private final Color light = new Color(), shade = new Color();
 
     WaterRipple(float x, float y, float size, WaterProjection surface) {
+        this(x, y, size, hullRadius(size), surface);
+    }
+
+    static float hullRadius(float size) {
+        return Mathf.clamp(5f + size * 0.15f, 6f, (float)tilesize);
+    }
+
+    WaterRipple(float x, float y, float size, float radius, WaterProjection surface) {
         this.surface = surface;
         int tiles = Mathf.clamp(Mathf.ceil(6f + size * 0.18f), 8, 14);
         tx = World.toTile(x) - tiles;
@@ -27,7 +35,7 @@ final class WaterRipple {
         bottom = (ty - 0.5f) * tilesize;
         width = tiles * 2 + 1;
         stride = width * density + 2;
-        radius = Mathf.clamp(5f + size * 0.15f, 6f, (float)tilesize);
+        this.radius = radius;
         previous = new float[stride * stride];
         current = new float[previous.length];
     }

@@ -2,9 +2,13 @@ package detunedstring.graphics;
 
 import arc.Core;
 import arc.func.Boolf;
+import arc.graphics.Blending;
 import arc.graphics.Color;
+import arc.graphics.Gl;
+import arc.graphics.Texture.TextureFilter;
 import arc.graphics.g2d.Draw;
 import arc.graphics.g2d.TextureRegion;
+import arc.graphics.gl.FrameBuffer;
 import arc.graphics.gl.Shader;
 import arc.math.Mat;
 import arc.math.Mathf;
@@ -22,6 +26,8 @@ import mindustry.type.UnitType;
 import mindustry.world.Tile;
 import mindustry.world.meta.Attribute;
 import mindustry.world.blocks.defense.Wall;
+import mindustry.world.blocks.defense.turrets.Turret;
+import mindustry.world.draw.DrawTurret;
 import mindustry.world.blocks.environment.Floor;
 import mindustry.world.blocks.environment.StaticWall;
 
@@ -37,7 +43,11 @@ final class Sunlight {
     private static final float stockLayer = Layer.block - 1f;
     private final Rect bounds = new Rect();
     private final float[] quad = new float[24];
-    private int[] heights = new int[0];
+    private int[] heights = new int[0], reachMask = new int[0];
+    private final Mat saved = new Mat();
+    private FrameBuffer footprint;
+    private boolean noMask;
+    private int maskX, maskY, density;
     private Shader shader;
     private final Seq<Unit> units = new Seq<>();
     private TextureRegion sprite;
@@ -54,6 +64,16 @@ final class Sunlight {
                     setUniformf("u_slope", sx / sy);
                     setUniformf("u_length", scale);
                     setUniformi("u_unit", sprite == null ? 0 : 1);
+                    if (sprite == null && footprint != null) {
+                        footprint.getTexture().bind(1);
+                        Gl.activeTexture(Gl.texture0);
+                        setUniformi("u_footprint", 1);
+                        setUniformf("u_map", maskX - 0.5f, maskY - 0.5f,
+                            (float)density / footprint.getWidth(), (float)density / footprint.getHeight());
+                    } else {
+                        setUniformi("u_footprint", 0);
+                        setUniformf("u_map", 0f, 0f, 0f, 0f);
+                    }
                     if (sprite != null) {
                         setUniformf("u_region", sprite.u, sprite.v, sprite.u2 - sprite.u, sprite.v2 - sprite.v);
                         setUniformf("u_tile", tilesize / (sprite.width * sprite.scl()), tilesize / (sprite.height * sprite.scl()));
@@ -70,7 +90,9 @@ final class Sunlight {
 
     void clear() {
         if (replacement != null) replacement.restore();
-        heights = new int[0];
+        heights = reachMask = new int[0];
+        if (footprint != null) footprint.dispose();
+        footprint = null;
         units.clear();
         viewer = null;
     }
@@ -206,6 +228,92 @@ final class Sunlight {
         return Math.min(200, 48 + b.size * 32);
     }
 
+    private TextureRegion profile(Tile tile) {
+        var block = tile.block();
+        if (tile.build == null || block instanceof Wall) return null;
+        TextureRegion region = block.fullIcon;
+        if (block instanceof Turret turret && turret.drawer instanceof DrawTurret draw) region = draw.base;
+        else if (block.variants > 0 && block.variantRegions != null) {
+            region = block.variantRegions[Mathf.randomSeed(tile.pos(), 0, block.variants - 1)];
+        }
+        return region != null && region.found() ? region : null;
+    }
+
+    // Rasterise only visible building footprints. A sample stores the local
+    // caster height in red and coverage in alpha. Cut-outs stay open.
+    // Retain the analytic path for walls and as a fallback on small devices.
+    private void profiles(int x0, int y0, int cols, int rows, int margin) {
+        int max = Math.max(cols, rows);
+        int res = Math.min(32, 2048 / max);
+        if (noMask || res < 4) return;
+        int w = Mathf.ceil(cols * res / 64f) * 64, h = Mathf.ceil(rows * res / 64f) * 64;
+        if (footprint == null || w > footprint.getWidth() || h > footprint.getHeight()) {
+            if (footprint != null) footprint.dispose();
+            try {
+                footprint = new FrameBuffer(w, h);
+                footprint.getTexture().setFilter(TextureFilter.linear);
+            } catch (RuntimeException ex) {
+                footprint = null;
+                noMask = true;
+                Log.warn("[detuned-string] Using tile shadows: @", ex.getMessage());
+                return;
+            }
+        }
+        maskX = x0;
+        maskY = y0;
+        density = res;
+        Draw.flush();
+        saved.set(Draw.proj());
+        Blending old = Draw.getBlend();
+        footprint.begin(Color.clear);
+        try {
+            Draw.proj(x0 - 0.5f, y0 - 0.5f, footprint.getWidth() / (float)res, footprint.getHeight() / (float)res);
+            Draw.blend(Blending.disabled);
+            for (int j = 0, p = 0; j < rows; j++) for (int i = 0; i < cols; i++, p++) {
+                int height = heights[p];
+                if (height == 0) continue;
+                Tile t = world.tile(x0 + i, y0 + j);
+                TextureRegion r = profile(t);
+                if (r == null) continue;
+                // Clip each tile separately so a hidden part of a multiblock
+                // never writes height into a revealed neighbour.
+                int size = t.block().size, rot = t.block().rotate && t.block().rotateDraw ? t.build.rotation & 3 : 0;
+                float dx = t.x - t.build.x / tilesize, dy = t.y - t.build.y / tilesize;
+                float color = Color.toFloatBits(height, 0, 0, 254);
+                for (int k = 0; k < 4; k++) {
+                    float a = k < 2 ? -0.5f : 0.5f, b = k == 1 || k == 2 ? 0.5f : -0.5f;
+                    float u = (dx + a) / size, v = (dy + b) / size;
+                    for (int n = 0; n < rot; n++) {
+                        float tmp = u;
+                        u = v;
+                        v = -tmp;
+                    }
+                    int q = k * 6;
+                    quad[q] = t.x + a;
+                    quad[q + 1] = t.y + b;
+                    quad[q + 2] = color;
+                    quad[q + 3] = Mathf.lerp(r.u, r.u2, u + 0.5f);
+                    quad[q + 4] = Mathf.lerp(r.v2, r.v, v + 0.5f);
+                    quad[q + 5] = Color.whiteFloatBits;
+                }
+                Draw.vert(r.texture, quad, 0, quad.length);
+                heights[p] = 0;
+                int span = Math.min(margin, Mathf.ceil(height / 125f * scale + 0.25f));
+                for (int y = 0; y <= Math.min(j, span); y++) for (int x = 0; x <= Math.min(i, span); x++) {
+                    int receiver = p - y * cols - x;
+                    reachMask[receiver] = Math.max(reachMask[receiver], height);
+                }
+            }
+            Draw.flush();
+        } finally {
+            Draw.reset();
+            Draw.blend(old);
+            old.apply();
+            Draw.proj(saved);
+            footprint.end();
+        }
+    }
+
     private void draw() {
         Core.camera.bounds(bounds);
         int x0 = Math.max(0, World.toTile(bounds.x)), y0 = Math.max(0, World.toTile(bounds.y));
@@ -217,11 +325,19 @@ final class Sunlight {
         boolean extended = 1.6f * scale + 0.25f > 2f;
         int margin = extended ? 3 : 2;
         int stride = x1 - x0 + margin, size = stride * (y1 - y0 + margin);
-        if (heights.length < size) heights = new int[size];
+        if (heights.length < size) {
+            heights = new int[size];
+            reachMask = new int[size];
+        }
+        boolean buildings = false;
         int i = 0;
         for (int y = y0; y < y1 + margin; y++) for (int x = x0; x < x1 + margin; x++) {
-            heights[i++] = height(world.tile(x, y), viewer);
+            Tile tile = world.tile(x, y);
+            reachMask[i] = 0;
+            heights[i++] = height(tile, viewer);
+            if (heights[i - 1] > 0 && tile.build != null && !(tile.block() instanceof Wall)) buildings = true;
         }
+        if (buildings) profiles(x0, y0, stride, y1 - y0 + margin, margin);
 
         Draw.shader(shader);
         try {
@@ -238,7 +354,7 @@ final class Sunlight {
                     north = (heights[row + 1] >> 1) | (heights[row + 2] << 6) | (heights[row + 3] << 13);
                 }
                 if ((heights[p + 1] | heights[p + 2] | heights[n] | heights[n + 1] |
-                    heights[n + 2] | heights[nn] | heights[nn + 1] | heights[nn + 2] | east | north) == 0) continue;
+                    heights[n + 2] | heights[nn] | heights[nn + 1] | heights[nn + 2] | east | north | reachMask[p]) == 0) continue;
                 Tile t = world.tile(x, y);
                 if (!t.floor().canShadow || (state.rules.fog && !fogControl.isVisibleTile(viewer, x, y))) continue;
                 float surface = 2f * material(t.floor());
@@ -250,7 +366,10 @@ final class Sunlight {
                     quad[j] = (x + a - 0.5f) * tilesize;
                     quad[j + 1] = (y + b - 0.5f) * tilesize;
                     quad[j + 2] = near;
-                    quad[j + 3] = east * 16f + surface + a;
+                    float packed = east * 16f + surface + a;
+                    // The low five bits cap the search at the tallest nearby
+                    // sprite, rounded up to a multiple of eight height units.
+                    quad[j + 3] = reachMask[p] == 0 ? packed : -packed * 32f - ((reachMask[p] + 7) >> 3);
                     quad[j + 4] = north * 2f + b;
                     quad[j + 5] = far;
                 }

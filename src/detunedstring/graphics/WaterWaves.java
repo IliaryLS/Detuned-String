@@ -38,7 +38,7 @@ final class WaterWaves {
     private FrameBuffer current, next, input;
     private int left, bottom, width, height, originX, originY, steps;
     private float last, until;
-    private boolean active, fresh = true;
+    private boolean active, firstStep, fresh = true;
     int mode;
 
     WaterWaves(WaterProjection surface) {
@@ -109,7 +109,7 @@ final class WaterWaves {
                     setUniformf("u_pixel", 1f / width, 1f / height);
                     setUniformf("u_shift", (originX - left) / (float)spacing / width,
                         (originY - bottom) / (float)spacing / height);
-                    setUniformf("u_hit", hitCount > 0 ? 1f : 0f);
+                    setUniformf("u_hit", firstStep ? 1f : 0f);
                 }
             };
             Log.info("[detuned-string] Wave solver ready for @ liquid shaders.", passes.size);
@@ -173,11 +173,11 @@ final class WaterWaves {
         return false;
     }
 
-    void hit(float x, float y, float size, float strength) {
+    void hit(float x, float y, float radius, float strength) {
         if (hitCount == hits.length) return;
         hits[hitCount++] = x;
         hits[hitCount++] = y;
-        hits[hitCount++] = Mathf.clamp(5f + size * 0.15f, 6f, 8f);
+        hits[hitCount++] = radius;
         hits[hitCount++] = strength;
     }
 
@@ -241,6 +241,7 @@ final class WaterWaves {
             try {
                 // Two half-ticks keep the wave speed at 1.2 world units/tick in water.
                 for (int i = 0; i < steps * 2; i++) {
+                    firstStep = i == 0;
                     next.begin();
                     current.blit(step);
                     next.end();

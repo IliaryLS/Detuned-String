@@ -1,5 +1,9 @@
 #define HIGHP
 uniform float u_slope;
+uniform vec4 u_map;
+uniform float u_length;
+uniform sampler2D u_footprint;
+varying vec3 v_profile;
 uniform bool u_unit;
 uniform sampler2D u_texture;
 uniform vec4 u_region;
@@ -48,6 +52,29 @@ float visibilityLoss(){
     return result;
 }
 
+// Trace toward the light through the actual sprite alpha. A single maximum
+// joins adjacent shapes and walls without darkening intersections twice.
+float buildings(){
+    if(v_profile.z <= 0.0) return 0.0;
+    // Suppress subpixel self-shadow on the sunward edge.
+    float open = 1.0 - smoothstep(0.10, 0.60, texture2D(u_footprint, v_profile.xy).a);
+    if(open <= 0.0) return 0.0;
+    vec2 dir = vec2(u_slope, 1.0) * u_map.zw;
+    float result = 0.0;
+    for(int i = 0; i < 86; i++){
+        float t = (float(i) + 0.5) / 32.0;
+        if(t > v_profile.z + v_soft + 0.01) break;
+        vec4 samplePoint = texture2D(u_footprint, v_profile.xy + t * dir);
+        if(samplePoint.a <= 0.35) continue;
+        float h = samplePoint.r * 2.04 * u_length;
+        float blur = 0.006 + v_soft * min(1.0, 1.24 * t);
+        float amount = smoothstep(0.35, 0.82, samplePoint.a) * smoothstep(t - blur, t + blur, h);
+        result = max(result, amount * (0.73 + 0.27 / (1.0 + 4.5 * t)));
+        if(amount > 0.99) break;
+    }
+    return open * result;
+}
+
 float mask(vec2 uv){
     if(min(uv.x, uv.y) <= 0.0 || max(uv.x, uv.y) >= 1.0) return 0.0;
     return texture2D(u_texture, u_region.xy + uv * u_region.zw).a;
@@ -67,6 +94,6 @@ float silhouette(){
 void main(){
     float shade;
     if(u_unit) shade = silhouette() * (v_near.a / 2.04);
-    else shade = 0.40 * visibilityLoss();
+    else shade = 0.40 * max(visibilityLoss(), buildings());
     gl_FragColor = vec4(0.0, 0.0, 0.0, shade);
 }

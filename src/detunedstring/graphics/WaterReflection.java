@@ -29,6 +29,8 @@ import static mindustry.Vars.*;
 
 /** Water follows local waves. Ice uses an undistorted image and keeps its own cast shadow. */
 final class WaterReflection extends Shader {
+    // Middle grey of the stock unit armour ramp, independent of the outline and team.
+    private static final Color underside = Color.valueOf("989aa4");
     private static final Blending unshadow = new Blending(Gl.dstColor, Gl.one, Gl.zero, Gl.one);
     private static final int bank = 0, lift = 1, silhouette = 2, mirror = 3;
     private boolean water, ice;
@@ -72,7 +74,7 @@ final class WaterReflection extends Shader {
     }
 
     void add(Unit u) {
-        if (u.type.shadowRegion == null || !u.type.shadowRegion.found()) return;
+        if (u.type.region == null || !u.type.region.found()) return;
         // Match UnitType.draw. Queue one correction per native layer after all of that
         // layer's stock shadows, but before its units, weapons and cell lights.
         float z = Math.min(Layer.darkness, (u.elevation > 0.5f ? u.type.flyingLayer : u.type.groundLayer) - 1f);
@@ -176,10 +178,12 @@ final class WaterReflection extends Shader {
         float drop = ((type.naval ? 0.32f : 0.47f) * u.hitSize + 9f * u.elevation) * (1f - u.drownTime);
         float x = undo ? u.x + UnitType.shadowTX * elevation : u.x;
         float y = undo ? u.y + UnitType.shadowTY * elevation : u.y - drop;
-        TextureRegion r = type.shadowRegion;
+        // Undo the assembled shadow with its original mask. From underneath
+        // only the hull is visible, without top-mounted weapons or cell lights.
+        TextureRegion r = undo ? type.shadowRegion : type.region;
+        if (r == null || !r.found()) return;
         float w = r.width * r.scl(), h = r.height * r.scl();
         if (w <= 0f || h <= 0f) return;
-        Color outline = type.outlineColor;
         float c = Mathf.cosDeg(u.rotation - 90f), s = Mathf.sinDeg(u.rotation - 90f);
         int cos = 127 + Math.round(c * 127f), sin = 127 + Math.round(s * 127f);
         float rx = (Math.abs(c) * w + Math.abs(s) * h) / 2f + 2f;
@@ -193,7 +197,7 @@ final class WaterReflection extends Shader {
                 sprite = r;
             }
             int n = frozen || undo ? 1 : density(i, j), shore = shore(i, j, frozen);
-            float gloss = undo ? Pal.shadow.a : !frozen ? 0.44f :
+            float gloss = undo ? Pal.shadow.a : !frozen ? 0.49f :
                 world.tile(i, j).floor() == Blocks.iceSnow ? 0.38f : 0.54f;
             for (int cell = 0; cell < n * n; cell++) {
                 grid(i, j, n, cell, cos, sin, shore);
@@ -202,7 +206,7 @@ final class WaterReflection extends Shader {
                     // The reflecting plane reverses altitude, not map Y. Translate
                     // the footprint without changing its bearing or aspect ratio.
                     float fade = undo ? 1f : Mathf.clamp(0.87f + 0.24f * dy / ry);
-                    quad[q + 2] = Color.toFloatBits(outline.r, outline.g, outline.b, gloss * fade * alpha);
+                    quad[q + 2] = Color.toFloatBits(underside.r, underside.g, underside.b, gloss * fade * alpha);
                     quad[q + 3] = 0.5f + (dx * c + dy * s) / w;
                     quad[q + 4] = 0.5f + (dx * s - dy * c) / h;
                 }
@@ -218,7 +222,11 @@ final class WaterReflection extends Shader {
         for (int i = 0; i < Geometry.d8.length; i++) {
             var offset = Geometry.d8[i];
             Tile t = world.tile(x + offset.x, y + offset.y);
-            if (t != null && !(frozen ? SurfaceEffects.ice(t) : SurfaceEffects.water(t))) mask |= 1 << i;
+            if (t == null) continue;
+            // A continuous hull must not fade to zero along an ice/water boundary.
+            if (pass == mirror || pass == silhouette) {
+                if (!SurfaceEffects.ice(t) && !SurfaceEffects.water(t)) mask |= 1 << i;
+            } else if (!(frozen ? SurfaceEffects.ice(t) : SurfaceEffects.water(t))) mask |= 1 << i;
         }
         return mask;
     }

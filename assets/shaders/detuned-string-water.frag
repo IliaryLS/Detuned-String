@@ -37,7 +37,15 @@ void main(){
         float bowWave = outer * (0.48 + 0.46 * bow) * power;
         float aft = smoothstep(0.48, 0.9, y);
         float stern = rim(x - (0.62 + 0.29 * d), 0.14 + 0.04 * d) * aft * power;
-        gl_FragColor = vec4(bowWave + 0.38 * stern, 0.76 * stern + 0.32 * aft * outer * power, 0.0, 0.0);
+        if(v_water.r > 0.5){
+            // At rest the V becomes a single displacement in the same field
+            // as impacts. Broaden its crest so it survives grid diffusion.
+            float front = rim(lip, 0.28 + 0.06 * d) * (0.31 + 0.46 * bow);
+            float trail = rim(x - (0.62 + 0.29 * d), 0.28 + 0.06 * d) * 0.45 * aft;
+            gl_FragColor = vec4(0.0, 0.0, max(front, trail) * power, 0.0);
+        }else{
+            gl_FragColor = vec4(bowWave + 0.38 * stern, 0.76 * stern + 0.32 * aft * outer * power, 0.0, 0.0);
+        }
         return;
     }
     float value = crest * (1.0 + 0.10 * facing) + echo - shadow;

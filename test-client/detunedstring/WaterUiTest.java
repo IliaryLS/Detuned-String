@@ -726,16 +726,8 @@ public class WaterUiTest extends ClientLauncher {
 
     private void checkOutlineReflection() {
         byte[] pixels = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
-        int crossing = 0, land = 0;
-        for (int i = 0; i < pixels.length; i += 4) {
-            if (pixels[i] == cast[i] && pixels[i + 1] == cast[i + 1] && pixels[i + 2] == cast[i + 2]) continue;
-            Vec2 p = Core.camera.unproject(i / 4 % 1280 + 0.5f, i / 4 / 1280 + 0.5f);
-            if (!world.tileWorld(p.x, p.y).floor().isLiquid) land++;
-            else if (p.x < 53 * 8 && p.y > 48 * 8 && (pixels[i] & 255) > (cast[i] & 255) + 8
-                && (pixels[i + 2] & 255) > (cast[i + 2] & 255) + 8) crossing++;
-        }
-        check(crossing > 100 && land == 0, "plane outline tint at shore=" + crossing + " land=" + land);
-        System.out.printf("[PASS] Aircraft outline tint over water=%d land=%d%n", crossing, land);
+        check(Arrays.equals(cast, pixels), "outline colour leaked into the underside");
+        System.out.println("[PASS] Aircraft underside is independent of outline colour");
     }
 
     // Compare the same paused frame to the unmodified land shadow. The first
@@ -879,7 +871,7 @@ public class WaterUiTest extends ClientLauncher {
                 System.out.printf("[VANILLA] shore=%d risso=%d dagger=%d%n", crossing, naval, mech);
                 check(crossing > 100 && naval > 50 && mech > 20, "missing vanilla silhouette");
                 check(wall > 120 && hull > 120 && air > 60 && land == 0, "reflection coverage");
-                System.out.println("[PASS] Shoreline edges and full unit silhouettes clipped to water");
+                System.out.println("[PASS] Shoreline edges and unit hulls clipped to water");
             }
         }
     }

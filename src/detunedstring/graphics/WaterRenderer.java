@@ -38,6 +38,7 @@ public final class WaterRenderer {
     private final Rect view = new Rect();
     private final WaterProjection surface = new WaterProjection();
     private final WaterWaves waves = new WaterWaves(surface);
+    private final WaterOrdnance ordnance = new WaterOrdnance();
     private final Seq<Pulse> pulses = new Seq<>();
     private final IntMap<Track> tracks = new IntMap<>();
     private final Seq<WaterImpact> wrecks = new Seq<>();
@@ -97,6 +98,7 @@ public final class WaterRenderer {
     private void clear() {
         sunlight.clear();
         waves.clear();
+        ordnance.clear();
         if (reflection != null) reflection.clear();
         tracks.clear();
         wrecks.clear();
@@ -119,37 +121,57 @@ public final class WaterRenderer {
         if (wrecks.size >= 128) wrecks.remove(0);
         WaterImpact wreck = new WaterImpact(u, now);
         wrecks.add(wreck);
+        ordnance.claim(u.x, u.y);
         pulse(wreck, 1f);
     }
 
     private void pulse(WaterImpact wreck, float strength) {
+        emit(wreck.sinkX(now), wreck.sinkY(now), wreck.size, strength, WaterRipple.hullRadius(wreck.size), -1f);
+    }
+
+    void emit(float x, float y, float size, float strength, float radius, float spray) {
         if (!Fx.ripple.shouldCreate()) return;
-        float x = wreck.sinkX(now), y = wreck.sinkY(now);
-        if (!SurfaceEffects.water(world.tileWorld(x, y)) ||
-            (state.rules.fog && !fogControl.isVisible(player.team(), x, y))) return;
         surface.view(player.team());
+        if (!surface.waterAt(x, y)) return;
         if (pulses.size >= 12) pulses.remove(0);
-        pulses.add(new Pulse(x, y, wreck.size, strength));
-        waves.hit(x, y, wreck.size, strength);
+        pulses.add(new Pulse(x, y, size, strength, radius, spray));
+        waves.hit(x, y, radius, strength);
     }
 
     private final class Pulse {
-        final WaterRipple ripple;
-        final float start = now, life, x, y;
+        WaterRipple ripple;
+        final float start = now, life, x, y, size, strength, radius, spray;
         int steps;
 
-        Pulse(float x, float y, float size, float strength) {
+        Pulse(float x, float y, float size, float strength, float radius, float spray) {
             this.x = x;
             this.y = y;
+            this.size = size;
+            this.strength = strength;
+            this.radius = radius;
+            this.spray = spray;
             life = Mathf.clamp(45f + size, 50f, 90f);
-            ripple = new WaterRipple(x, y, size, surface);
-            ripple.disturb(x, y, strength);
         }
 
         boolean draw(boolean gpu) {
             float age = now - start;
             if (age >= life || !Fx.ripple.shouldCreate() || !view.contains(x, y) || !surface.visible(x, y)) return false;
+            if (spray >= 0f && age < Fx.hitLiquid.lifetime && surface.waterAt(x, y)) {
+                float z = Draw.z();
+                // End the native spray at the bank rather than throwing drops through it.
+                float t = age / Fx.hitLiquid.lifetime;
+                if (surface.clear(x, y, 2f + 15f * t)) {
+                    tint.set(WaterProjection.color(world.tileWorld(x, y))).mul(1.6f).a(0.46f + 0.42f * strength);
+                    Fx.hitLiquid.render(Mathf.round(x * 197f + y * 17f + start), tint, age,
+                        Fx.hitLiquid.lifetime, spray, x, y, null);
+                    Draw.z(z);
+                }
+            }
             if (gpu) return true;
+            if (ripple == null) {
+                ripple = new WaterRipple(x, y, size, radius, surface);
+                ripple.disturb(x, y, strength);
+            }
             while (steps + 1 <= age) {
                 ripple.step();
                 steps++;
@@ -182,14 +204,14 @@ public final class WaterRenderer {
             var t = it.next().value;
             if (t.lost >= 0f) {
                 if (now - t.lost > 66f || !view.contains(t.bowX, t.bowY) || !surface.visible(t.bowX, t.bowY)) it.remove();
-                else if (t.samples > 0 && t.moving >= 0.035f) sailing = true;
+                else if (t.samples > 0 && (t.moving >= 0.035f || t.release > 0f)) sailing = true;
                 continue;
             }
             if (t.seen != pass || t.unit != Groups.unit.getByID(t.unit.id)) it.remove();
             else if (t.dived || wake == null) t.draw();
             else {
                 t.breakFoam();
-                if (t.samples > 0 && t.moving >= 0.035f) sailing = true;
+                if (t.samples > 0 && (t.moving >= 0.035f || t.release > 0f)) sailing = true;
             }
         }
         Draw.z(Layer.debris - 0.4f);
@@ -204,6 +226,7 @@ public final class WaterRenderer {
                 if (view.contains(w.x, w.y)) w.draw(surface, now);
             }
         }
+        ordnance.flush(this);
         boolean gpu = waves.schedule(now, sailing);
         if (!gpu && sailing && wake != null) Draw.draw(Layer.debris - 0.65f, this::drawWakes);
         Draw.z(Layer.debris - 0.54f);
@@ -257,7 +280,7 @@ public final class WaterRenderer {
         final float[] xs = new float[count], ys = new float[count], headings = new float[count],
             turns = new float[count], strengths = new float[count], births = new float[count];
         int cursor, seen;
-        float last, angle, moving, bank;
+        float last, angle, moving, bank, momentum, release;
         float foamX, foamY, foamStart = -60f;
         float lost = -1f, bowX, bowY, heading;
         int samples;
@@ -281,7 +304,23 @@ public final class WaterRenderer {
             last = now;
             moving = Mathf.lerp(moving, speed, speed > moving ? 0.62f : 0.17f);
             bank = Mathf.lerp(bank, turn / 24f, 0.48f);
-            if (speed < 0.06f) return;
+            if (speed < 0.06f) {
+                // Detach the whole last V once. The field carries it away
+                // without repeatedly pressing down on the same patch of water.
+                if (samples > 0 && momentum > 0.12f && !dived) {
+                    if (waves.available() && wake != null) {
+                        release = Mathf.sqrt(momentum);
+                        bowX = unit.x;
+                        bowY = unit.y;
+                        heading = angle;
+                    } else {
+                        emit(unit.x, unit.y, unit.hitSize, momentum * 0.52f, WaterRipple.hullRadius(unit.hitSize), -1f);
+                    }
+                }
+                momentum = moving = 0f;
+                return;
+            }
+            momentum = Math.max(speed, momentum * 0.93f);
             if (!dived && speed > 0.55f && Math.abs(bank) > 0.055f && now - foamStart >= 32f) {
                 // A small stock ripple breaks away on the outside of the turn.
                 float side = Mathf.sign(bank) * halfBeam;
@@ -314,10 +353,11 @@ public final class WaterRenderer {
         // A swept ribbon follows old stern positions. Hold the bow to the current
         // heading and let the outside wake fan out through the turn.
         void breakers() {
-            if (samples == 0 || moving < 0.035f) return;
+            boolean detach = release > 0f && waves.mode == 1;
+            if (samples == 0 || (!detach && moving < 0.035f)) return;
             float fade = lost < 0f ? 1f : Mathf.clamp(1f - (now - lost) / 66f);
-            float rot = lost < 0f ? unit.rotation : heading;
-            float px = lost < 0f ? unit.x : bowX, py = lost < 0f ? unit.y : bowY;
+            float rot = lost < 0f && !detach ? unit.rotation : heading;
+            float px = lost < 0f && !detach ? unit.x : bowX, py = lost < 0f && !detach ? unit.y : bowY;
             float c = Mathf.cosDeg(rot), s = Mathf.sinDeg(rot);
             float x = px - c * length * 0.10f, y = py - s * length * 0.10f;
             float ax = x, ay = y, end = 0.60f;
@@ -330,7 +370,10 @@ public final class WaterRenderer {
                 ax = xs[i];
                 ay = ys[i];
             }
-            Draw.color(Mathf.sqrt(moving) * fade, 0.5f + bank * 0.5f, Mathf.clamp(end / 8f), 1f);
+            // In the GPU pass the spare mix colour carries a one-step
+            // release flag. In the fallback it still carries the floor colour.
+            surface.release(detach);
+            Draw.color((detach ? release : Mathf.sqrt(moving)) * fade, 0.5f + bank * 0.5f, Mathf.clamp(end / 8f), 1f);
             surface.strip(px + c * length * 0.65f, py + s * length * 0.65f, -s, c, -0.15f,
                 x, y, -s, c, 0.60f, halfBeam);
             float aft = 0.60f;
@@ -346,6 +389,7 @@ public final class WaterRenderer {
                 x = xs[i];
                 y = ys[i];
             }
+            if (detach) release = 0f;
         }
 
         void draw() {
