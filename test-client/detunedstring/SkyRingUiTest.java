@@ -14,6 +14,7 @@ import arc.math.geom.Vec2;
 import arc.math.geom.Vec3;
 import arc.util.Reflect;
 import arc.util.ScreenUtils;
+import arc.util.Time;
 import mindustry.ClientLauncher;
 import mindustry.game.EventType.Trigger;
 import mindustry.graphics.Shaders;
@@ -37,8 +38,8 @@ public class SkyRingUiTest extends ClientLauncher {
     private final Vec3 target = new Vec3(), eye = new Vec3(), north = new Vec3();
     private int frames;
     private Planet chorda;
-    private Field scale, shadows;
-    private long epoch;
+    private Field shadows;
+    private UiEphemeris sky;
 
     public static void main(String[] args) {
         dir = new Fi(args[0]);
@@ -53,13 +54,6 @@ public class SkyRingUiTest extends ClientLauncher {
 
     private static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
-    }
-
-    private void date(double day) throws IllegalAccessException {
-        // All poses in a comparison share one client frame. Never set the system clock.
-        double elapsed = (System.currentTimeMillis() - epoch) / 86_400_000d;
-        scale.setDouble(null, elapsed == 0d ? 0d : day / elapsed);
-        universe.updateGlobal();
     }
 
     private byte[] render(String name) {
@@ -129,7 +123,7 @@ public class SkyRingUiTest extends ClientLauncher {
     }
 
     private int daylight(int day, float elevation, float yaw, boolean clouds) throws IllegalAccessException {
-        date(day);
+        sky.setDay(day);
         view.zoom = .51f;
         // v160.8 hides the selected planet's clouds when the sector UI reaches full opacity.
         view.uiAlpha = clouds ? 0f : 1f;
@@ -160,7 +154,7 @@ public class SkyRingUiTest extends ClientLauncher {
     private void shoal(Class<?> layout, boolean primary) throws ReflectiveOperationException {
         Sector sector = chorda.sectors.get(2);
         double day = (primary ? 91 : 734) / 144d;
-        date(day);
+        sky.setDay(day);
         Vec2 pair = new Vec2();
         layout.getMethod("transmissionAt", Sector.class, double.class, Vec2.class)
             .invoke(null, sector, day, pair);
@@ -211,7 +205,7 @@ public class SkyRingUiTest extends ClientLauncher {
 
     private void detail(Method orientation, String name, double day, float bearing, float outward, float rise, float along)
         throws ReflectiveOperationException {
-        date(day);
+        sky.setDay(day);
         Mat3D orbit = (Mat3D)orientation.invoke(null, day, new Mat3D());
         // Offset the eye in the bay's radial, normal and tangential directions, in planetary radii.
         float c = Mathf.cosDeg(bearing), s = Mathf.sinDeg(bearing);
@@ -232,8 +226,54 @@ public class SkyRingUiTest extends ClientLauncher {
         }
         System.out.printf("[RING] %s visible=%d gold=(%d,%d)%n", name, visible, leftGold, rightGold);
         check(visible > width * height / 30, "clipped or missing " + name);
-        if (name.equals("breach")) check(leftGold > 25 && rightGold > 25, "missing light on one side of the breach");
+        if (name.equals("breach")) {
+            check(leftGold > 25 && rightGold > 25, "missing light on one side of the breach");
+            checkCall(ring, orbit);
+        }
         if (name.equals("hub")) checkNearRim(ring, bare);
+    }
+
+    private void checkCall(byte[] before, Mat3D orbit) throws ReflectiveOperationException {
+        // Age only the transient signal. Advancing globalTime would also move the debris and feeder lights.
+        var ring = mods.locateMod("detuned-string").loader.loadClass("detunedstring.graphics.g3d.SkyRingMesh");
+        Field start = ring.getDeclaredField("callStart");
+        start.setAccessible(true);
+        float saved = start.getFloat(null);
+        try {
+            ring.getMethod("pulseCall").invoke(null);
+            float now = start.getFloat(null);
+            check(now == Time.globalTime, "call did not start on the render clock");
+            start.setFloat(null, now - 90f);
+            byte[] peak = render("sky-ring-call");
+            start.setFloat(null, now - 300f);
+            byte[] tail = render(null);
+            start.setFloat(null, now - 366f);
+            byte[] after = render(null);
+            // Sample around each projected radio mast instead of counting skybox or planet highlights.
+            for (int bay : new int[]{9, 21}) {
+                float a = (bay + .5f) * 3.75f;
+                var pos = new Vec3(Mathf.cosDeg(a), 0f, Mathf.sinDeg(a)).scl(1.435f * chorda.radius);
+                renderer.planets.cam.project(Mat3D.rot(pos, orbit).add(chorda.position), 0, 0, width, height);
+                int cx = Math.round(pos.x), cy = Math.round(pos.y);
+                check(cx >= 64 && cy >= 64 && cx < width - 64 && cy < height - 64, "terminal off screen");
+                int lit = 0, power = 0, fading = 0, residual = 0;
+                for (int y = cy - 64; y < cy + 64; y++) for (int x = cx - 64; x < cx + 64; x++) {
+                    int i = (y * width + x) * 4;
+                    int base = brightness(before, i), gain = brightness(peak, i) - base;
+                    if (gain > 90) lit++;
+                    power += Math.max(0, gain);
+                    fading += Math.max(0, brightness(tail, i) - base);
+                    residual += Math.abs(brightness(after, i) - base);
+                }
+                System.out.printf("[RING] call bay=%d lit=%d gain=%d tail=%d residual=%d%n",
+                    bay, lit, power, fading, residual);
+                check(lit > 500 && fading > power / 40 && fading < power / 2 && residual < power / 100,
+                    "missing or persistent radio flash at bay " + bay);
+            }
+            System.out.println("[PASS] Both radio terminals brighten and fade to their original lighting");
+        } finally {
+            start.setFloat(null, saved);
+        }
     }
 
     private void checkNearRim(byte[] ring, byte[] bare) {
@@ -279,7 +319,7 @@ public class SkyRingUiTest extends ClientLauncher {
         check(Math.abs(1f + .2f * chorda.generator.getHeight(site) - max) < .0001f, "wrong peak displacement");
         view.uiAlpha = 1f;
         renderer.planets.cam.fov = 46f;
-        date(16d / 130d);
+        sky.setDay(16d / 130d);
         Mat3D.rot(north.set(site), chorda.getTransform(new Mat3D()));
         Vec3 sun = content.planet("detuned-string-yaoyang").position.cpy().sub(chorda.position).nor();
         Vec3 tangent = sun.cpy().sub(north, sun.dot(north)).nor().rotate(north, -75f);
@@ -327,14 +367,12 @@ public class SkyRingUiTest extends ClientLauncher {
             view.planet = chorda;
             view.uiAlpha = 0f;
             view.alwaysDrawAtmosphere = true;
-            var ephemeris = mod.loader.loadClass("detunedstring.world.planet.TidalEphemeris");
-            epoch = ephemeris.getField("EPOCH_MILLIS").getLong(null);
-            scale = ephemeris.getField("timeScale");
+            sky = new UiEphemeris();
             shadows = mod.loader.loadClass("detunedstring.graphics.g3d.RingShadowShader").getField("enabled");
             check(shadows.getBoolean(null), "ring shadows not enabled");
             var layout = mod.loader.loadClass("detunedstring.world.planet.SkyRingLayout");
             var orientation = layout.getMethod("orientation", double.class, Mat3D.class);
-            date(0);
+            sky.setDay(0);
             pole((Mat3D)orientation.invoke(null, 0d, new Mat3D()));
             night();
             int shadow = daylight(13, .52f, 23f, true);

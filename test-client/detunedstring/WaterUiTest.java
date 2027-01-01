@@ -899,13 +899,11 @@ public class WaterUiTest extends ClientLauncher {
         check(change[0] <= 3 && change[1] > change[0] + 1 && change[2] > change[1] + 2, "sharp coast on " + name);
     }
 
-    private java.lang.reflect.Field timeScale;
-    private double oldScale;
+    private UiEphemeris sky;
     private Sector ringSector;
     private float oldSolar;
     private final Color oldAmbient = new Color();
     private boolean oldLighting;
-    private long epoch;
     private mindustry.graphics.Shaders.LightShader lightShader;
 
     // These Eclipse Shoal transits are also projected onto the actual globe by SkyRingUiTest.
@@ -913,10 +911,8 @@ public class WaterUiTest extends ClientLauncher {
         try {
             var loader = state.rules.planet.getClass().getClassLoader();
             if (primary) {
-                var eph = loader.loadClass("detunedstring.world.planet.TidalEphemeris");
-                timeScale = eph.getField("timeScale");
-                epoch = eph.getField("EPOCH_MILLIS").getLong(null);
-                oldScale = timeScale.getDouble(null);
+                // The scene is paused throughout the paired transit and ambient-light frames.
+                sky = new UiEphemeris();
                 oldSolar = state.rules.solarMultiplier;
                 oldAmbient.set(state.rules.ambientLight);
                 oldLighting = state.rules.lighting;
@@ -929,17 +925,9 @@ public class WaterUiTest extends ClientLauncher {
                 .getMethod("transmissionAt", Sector.class, double.class, Vec2.class)
                 .invoke(null, ringSector, day, pair);
             check(pair.epsilonEquals(primary ? .08f : 1f, primary ? 1f : .08f, .01f), "wrong transit");
-            setDay(day);
+            sky.setDay(day);
             System.out.printf("[RING] sector=%d day=%.5f transmission=%s%n", ringSector.id, day, pair);
         } catch (ReflectiveOperationException e) {
-            throw new AssertionError(e);
-        }
-    }
-
-    private void setDay(double day) {
-        try {
-            timeScale.setDouble(null, day * 86_400_000d / (System.currentTimeMillis() - epoch));
-        } catch (IllegalAccessException e) {
             throw new AssertionError(e);
         }
     }
@@ -1153,16 +1141,16 @@ public class WaterUiTest extends ClientLauncher {
                 check(Math.abs(channelRatio(pixels, 64, 60, 1) - 1f) < 0.01f, "ring persisted without a sector");
                 System.out.println("[PASS] Independent ring transits, surface tint, shadow contrast and sector exit");
                 state.rules.sector = ringSector;
-                setDay(.74);
+                sky.setDay(.74);
             }
             case 97 -> {
                 shot("chorda-noon");
                 bare = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
-                setDay(.47);
+                sky.setDay(.47);
             }
             case 99 -> {
                 skyFrame("twilight", .68f, .99f, true);
-                setDay(0d);
+                sky.setDay(0d);
             }
             case 101 -> {
                 skyFrame("night", .45f, .74f, false);
@@ -1195,7 +1183,7 @@ public class WaterUiTest extends ClientLauncher {
             }
             case 111 -> {
                 check(mindustry.graphics.Shaders.light == lightShader, "leaked ambient shader");
-                setDay(91 / 144d);
+                sky.setDay(91 / 144d);
                 Core.settings.put("detuned-string-sky-light", false);
             }
             case 113 -> {
@@ -1215,11 +1203,7 @@ public class WaterUiTest extends ClientLauncher {
                 state.rules.sector = null;
             }
             case 119 -> {
-                try {
-                    timeScale.setDouble(null, oldScale);
-                } catch (IllegalAccessException e) {
-                    throw new AssertionError(e);
-                }
+                sky.restore();
                 Core.settings.put(key, false);
                 state.rules.planet = Planets.serpulo;
                 System.out.println("[PASS] Binary noon, twilight, night, native light mask, scripted restoration and independent switches");

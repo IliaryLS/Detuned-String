@@ -9,6 +9,7 @@ import detunedstring.content.DetunedPlanets;
 import detunedstring.content.DetunedSectors;
 import detunedstring.content.DetunedTechTree;
 import detunedstring.content.Embrittlement;
+import detunedstring.content.UnsurveyedOre;
 import detunedstring.core.VanillaPatchLoader;
 import detunedstring.entities.abilities.DoraliaDissolveAbility;
 import detunedstring.entities.abilities.DiveAbility;
@@ -29,6 +30,7 @@ import detunedstring.type.SonarWeapon;
 import detunedstring.type.StealthAircraftType;
 import detunedstring.type.SubmarineUnitType;
 import detunedstring.type.WarpDamageStatus;
+import detunedstring.ui.ChordaClock;
 import detunedstring.ui.FleetDialog;
 import detunedstring.world.blocks.defense.PeregrineTurretBlock;
 import detunedstring.world.blocks.entangle.EntangleAnchorBlock;
@@ -47,6 +49,7 @@ import detunedstring.world.heat.HeatProduction;
 import detunedstring.world.heat.OverheatSystem;
 import detunedstring.world.mcv.McvSystem;
 import detunedstring.world.planet.SkyRingLayout;
+import detunedstring.world.planet.TidalEphemeris;
 import detunedstring.world.radar.AirRadar;
 import detunedstring.world.radar.RadarStats;
 import detunedstring.world.water.WaterSurface;
@@ -82,6 +85,7 @@ public class DetunedStringMod extends Mod {
             if (!Vars.headless && Vars.ui != null && Vars.ui.hudfrag != null) {
                 McvDeployCommand.loadIcons();
                 FleetDialog.install();
+                ChordaClock.install();
                 DetunedBlockOrder.install(Vars.ui.hudfrag.blockfrag);
             }
         });
@@ -89,6 +93,7 @@ public class DetunedStringMod extends Mod {
         detunedstring.world.blocks.payloads.WarpGateBlock.registerEvents();
         McvSystem.registerEvents();
         DoraliaSystem.registerEvents();
+        TidalEphemeris.registerEvents();
         CampaignStorySystem.registerEvents();
         SkyRingMission.registerEvents();
         InterplanetaryWarpFx.registerEvents();
@@ -114,6 +119,7 @@ public class DetunedStringMod extends Mod {
         detunedstring.graphics.WarpPortal.load();
         MeltdownFx.load();
         McvDeployCommand.load();
+        new UnsurveyedOre();
         DetunedPlanets.load();
         DetunedSectors.load();
         Log.info("[@] Registered native Java content classes and unit commands.", MOD_NAME);

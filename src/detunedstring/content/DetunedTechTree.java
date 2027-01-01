@@ -58,9 +58,10 @@ public final class DetunedTechTree {
         attach(index, Items.phaseFabric, item("entangle-operator"));
         attachChain(index, Items.surgeAlloy, item("einsteinium"), item("myriad-alloy"));
 
-        // === Thermal, Heat, Liquid & Power (16) ===
+        // === Thermal, Heat, Liquid & Power (17) ===
         TechTree.TechNode boiler = attach(index, Blocks.steamGenerator, block("combustion-boiler"));
         TechTree.TechNode hx = attach(index, boiler, block("heat-exchanger"));
+        attach(index, hx, block("turbofan-generator"));
         attach(index, hx, block("stirling-generator"));
         // Stirling engines already cost crystal thorium. Its first producer must stand alone.
         attachChain(index, Blocks.thoriumReactor, block("emagnetic-concentrator"),

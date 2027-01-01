@@ -121,6 +121,10 @@ public class CampaignSectorBehaviorTest {
         assertTrue(seen.contains(mindustry.content.Blocks.duo), "T2: vanilla Blocks.duo missing from Chorda techTree");
         assertTrue(seen.contains(mindustry.content.Blocks.conveyor), "T2: vanilla Blocks.conveyor missing from Chorda techTree");
         assertTrue(seen.contains(mindustry.content.Blocks.steamGenerator), "T2: vanilla Blocks.steamGenerator missing from Chorda techTree");
+        var fan = Vars.content.block("detuned-string-turbofan-generator");
+        assertTrue(fan != null && seen.contains(fan) && !fan.alwaysUnlocked && fan.techNode != null
+            && fan.techNode.parent.content == Vars.content.block("detuned-string-heat-exchanger")
+            && fan.shownPlanets.contains(chorda), "T2: turbofan must be a separate research node after the exchanger");
         assertTrue(mindustry.content.Blocks.duo.shownPlanets.contains(chorda), "T2: vanilla Blocks.duo must show Chorda planet");
 
         // Verify representative mod branches attached into the shared tree

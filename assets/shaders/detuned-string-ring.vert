@@ -13,6 +13,7 @@ uniform float u_pixelScale;
 uniform float u_time;
 uniform float u_group;
 uniform float u_restored;
+uniform float u_call;
 varying vec4 v_col;
 varying vec4 v_detail;
 
@@ -69,8 +70,26 @@ void main(){
         }
         paint = mix(paint, a_emissive.rgb, min(1.0, level)) + max(0.0, level - 1.0) * 0.44;
     }
-    v_col = vec4(paint, 1.0);
     gl_Position = u_proj * u_trans * vec4(p, 1.0);
+    // The radio masts at the broken ends occupy bays 9 and 21. Let the intervening
+    // wreckage catch the outgoing pulse, then a slightly slower reply from the far end.
+    if(u_call >= 0.0 && !offline && p.x > 0.0 && p.z > 0.0){
+        float bay = degrees(atan(p.z, p.x)) / 3.75;
+        float span = smoothstep(9.0, 9.5, bay) * (1.0 - smoothstep(21.5, 22.5, bay));
+        float t = clamp((bay - 9.5) / 12.0, 0.0, 1.0);
+        float on = smoothstep(0.0, 0.26, u_call - 1.12 * t) * (1.0 - smoothstep(2.6, 6.0, u_call));
+        float send = 1.0 - smoothstep(0.0, 0.32, abs(u_call - 0.24 - 1.12 * t));
+        float reply = 1.0 - smoothstep(0.0, 0.38, abs(u_call - 1.72 - 1.52 * (1.0 - t)));
+        float terminal = 1.0 - smoothstep(0.02, 0.25, min(t, 1.0 - t));
+        float edge = 1.0 - abs(dot(eye, n));
+        float distant = 1.0 - smoothstep(3.0, 13.0, 0.02 * u_pixelScale / max(0.01, gl_Position.w));
+        float gain = 0.44 + 0.29 * edge + 0.70 * a_emissive.a + 0.23 * distant;
+        vec3 signal = mix(vec3(0.19, 0.82, 1.0), vec3(0.61, 0.45, 1.0), t);
+        signal *= 0.66 + 0.56 * terminal;
+        signal += vec3(0.78, 0.94, 1.0) * (send + reply);
+        paint += signal * (span * on * gain);
+    }
+    v_col = vec4(paint, 1.0);
     // Retire panel details as their projected width approaches a few pixels.
     float pixels = 0.02 * u_pixelScale * max(0.0, dot(eye, n)) / max(0.01, gl_Position.w);
     v_detail = !offline && a_emissive.a == 0.0 ? vec4(a_emissive.rgb, smoothstep(5.0, 16.0, pixels)) : vec4(0.0);

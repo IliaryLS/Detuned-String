@@ -4,6 +4,8 @@ import arc.Core;
 import arc.Events;
 import arc.graphics.Color;
 import arc.scene.event.Touchable;
+import arc.scene.ui.TextButton;
+import arc.scene.ui.layout.Cell;
 import arc.scene.ui.layout.Table;
 import arc.util.Align;
 import arc.util.Scaling;
@@ -52,13 +54,18 @@ public final class FleetDialog extends BaseDialog {
         PlanetDialog dialog = ui.planet;
         dialog.shown(() -> {
             if (dialog.mode != PlanetDialog.Mode.look || FleetPlans.currentBase() == null) return;
-            Table entry = new Table();
-            entry.touchable = Touchable.childrenOnly;
-            entry.top().button("@" + key + "manage", Icon.units, () -> open(false))
-                .name("detuned-string-fleets").size(234f, 52f).padTop(6f);
-            entry.visible(() -> !dialog.launching && dialog.mode == PlanetDialog.Mode.look
-                && dialog.state.planet == state.getPlanet() && FleetPlans.currentBase() != null);
-            dialog.buttons.parent.addChild(entry);
+            TextButton difficulty = dialog.find(e -> e instanceof TextButton b
+                && Core.bundle.get("campaign.difficulty").contentEquals(b.getText()));
+            if (difficulty == null || !(difficulty.parent instanceof Table menu)) return;
+            // Keep the native close-button clearance after the two menu entries.
+            Cell<?> spacer = menu.getCells().peek();
+            if (spacer.get() == null) spacer.height(0f);
+            menu.row();
+            menu.collapser(t -> t.button("@" + key + "manage", Icon.unitsSmall, () -> open(false))
+                .name("detuned-string-fleets").margin(12f).size(208f, 40f).padTop(6f),
+                false, () -> !dialog.launching && dialog.mode == PlanetDialog.Mode.look
+                    && dialog.state.planet == state.getPlanet() && FleetPlans.currentBase() != null).row();
+            menu.add().height(64f);
         });
     }
 
