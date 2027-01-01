@@ -1,5 +1,6 @@
 package detunedstring.world.campaign;
 
+import arc.Core;
 import arc.Events;
 import arc.util.Time;
 import detunedstring.content.DetunedSectors;
@@ -17,14 +18,21 @@ public final class CampaignStorySystem {
     private CampaignStorySystem() {}
 
     public static void registerEvents() {
+        BrokenMoonMission.registerEvents();
+        Events.on(EventType.ClientLoadEvent.class, e -> detunedstring.ui.MoonObjectives.install());
         Events.on(EventType.WorldLoadEvent.class, e -> {
             if (!Vars.state.isCampaign()) return;
             Sector sector = Vars.state.getSector();
             if (sector == null || sector.preset == null) return;
+            if (sector.preset == DetunedSectors.brokenMoonIslands) return;
             String msg = introFor(sector.preset);
             if (msg != null) {
                 Time.run(60f, () -> announce(msg));
             }
+        });
+
+        Events.on(EventType.SectorLaunchEvent.class, e -> {
+            if (e.sector.preset == DetunedSectors.brokenMoonIslands) announce(introFor(e.sector.preset));
         });
 
         Events.on(EventType.SectorCaptureEvent.class, e -> {
@@ -38,7 +46,7 @@ public final class CampaignStorySystem {
 
     public static String introFor(SectorPreset preset) {
         if (preset == DetunedSectors.brokenMoonIslands) {
-            return "[#7ad1f5]碎月群岛[] — 建立前沿核心，清理敌方据点以解锁克罗多星区航线。";
+            return Core.bundle.get("detuned-string.moon.briefing");
         }
         if (preset == DetunedSectors.afterTheEbb) {
             return "[#7ad1f5]退潮以后[] — 潮水退去后的海湾哨站，熟悉热力、MCV 与海上工业体系。";
@@ -54,7 +62,7 @@ public final class CampaignStorySystem {
 
     public static String captureFor(SectorPreset preset) {
         if (preset == DetunedSectors.brokenMoonIslands) {
-            return "[accent]碎月群岛已占领！[] 前往东侧退潮海湾「退潮以后」。";
+            return Core.bundle.get("detuned-string.moon.victory");
         }
         if (preset == DetunedSectors.afterTheEbb) {
             return "[accent]退潮以后已稳定！[] 航线已指向赤道「蚀月沙洲」。";

@@ -55,7 +55,8 @@ public class CampaignSectorBehaviorTest {
         test6SeawaterBehaviorAndScope(seawater);
 
         test7OrbitalReconstruction();
-        System.out.println("ALL 7 CAMPAIGN SECTOR BEHAVIORAL TESTS PASSED!");
+        BrokenMoonTest.run();
+        System.out.println("ALL 8 CAMPAIGN SECTOR BEHAVIORAL TESTS PASSED!");
     }
 
     private static void test1SectorPresetsAndGeography() {
@@ -172,22 +173,13 @@ public class CampaignSectorBehaviorTest {
             for (TechTree.TechNode childNode : parentNode.children) {
                 if (childNode.content == null || childNode.content.name == null) continue;
                 if (!childNode.content.name.startsWith("detuned-string-")) continue;
-                if (childNode.content instanceof SectorPreset) continue;
-                boolean hasOnSector = false;
-                for (mindustry.game.Objectives.Objective obj : childNode.objectives) {
-                    if (obj instanceof mindustry.game.Objectives.OnSector os && os.preset == s1) {
-                        hasOnSector = true;
-                        break;
-                    }
-                }
-                assertTrue(hasOnSector,
-                    "T2: entry mod TechNode " + childNode.content.name + " under vanilla "
-                        + parentNode.content.name + " must require OnSector(broken-moon-islands)");
+                if (!(childNode.content instanceof Block) || childNode.content.name.equals("detuned-string-current-generator")) continue;
+                assertTrue(childNode.objectives.contains(o -> o.getClass().getName().equals("detunedstring.world.campaign.MoonTarget")),
+                    "T2: Missing core condition for " + childNode.content.name);
                 gatedEntries[0]++;
             }
         });
-        assertTrue(gatedEntries[0] > 15,
-            "T2: expected > 15 vanilla->mod gated entry nodes, got " + gatedEntries[0]);
+        assertTrue(gatedEntries[0] == 15, "T2: expected 15 island building rewards, got " + gatedEntries[0]);
 
         TechTree.TechNode n2 = findChild(n1, s2);
         assertTrue(n2 != null, "T2: after-the-ebb must follow broken-moon-islands");
@@ -210,7 +202,7 @@ public class CampaignSectorBehaviorTest {
     private static final String[] sectorNames = {
         "broken-moon-islands", "after-the-ebb", "eclipse-shoal", "everlasting-city"
     };
-    private static final int[] expectedProcessors = {43, 37, 47, 10};
+    private static final int[] expectedProcessors = {38, 37, 47, 10};
     private static final Pattern MOD_SYMBOL = Pattern.compile("@detuned-string-[A-Za-z0-9_-]+");
 
     private static void assertNative(String name, int items) {
@@ -233,14 +225,13 @@ public class CampaignSectorBehaviorTest {
             var rules = Vars.state.rules;
             assertTrue(rules.tags.getInt("detuned-string-doralia-team") == Team.green.id, name + " ecology team");
             if (name.equals("broken-moon-islands")) {
-                assertTrue(rules.spawns.contains(group -> group.type == Vars.content.unit("detuned-string-frontier")
-                    && group.begin == 79), name + " wave 80 lost");
+                assertTrue(rules.attackMode && rules.winWave == 0 && rules.spawns.contains(g -> g.type == UnitTypes.omura && g.begin == 79)
+                    && !rules.spawns.contains(g -> g.type == Vars.content.unit("detuned-string-frontier") || g.end > 79),
+                    name + " expected finite pressure, no wave carrier or automatic capture");
                 assertTrue(rules.weather.contains(entry -> entry.weather == Vars.content.weather("detuned-string-nuclear-winter")),
                     name + " weather lost");
-                assertTrue(rules.bannedBlocks.contains(Vars.content.block("detuned-string-copper-junction")),
-                    name + " old pipe bans lost");
-                assertTrue(JsonIO.write(rules.objectives).contains("@detuned-string-meridian-missile-oblivion"),
-                    name + " objective logic lost");
+                assertTrue(!rules.bannedBlocks.contains(Vars.content.block("detuned-string-copper-junction"))
+                    && !rules.objectives.iterator().hasNext(), name + " stale bans or nuclear strike");
             } else if (name.equals("after-the-ebb")) {
                 assertTrue(Vars.world.tile(253, 95).block() == Vars.content.block("detuned-string-campaign-emblem"),
                     name + " missing bridge emblem");
@@ -269,7 +260,7 @@ public class CampaignSectorBehaviorTest {
             }
             assertTrue(processors == expectedProcessors[i], name + " unexpected processor count " + processors);
         }
-        System.out.println("[PASS] Test 3: Native maps, rules, loadouts, story references and 137 processors");
+        System.out.println("[PASS] Test 3: Native maps, rules, loadouts, story references and 132 processors");
     }
 
     private static void test4SectorEntryAndSave() {
@@ -368,8 +359,9 @@ public class CampaignSectorBehaviorTest {
                 && script.equals(lb.code), "T5: Unexpected processor code at " + pos + " on " + rel));
             System.out.printf("  [OK] %s (patches=0, WPs=%d, dpRefs=0, seawater=%d)%n", f.getName(), wpCount, water);
         }
-        assertTrue(tideScripts == 4 && floorRefs == 7, "T5: Found " + floorRefs + " floor references in " + tideScripts + " scripts");
-        System.out.println("[PASS] Test 5: All 4 maps load cleanly and convert water and 7 floor operands in 4 scripts");
+        // Broken Moon's former submarine script supplied the seventh reference.
+        assertTrue(tideScripts == 3 && floorRefs == 6, "T5: Found " + floorRefs + " floor references in " + tideScripts + " scripts");
+        System.out.println("[PASS] Test 5: All 4 maps load cleanly and convert water and 6 floor operands in 3 scripts");
     }
 
     private static void test6SeawaterBehaviorAndScope(Map<Block, Block> seawater) {

@@ -4,6 +4,7 @@ import arc.struct.ObjectMap;
 import arc.struct.Seq;
 import arc.util.Log;
 import detunedstring.DetunedStringMod;
+import detunedstring.world.campaign.MoonTarget;
 import mindustry.Vars;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
@@ -16,6 +17,8 @@ import mindustry.game.Objectives;
 import mindustry.type.ItemStack;
 import mindustry.type.Planet;
 import mindustry.type.SectorPreset;
+import mindustry.type.UnitType;
+import mindustry.world.Block;
 
 /**
  * Grafts all researchable Detuned String items, liquids, buildable blocks, units, and the Chorda
@@ -58,8 +61,10 @@ public final class DetunedTechTree {
         // === Thermal, Heat, Liquid & Power (16) ===
         TechTree.TechNode boiler = attach(index, Blocks.steamGenerator, block("combustion-boiler"));
         TechTree.TechNode hx = attach(index, boiler, block("heat-exchanger"));
-        TechTree.TechNode stirling = attach(index, hx, block("stirling-generator"));
-        attach(index, stirling, block("emagnetic-concentrator"));
+        attach(index, hx, block("stirling-generator"));
+        // Stirling engines already cost crystal thorium. Its first producer must stand alone.
+        attachChain(index, Blocks.thoriumReactor, block("emagnetic-concentrator"),
+            block("spc-thorium-reactor"), block("paradox-reactor"));
 
         attach(index, hx, block("infinite-heat-exchanger"));
         attach(index, hx, block("infinite-heat-releaser"));
@@ -69,20 +74,17 @@ public final class DetunedTechTree {
         attach(index, pw, block("phonon-transmitter"));
 
         attach(index, Blocks.thermalGenerator, block("thermal-steamgenerator"));
-        attach(index, Blocks.thermalGenerator, block("solar-collector"));
+        TechTree.TechNode solar = attach(index, Blocks.thermalGenerator, block("solar-collector"));
         attach(index, Blocks.combustionGenerator, block("current-generator"));
-        attach(index, Blocks.thoriumReactor, block("spc-thorium-reactor"));
-        attach(index, Blocks.impactReactor, block("paradox-reactor"));
-        attach(index, Blocks.liquidTank, block("highpress-tank"));
-        attach(index, Blocks.liquidTank, block("copper-junction"));
-        attach(index, Blocks.liquidTank, block("steam-router"));
+        attach(index, solar, block("highpress-tank"));
+        attach(index, solar, block("copper-junction"));
+        attach(index, solar, block("steam-router"));
 
         // === Crafting, Metallurgy & Drilling (6) ===
         attachChain(index, Blocks.phaseWeaver,
             block("atomic-transmutator"),
-            block("resonance-transmutation-chamber"),
-            block("doralian-melter"));
-        attach(index, Blocks.surgeSmelter, block("phase-quench-smelter"));
+            block("doralian-melter"), block("phase-quench-smelter"));
+        attach(index, block("atomic-transmutator"), block("resonance-transmutation-chamber"));
         attachChain(index, Blocks.laserDrill,
             block("radioactive-bore"),
             block("mantle-drill"));
@@ -96,13 +98,12 @@ public final class DetunedTechTree {
         TechTree.TechNode entVault = attach(index, opSynth, block("entangle-vault"));
         attach(index, entVault, block("entangle-anchor"));
 
-        attachChain(index, Blocks.massDriver,
+        attachChain(index, block("operator-synthesizer"),
             block("warp-gate"),
             block("heavy-warp-gate"));
 
         // === Defense, Effect & Turrets (16) ===
-        attach(index, Blocks.copperWall, block("lead-wall"));
-        attachChain(index, Blocks.plastaniumWallLarge,
+        attachChain(index, Blocks.copperWall, block("lead-wall"),
             block("plastanium-wall-huge"),
             block("crystal-thorium-wall"),
             block("neat-crystal-thorium-wall"),
@@ -116,7 +117,7 @@ public final class DetunedTechTree {
         attachChain(index, Blocks.ripple,
             block("peregrine"),
             block("meridian"));
-        attachChain(index, Blocks.spectre,
+        attachChain(index, block("annealing"),
             block("starweave"),
             block("sundial"),
             block("wasteland"),
@@ -142,8 +143,8 @@ public final class DetunedTechTree {
         attach(index, momentum, unit("frontier"));
 
         TechTree.TechNode glint = attach(index, UnitTypes.flare, unit("glint"));
-        attach(index, glint, unit("skim"));
-        attach(index, glint, unit("equinox"));
+        TechTree.TechNode skim = attach(index, glint, unit("skim"));
+        attach(index, skim, unit("equinox"));
 
         attach(index, UnitTypes.mega, unit("prelude"));
         attachChain(index, UnitTypes.mono,
@@ -209,18 +210,30 @@ public final class DetunedTechTree {
         if (child == null) return parent;
         if (index.containsKey(child)) return index.get(child);
         if (parent == null) return null;
-        ItemStack[] reqs = child.researchRequirements();
-        if (reqs == null) reqs = ItemStack.empty;
-
-        // Every first Mod node attached directly under a vanilla node requires landing on Broken Moon Islands.
-        Seq<Objectives.Objective> objectives = null;
-        boolean parentIsVanilla = parent.content != null && parent.content.name != null
-            && !parent.content.name.startsWith(DetunedStringMod.MOD_NAME + "-");
-        if (parentIsVanilla && !(child instanceof SectorPreset) && DetunedSectors.brokenMoonIslands != null) {
-            objectives = Seq.with(new Objectives.OnSector(DetunedSectors.brokenMoonIslands));
+        Objectives.Objective reward = child instanceof Block ? MoonTarget.forContent(child) : null;
+        if (child == block("current-generator")) reward = new MoonTarget.EventReward(child, "land");
+        if (child == unit("frontier")) reward = new MoonTarget.EventReward(child, "carrier");
+        if (reward != null) {
+            var node = attachRaw(index, parent, child, ItemStack.empty, null, false);
+            // TechNode infers item dependencies from the recipe. These are free blueprints.
+            node.objectives.clear();
+            node.objectives.add(reward);
+            return node;
         }
 
-        return attachRaw(index, parent, child, reqs, objectives, false);
+        var node = attachRaw(index, parent, child, child.researchRequirements(), null, false);
+        if (child == block("unlimited-assembler")) {
+            node.objectives.add(new Objectives.Research(unit("frontier")));
+        } else if (!parent.content.name.startsWith(DetunedStringMod.MOD_NAME + "-")) {
+            // Items and mobile cores stay available after the first landing. Ordinary units
+            // require the captured factory, even when their parent is a vanilla unit.
+            boolean factory = child instanceof UnitType && parent.content instanceof UnitType;
+            Block entry = block(factory ? "spcific-reconstructor" : "current-generator");
+            if (!node.objectives.contains(o -> o instanceof Objectives.Research r && r.content == entry)) {
+                node.objectives.add(new Objectives.Research(entry));
+            }
+        }
+        return node;
     }
 
     private static TechTree.TechNode attachRaw(ObjectMap<UnlockableContent, TechTree.TechNode> index,
@@ -250,7 +263,7 @@ public final class DetunedTechTree {
         return Vars.content.liquid(DetunedStringMod.name(name));
     }
 
-    private static UnlockableContent block(String name) {
+    private static Block block(String name) {
         return Vars.content.block(DetunedStringMod.name(name));
     }
 
