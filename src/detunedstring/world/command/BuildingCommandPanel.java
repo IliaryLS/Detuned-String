@@ -14,6 +14,8 @@ import arc.util.Log;
 import arc.util.Reflect;
 import detunedstring.DetunedStringMod;
 import detunedstring.ai.McvDeployCommand;
+import detunedstring.ui.FleetDialog;
+import detunedstring.world.campaign.FleetPlans;
 import detunedstring.world.mcv.McvSystem;
 import detunedstring.world.blocks.payloads.WarpGateBlock;
 import detunedstring.world.blocks.payloads.WarpGateBlock.WarpGateBuild;
@@ -40,7 +42,7 @@ final class BuildingCommandPanel extends Table {
     private static boolean unavailable;
 
     private final Table units;
-    private boolean groundOrder;
+    private boolean groundOrder, dispatch;
     private final Seq<Building> selection = new Seq<>();
     private final Seq<Building> next = new Seq<>();
 
@@ -88,11 +90,19 @@ final class BuildingCommandPanel extends Table {
         // Keep the native "No units" placeholder only for a completely empty selection.
         boolean showUnits = next.isEmpty() || input.selectedUnits.any();
         boolean canBatch = next.contains(b -> b instanceof WarpGateBuild gate && gate.ground);
-        if (selection.equals(next) && showUnits == (units.parent == this) && groundOrder == canBatch) return;
+        boolean canDispatch = input.selectedUnits.any() && FleetPlans.currentBase() != null
+            && input.selectedUnits.contains(u -> FleetPlans.eligible(u, Vars.player.team()));
+        if (selection.equals(next) && showUnits == (units.parent == this) && groundOrder == canBatch
+            && dispatch == canDispatch) return;
         groundOrder = canBatch;
+        dispatch = canDispatch;
         selection.set(next);
         clearChildren();
         if (showUnits) add(units).grow().row();
+        if (dispatch) {
+            button("@detuned-string.fleet.dispatch", Icon.planet, Styles.flatt, FleetDialog::dispatch)
+                .name("detuned-string-dispatch").height(48f).growX().row();
+        }
         if (selection.isEmpty()) return;
         if (showUnits) image().color(Pal.gray).height(3f).growX().pad(7f).row();
         table(this::buildRow).growX().left();

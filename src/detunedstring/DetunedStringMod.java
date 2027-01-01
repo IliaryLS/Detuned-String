@@ -28,6 +28,7 @@ import detunedstring.type.SonarWeapon;
 import detunedstring.type.StealthAircraftType;
 import detunedstring.type.SubmarineUnitType;
 import detunedstring.type.WarpDamageStatus;
+import detunedstring.ui.FleetDialog;
 import detunedstring.world.blocks.defense.PeregrineTurretBlock;
 import detunedstring.world.blocks.entangle.EntangleAnchorBlock;
 import detunedstring.world.blocks.entangle.EntangleNetwork;
@@ -78,6 +79,7 @@ public class DetunedStringMod extends Mod {
             }
             if (!Vars.headless && Vars.ui != null && Vars.ui.hudfrag != null) {
                 McvDeployCommand.loadIcons();
+                FleetDialog.install();
                 DetunedBlockOrder.install(Vars.ui.hudfrag.blockfrag);
             }
         });

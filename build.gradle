@@ -261,6 +261,15 @@ tasks.register('testCampaignSectors', JavaExec) {
     args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
 }
 
+tasks.register('testFleetPlans', JavaExec) {
+    dependsOn tasks.named('jar'), tasks.named('compileTestJava')
+    group = 'verification'
+    description = 'Checks Chorda fleet membership, splitting and surface routes with live units'
+    classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
+    mainClass = 'detunedstring.FleetPlanTest'
+    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
+}
+
 tasks.register('testHeatOverheat', JavaExec) {
     dependsOn tasks.named('jar'), tasks.named('compileTestJava')
     group = 'verification'
@@ -309,6 +318,7 @@ tasks.register('testEmbrittlement', JavaExec) {
 }
 
 tasks.register('checkMod') {
+    dependsOn 'testFleetPlans'
     dependsOn 'testEmbrittlement'
     dependsOn 'testWater'
     group = 'verification'
@@ -372,6 +382,13 @@ if (project.hasProperty('mindustryClientJar')) {
         }
     }
     def fullJar = tasks.named('jar')
+    registerUi('testFleetUi', 'fleet-ui', 'detunedstring.FleetUiTest',
+        'Exercises mixed RTS selection, fleet management and map picks without launching a core', [fullJar])
+    registerUi('testFleetUiEn', 'fleet-ui-en', 'detunedstring.FleetUiTest',
+        'Checks fleet planning in English at a smaller window size', [fullJar]).configure {
+        systemProperty 'user.language', 'en'
+        systemProperty 'user.country', 'US'
+    }
     registerUi('testSkyRingUi', 'sky-ring-ui', 'detunedstring.SkyRingUiTest',
         'Renders the broken Sky Ring and its two stellar shadows on Chorda', [fullJar])
     registerUi('testSkyRingHubUi', 'sky-ring-hub-ui', 'detunedstring.SkyRingHubUiTest',
