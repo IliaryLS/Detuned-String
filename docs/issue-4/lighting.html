@@ -44,8 +44,11 @@ img,video,.split{position:absolute;inset:0;width:100%;height:100%;user-select:no
 .controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 20px;margin-top:11px}
 .controls .selector{position:static;transform:none}
 video{object-fit:contain}
-.stage:has(#waves.wide:not([hidden])){aspect-ratio:1920/648}
-.stage:has(#waves.rain:not([hidden])){aspect-ratio:16/9}
+.stage:has(#waves:not([hidden])){
+ aspect-ratio:var(--ratio,2.4);
+ max-width:calc(max(250px,100dvh - 195px) * var(--ratio,2.4));
+ margin-inline:auto
+}
 @media(max-height:500px) and (orientation:landscape){
  main:has(#waves:not([hidden])){width:min(96%,max(415px,calc(160dvh - 190px)))}
  main:has(#waves.wide:not([hidden])){width:min(96%,calc(260dvh - 295px))}
@@ -170,7 +173,7 @@ footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color
       <button aria-pressed="false" data-video="wave-cruise.mp4">匀速 · 上旧下新</button>
       <button aria-pressed="false" data-video="wave-restart.mp4">停船再开 · 上旧下新</button>
       <button aria-pressed="false" data-video="wave-waters.mp4">左污染水 · 右克罗多</button>
-      <button aria-pressed="false" data-video="wave-brake.mp4">减速 · 上旧下新</button>
+      <button aria-pressed="false" data-video="wave-brake.mp4">早期减速 · 上旧下新</button>
       <button aria-pressed="false" data-video="wave-stop.mp4">停船余波 · 半速</button>
       <button aria-pressed="false" data-video="wave-salvo.mp4">炮击 · 半速</button>
       <button aria-pressed="false" data-video="footsteps.mp4">多足踩水 · 上旧下新</button>
@@ -257,10 +260,13 @@ iceOptions.querySelectorAll("button").forEach(button => button.onclick = () => {
   else if (mode === "outline") compare("ice-on", "ice-outline", "旧版描边", "装甲与翼灯", true);
   else compare("ice-on", "ice-off", "反射关", "反射开");
 });
+waves.addEventListener("loadedmetadata", () => {
+  if (waves.videoHeight) waves.closest(".stage").style.setProperty("--ratio", waves.videoWidth / waves.videoHeight);
+});
 waveOptions.querySelectorAll("button").forEach(button => button.onclick = () => {
   select(waveOptions, button);
   waves.classList.toggle("wide", ["wave-turn.mp4", "wave-waters.mp4"].includes(button.dataset.video));
-  waves.classList.toggle("rain", button.dataset.video === "wave-rain.mp4");
+
   if (waves.getAttribute("src") !== button.dataset.video) {
     waves.pause();
     waves.src = button.dataset.video;

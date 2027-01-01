@@ -6,6 +6,7 @@ import arc.backend.sdl.SdlApplication;
 import arc.backend.sdl.SdlConfig;
 import arc.files.Fi;
 import arc.graphics.Gl;
+import arc.graphics.Texture;
 import arc.graphics.g2d.Draw;
 import arc.graphics.gl.FrameBuffer;
 import arc.graphics.gl.Shader;
@@ -24,6 +25,7 @@ import mindustry.content.Fx;
 import mindustry.content.UnitTypes;
 import mindustry.content.Weathers;
 import mindustry.core.ContentLoader;
+import mindustry.core.GameState.State;
 import mindustry.entities.Damage;
 import mindustry.entities.Effect;
 import mindustry.entities.Puddles;
@@ -1126,11 +1128,18 @@ public class WaveUiTest extends ClientLauncher {
         wader.remove();
     }
 
-    private static final int presetFrames = 76;
+    private static final int presetFrames = 88;
     private static final String waterKey = "detuned-string-water-";
     private Table options;
     private float nativeTrail, drawnTrail;
     private int lightRain;
+    private FrameBuffer pausedHeight;
+    private Texture pausedSwell, exposureTexture;
+
+    private Texture exposure() {
+        Object exposure = Reflect.get(waves, "exposure");
+        return Reflect.get(exposure, "texture");
+    }
 
     // Change the actual preset controls with both a moving ship and active
     // rain. A postDraw check alone would always see the restored trail width.
@@ -1156,28 +1165,41 @@ public class WaveUiTest extends ClientLauncher {
         }
         ship.rotation = 0f;
         ship.vel.set(ship.speed(), 0f);
-        if (tick == 12 || tick == presetFrames - 1) {
+        if (tick == 12 || tick == 75 || tick == presetFrames - 1) {
             check(nativeTrail > 0f && drawnTrail == 0f && ship.type.trailScl == nativeTrail, "balanced trail suppression");
-            check(splashSuppressed && Reflect.get(waves, "swell") != null, "missing balanced weather or swell");
+            FrameBuffer swell = Reflect.get(waves, "swell");
+            check(splashSuppressed && swell != null && (boolean)Reflect.get(waves, "swellReady"),
+                "missing balanced weather or swell");
+            exposureTexture = exposure();
+            check(exposureTexture != null && exposureTexture.getTextureObjectHandle() != 0, "missing sea exposure");
             if (tick == 12) {
                 options.find(waterKey + "off").fireClick();
                 wade(6);
+            } else if (tick == 75) {
+                pausedHeight = Reflect.get(waves, "current");
+                pausedSwell = swell.getTexture();
+                state.set(State.paused);
             } else {
+                check(swell.getTexture() != pausedSwell && swell.getTexture().getTextureObjectHandle() != 0,
+                    "balanced did not recreate the slope texture");
                 Weathers.rain.remove();
                 Core.settings.put("showweather", showWeather);
                 renderer.drawWeather = drawWeather;
                 renderer.weatherAlpha = weatherAlpha;
-                System.out.printf("[PASS] Vanilla step, trail and rain restored. Light rain peak=%d, zero slider silent%n", lightRain);
+                System.out.printf("[PASS] Vanilla step, trail and rain restored. Light rain peak=%d, zero slider silent. " +
+                    "Paused light switch freed slope texture and balanced recreated it%n", lightRain);
             }
         }
         if (tick == 16) {
             check(drawnTrail == nativeTrail && !splashSuppressed && ringAt(6, Fx.ripple), "missing stock water visuals");
             check(Reflect.get(waves, "input") == null && Reflect.get(waves, "swell") == null, "vanilla retained wave fields");
+            check(exposure() == null && exposureTexture.getTextureObjectHandle() == 0, "vanilla retained sea exposure");
             options.find(waterKey + "light").fireClick();
         }
         if (tick >= 20 && tick <= 66) {
             check(drawnTrail == 0f && splashSuppressed && !ringAt(6, Fx.ripple), "light mode left stock water visuals");
             check(Reflect.get(waves, "swell") == null, "light mode allocated extra slope field");
+            check(exposure() == null, "light mode allocated sea exposure");
             read("input");
             int hull = 0, rain = 0;
             for (int i = 0; i < pixels.limit(); i += 4) {
@@ -1194,7 +1216,102 @@ public class WaveUiTest extends ClientLauncher {
             }
             if (tick == 66) options.find(waterKey + "balanced").fireClick();
         }
+        // Direct switch without the vanilla preset's full reset. The paused
+        // wave height must survive even though the slope texture is released.
+        if (tick == 76) {
+            check(state.isPaused() && pausedHeight != null && pausedSwell.getTextureObjectHandle() != 0,
+                "missing paused balanced field");
+            options.find(waterKey + "light").fireClick();
+        }
+        if (tick == 77) {
+            check(state.isPaused() && Reflect.get(waves, "current") == pausedHeight, "light reset paused height field");
+            check(Reflect.get(waves, "swell") == null && !(boolean)Reflect.get(waves, "swellReady")
+                && pausedSwell.getTextureObjectHandle() == 0, "paused light mode retained the slope texture");
+            check(exposure() == null && exposureTexture.getTextureObjectHandle() == 0, "paused light retained sea exposure");
+            options.find(waterKey + "balanced").fireClick();
+        }
+        if (tick == 78) state.set(State.playing);
         drawnTrail = -1f;
+    }
+
+    private static final int surfFrames = 90;
+    private byte[] sea, sand, seaOff, sandOff, seaOn;
+    private boolean sampleSurf, withShip;
+    private float frozenTime;
+
+    // Read the rendered surface before units and the pause overlay. The thin
+    // sand stripe at x=68 is the same control used in the shore reflection test.
+    private byte[] surfacePatch(float x, int width) {
+        Draw.flush();
+        Vec2 p = Core.camera.project(x, cy);
+        return ScreenUtils.getFrameBufferPixels((int)p.x - width / 2, (int)p.y - 120, width, 240, false);
+    }
+
+    private void surf(int tick) {
+        if (tick == 0) {
+            map(false, true);
+            Core.camera.position.set(cx, cy);
+            options.<Slider>find(waterKey + "ocean").setValue(0f);
+            options.<Slider>find(waterKey + "breakers").setValue(0f);
+            Events.run(EventType.Trigger.draw, () -> {
+                if (!sampleSurf) return;
+                float z = Draw.z();
+                Draw.draw(Layer.debris - 0.6f, () -> {
+                    sea = withShip ? surfacePatch(ship.x, 360) : surfacePatch(cx - 11 * tilesize, 160);
+                    sand = surfacePatch(cx + 4 * tilesize, 12);
+                });
+                Draw.z(z);
+            });
+        }
+        if (tick == 18) {
+            withShip = true;
+            ship = spawn(UnitTypes.sei, -11);
+        }
+        if (withShip) {
+            ship.rotation = 0f;
+            ship.vel.set(ship.speed(), 0f);
+        }
+        boolean spray = tick >= 82;
+        int t = tick - (spray ? 82 : withShip ? 74 : 10);
+        if (t < 0) return;
+        String key = spray ? "spray" : withShip ? "breakers" : "ocean";
+        Slider control = options.find(waterKey + key);
+        if (t == 0) {
+            if (spray) control.setValue(0f);
+            sampleSurf = true;
+            frozenTime = Time.time;
+            state.set(State.paused);
+            return;
+        }
+        check(state.isPaused() && Time.time == frozenTime, key + " advanced during comparison");
+        if (t == 1) {
+            seaOff = sea;
+            sandOff = sand;
+            control.setValue(100f);
+        } else if (t == 3) {
+            seaOn = sea;
+            int changed = 0;
+            for (int i = 0; i < sea.length; i += 4) {
+                for (int c = i; c < i + 3; c++) {
+                    if (Math.abs((sea[c] & 255) - (seaOff[c] & 255)) < 2) continue;
+                    changed++;
+                    break;
+                }
+            }
+            System.out.printf("[SURF] %s 0/100: %d of %d pixels changed, sand unchanged=%s%n",
+                key, changed, sea.length / 4, Arrays.equals(sandOff, sand));
+            check(changed >= (withShip ? 32 : 384), key + " did not visibly change water");
+            check(Arrays.equals(sandOff, sand), key + " affected dry sand");
+            if (!withShip) check(Reflect.get(waves, "current") == null, "open sea allocated a wave solver");
+        } else if (t == 6) {
+            check(Arrays.equals(seaOn, sea), key + " drifted while paused");
+            control.setValue(0f);
+        } else if (t == 7) {
+            check(Arrays.equals(seaOff, sea), key + " did not return to baseline");
+            sampleSurf = false;
+            if (spray) options.find(waterKey + "balanced").fireClick();
+            state.set(State.playing);
+        }
     }
 
     // Real floor effects, a puddle on sand and matching controls on dry sand.
@@ -1557,7 +1674,9 @@ public class WaveUiTest extends ClientLauncher {
                 verify();
             }
             int pressure = extra - scenes.length * 40;
-            if (pressure >= 599 + presetFrames) salvo(pressure - 599 - presetFrames);
+            int surface = pressure - 599 - presetFrames;
+            if (surface >= surfFrames) salvo(surface - surfFrames);
+            else if (surface >= 0) surf(surface);
             else if (pressure >= 599) presets(pressure - 599);
             else if (pressure >= 594) surfaceRings(pressure - 594);
             else if (pressure >= 487) fallbackSteps(pressure - 487);

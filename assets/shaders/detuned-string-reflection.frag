@@ -184,7 +184,8 @@ void reflectSurface(){
     float phase = u_time * 0.047 * u_motion;
     float y = floor(v_point.y * 0.8);
     float wave = sin(y * 0.82 + phase) + 0.55 * sin(y * 2.11 - phase * 1.13 + v_point.x * 0.028);
-    vec4 field = waveField(v_point.xy, vec3(0.0));
+    float wash;
+    vec4 field = waveField(v_point.xy, vec3(0.0), wash);
     vec2 tilt = (field.xy + vec2(1.18, 0.54) * v_surge) * wet;
     // The projected eye is fixed in map space. Facets grazing the eye catch
     // light. Fast changes of normal break up the image at a moving crest.
@@ -193,7 +194,7 @@ void reflectSurface(){
     float fresnel = grazing * grazing * grazing * grazing * grazing;
     float rough = smoothstep(0.055, 1.10, length(tilt) + 7.0 * field.w * wet);
     float broken = smoothstep(0.012, 0.114, field.w * wet);
-    float visibility = 1.0 + rough * (1.65 * fresnel - 0.34) - 0.22 * broken;
+    float visibility = 1.0 + rough * (1.65 * fresnel - 0.34) - 0.22 * broken - 0.70 * wash;
     if(u_pass == 2 || u_pass == 4){
         vec2 drift = vec2(0.20 * swell + 0.06 * wave * u_motion, 0.0) * wet
             + vec2(1.34, 1.76) * tilt;

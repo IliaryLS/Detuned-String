@@ -15,6 +15,19 @@
 
 ## 设置 → 光影
 
+[顶部四档](../docs/issue-4/lighting-presets.png)随时可切换。
+
+- **[原生](../docs/issue-4/lighting-vanilla.png)** 停用整套光影，恢复游戏的投影、尾迹、水圈和雨点。
+- **轻量** 保留近船波纹和白沫，省去长涌浪、远处的色散波和桨流扰动。
+- **均衡** 默认。两舷的斜浪和船尾的横浪持续传播。
+- **精细** 加强浪形、白沫和风雨。
+
+展开[航迹与水面](../docs/issue-4/lighting-custom.png)，可调整舰体兴波、尾波扩散、波浪色散、白沫、尾流扰动、波面受光、雨滴、风浪、长涌浪、破浪和舰首飞沫。范围为 0% 至 150%。手调后显示「自定义」，恢复默认回到均衡。
+
+### 倒影与投影
+
+切换档位会保留下列设置。
+
 - **水面反射**显示临水建筑和单位的倒影。单位倒影落在正下方，与本体同向。边缘略柔，随波起伏。船身遮住倒影。
 - **冰面反射**覆盖冰、红冰和冰雪。机身边缘清晰，冰面保持静止。
 - **倒影随光照变化**默认关闭。开启原版照明并勾选此项后，水面和冰面的倒影在暗处变淡，靠近[灯光](../docs/issue-4/light-unit.png)时变清晰。侧影和影长不变。
@@ -26,9 +39,11 @@
 
 ## 水面交互
 
+开阔海面有长涌浪，浅滩和岸边逐渐平静。船头劈水时会[溅起飞沫](../docs/issue-4/bow-spray.png)。浪尖翻白的强度由「破浪」控制，炮弹落水、飞机坠海和舰船沉没也会起浪。
+
 开启原版水面动画后，舰船[匀速航行](../docs/issue-4/wave-cruise.mp4)时，浪峰持续向两舷传开。[转弯](../docs/issue-4/wave-turn.mp4)时，旧浪继续前进，浅白色泡沫沿船尾经过的弯道渐渐散开。可对比[污染深水和克罗多海水](../docs/issue-4/wave-waters.mp4)。
 
-[减速](../docs/issue-4/wave-brake.mp4)时，新激起的浪逐渐变弱。[停船](../docs/issue-4/wave-stop.mp4)后，舰首波继续向前，两侧尾波向外传。[再次起步](../docs/issue-4/wave-restart.mp4)时，旧白沫在原处淡去。波纹遇岸折返，液体越黏，传播越慢、消退越快。
+减速时，新激起的浪逐渐变弱。停船后，舰首波继续向前，两侧尾波向外传。[再次起步](../docs/issue-4/wave-restart.mp4)时，旧白沫在原处淡去。波纹遇岸折返，液体越黏，传播越慢、消退越快。
 
 [阵雨](../docs/issue-4/wave-rain.mp4)落在水面，细波穿过倒影，雨停后渐渐消退。风暴中，细浪随风向变化。需开启原版天气和水面动画。
 
@@ -60,6 +75,6 @@
 .\gradlew.bat testLightingUi testLightingBoth testWaveUi testWreckUi testLightingPeers "-PmindustryClientJar=D:/Games/Mindustry.jar"
 ```
 
-`testWaveUi` 检查航行中的波峰、停船余波、起步白沫、雨点、风向、涉水、岸边回波、黏度和炮击。`testWreckUi` 检查坠海前的整机倒影和触水后的碎片。`testLightingUi` 检查环境光、单位照明、机腹涂装、建筑轮廓和双日投影。`testLightingBoth` 检查与本体同装时的设置和画面。`testLightingPeers` 检查加入原版主机后的停火指令、伤害和沉没同步。
+`testWaveUi` 检查长涌浪、破浪、舰首飞沫、停船余波、起步白沫、雨点、风向、涉水、岸边回波、黏度和炮击。`testWreckUi` 检查坠海前的整机倒影和触水后的碎片。`testLightingUi` 检查环境光、单位照明、机腹涂装、建筑轮廓和双日投影。`testLightingBoth` 检查与本体同装时的设置和画面。`testLightingPeers` 检查加入原版主机后的停火指令、伤害和沉没同步。
 
 [桌面实测与性能记录](../docs/issue-4/README.md#复测)列出了 v160.8 的测试结果。尚未在 Android 真机上验证。

@@ -1336,7 +1336,10 @@ public class WaterUiTest extends ClientLauncher {
                     Table menu = Reflect.get(ui.settings, "menu");
                     click(menu.find(e -> e instanceof TextButton b && b.getText().toString().equals("光影")));
                 }
-                case 52 -> click(options.find(water + "light"));
+                case 52 -> {
+                    shot("lighting");
+                    click(options.find(water + "light"));
+                }
                 case 53 -> {
                     for (var name : new String[]{"spread", "dispersion", "turbulence"}) {
                         check(Core.settings.getInt(water + name) == 0, "light preset " + name);
@@ -1350,7 +1353,6 @@ public class WaterUiTest extends ClientLauncher {
                 case 57 -> {
                     check(Core.settings.getBool(water + "enabled") && Core.settings.getInt(water + "spread") == 100,
                         "balanced preset");
-                    shot("lighting");
                     click(toggle);
                 }
                 case 58 -> {

@@ -799,6 +799,9 @@ public class LightingUiTest extends ClientLauncher {
                 case 378 -> enableCell();
                 case 379 -> {
                     checkPaint(false);
+                    // Isolate the sinking impulse. An open sea keeps moving
+                    // after it dissipates; WaveUiTest covers that surface.
+                    options.<Slider>find(water + "ocean").setValue(0f);
                     probe.remove();
                     Core.settings.put("animatedwater", true);
                     state.set(State.playing);
@@ -810,6 +813,7 @@ public class LightingUiTest extends ClientLauncher {
                     probe.type.drawCell = true;
                 }
                 case 661 -> {
+                    options.<Slider>find(water + "ocean").setValue(100f);
                     probe.type.wobble = originalWobble;
                     restoreProbe();
                     probe.remove();
@@ -967,13 +971,17 @@ public class LightingUiTest extends ClientLauncher {
                 }
                 case 797 -> {
                     check(!Core.settings.getBool(water + "enabled"), "vanilla preset");
+                    TextButton nativeButton = options.find(water + "off");
+                    Label mode = options.find(water + "mode");
+                    check(nativeButton.isChecked() && nativeButton.getText().toString().equals("原生")
+                        && mode.getText().toString().equals("原生"), "native preset label");
                     shot("lighting-vanilla");
                     options.getChildren().peek().fireClick(); // native Reset to Defaults
                 }
                 case 801 -> {
                     Button balanced = options.find(water + "balanced");
                     check(Core.settings.getBool(water + "enabled") && balanced.isChecked(), "reset to balanced");
-                    for (String key : new String[]{"hull", "spread", "dispersion", "foam", "turbulence", "lighting", "rain", "wind"}) {
+                    for (String key : new String[]{"hull", "spread", "dispersion", "foam", "turbulence", "lighting", "rain", "wind", "ocean", "breakers", "spray"}) {
                         Slider s = options.find(water + key);
                         check(s.getValue() == 100f && Core.settings.getInt(water + key) == 100, "reset " + key);
                     }

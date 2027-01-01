@@ -41,6 +41,7 @@ void main(){
         float arg = 6.2831853 * (4.0 * v_wake.g * dot(v_uv, n) + v_wake.b);
         vec2 tilt = n * cos(arg);
         float side = v_water.b * 3.0 - 1.0;
+        float lip = 0.0;
         if(side > 1.5){
             // Small, shearing eddies under the propeller wash.
             vec2 crossFlow = vec2(-n.y, n.x);
@@ -54,9 +55,10 @@ void main(){
             float d = dot(v_uv, outward) - 0.15;
             float flank = d * 9.0 * (1.0 - smoothstep(0.0, 0.37, abs(d)));
             tilt = tilt * (1.0 - smoothstep(0.04, 0.65, d)) - outward * flank;
+            lip = (1.0 - smoothstep(0.0, 0.15, abs(d))) * (0.52 + 0.32 * sin(arg));
         }
-        tilt *= v_wake.r * edge * edge;
-        gl_FragColor = max(vec4(tilt.x, -tilt.x, tilt.y, -tilt.y), vec4(0.0));
+        float envelope = v_wake.r * edge * edge;
+        gl_FragColor = (max(vec4(tilt.x, -tilt.x, tilt.y, -tilt.y), vec4(0.0)) + lip) * envelope;
         return;
     }
     if(u_mode == 3){

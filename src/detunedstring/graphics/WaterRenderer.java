@@ -11,6 +11,7 @@ import arc.graphics.g2d.Lines;
 import arc.graphics.g2d.TextureRegion;
 import arc.graphics.gl.Shader;
 import arc.math.Mathf;
+import arc.math.Rand;
 import arc.math.geom.Rect;
 import arc.math.geom.Vec2;
 import arc.struct.IntMap;
@@ -39,6 +40,7 @@ public final class WaterRenderer {
     private final Boolf<Unit> submerged;
     private final Boolf2<Unit, Team> concealed;
     private final Color tint = new Color();
+    private final Rand drops = new Rand(0L);
     private Shader wake;
     private final Sunlight sunlight;
     private WaterReflection reflection;
@@ -276,6 +278,8 @@ public final class WaterRenderer {
             if (t.seen != pass || t.unit != Groups.unit.getByID(t.unit.id)) it.remove();
             else if (t.dived || wake == null) t.draw();
             else {
+                if (t.samples > 0 && now - t.births[t.cursor] < 13f && WaterSettings.spray() > 0f
+                    && Fx.hitLiquid.shouldCreate()) t.spray();
                 if (t.moving > 0f) sailing = true;
                 aerated |= t.hasFoam();
             }
@@ -490,6 +494,44 @@ public final class WaterRenderer {
                     surface.foam(Mathf.lerp(xs[i], xs[j], f), Mathf.lerp(ys[i], ys[j], f), radius);
                 }
             }
+        }
+
+        // A few native liquid-coloured droplets peel from the same bow
+        // profile as the pressure field. Use the launch pose, even on a
+        // hard turn. No effect entities, global RNG, or new ripples on landing.
+        void spray() {
+            float gain = WaterSettings.spray();
+            float z = Draw.z();
+            Draw.z(Layer.debris - 0.64f);
+            for (int k = 0; k < samples; k++) {
+                int i = (cursor - k + count) % count;
+                float age = now - births[i];
+                if (age >= 13f) break;
+                float speed = strengths[i];
+                if (speed < 0.28f) continue;
+                float c = Mathf.cosDeg(headings[i]), s = Mathf.sinDeg(headings[i]);
+                drops.setSeed(((long)unit.id << 32) ^ Float.floatToIntBits(births[i]));
+                for (int side : Mathf.signs) {
+                    int n = Mathf.clamp(Mathf.ceil(halfBeam / 5f), 1, 4);
+                    for (int j = 0; j < n; j++) {
+                        float t = age / drops.random(8f, 13f);
+                        float y = (j + drops.nextFloat()) * 0.30f / n;
+                        float f = (0.88f - y) * length + age * speed * drops.random(0.34f, 0.82f);
+                        float w = side * (halfBeam * 1.50f * Mathf.sqrt(y + 0.021f) + age * speed * drops.random(0.28f, 0.72f));
+                        float size = drops.random(0.62f, 1.30f) * Mathf.clamp(halfBeam / 13f, 0.60f, 1.12f);
+                        if (t >= 1f) continue;
+                        float arc = 4f * t * (1f - t);
+                        float x = xs[i] + c * f - s * w;
+                        float py = ys[i] + s * f + c * w + 1.6f * arc;
+                        if (!surface.clear(x, py, size)) continue;
+                        Draw.color(WaterProjection.color(world.tileWorld(x, py)), Color.white, 0.65f + 0.21f * arc);
+                        Draw.alpha(Mathf.clamp(0.66f * gain * speed * speed * arc));
+                        Draw.rect("circle", x, py, size * (1.55f - 0.55f * t), size * 0.78f, headings[i] + side * 48f);
+                    }
+                }
+            }
+            Draw.color();
+            Draw.z(z);
         }
 
         void breakers() {

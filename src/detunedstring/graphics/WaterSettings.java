@@ -12,17 +12,18 @@ import mindustry.ui.dialogs.SettingsMenuDialog.SettingsTable;
 import mindustry.ui.dialogs.SettingsMenuDialog.SettingsTable.Setting;
 import mindustry.ui.dialogs.SettingsMenuDialog.SettingsTable.SliderSetting;
 
-/** Presets edit the same eight values as the native sliders. No saved preset can go stale. */
+/** Presets edit the same values as the native sliders. No saved preset can go stale. */
 final class WaterSettings {
     private static final String prefix = "detuned-string-water-";
     private static final String master = prefix + "enabled";
     private static final String[] names = {"off", "light", "balanced", "fine", "custom"};
     private static final String[] keys = {prefix + "hull", prefix + "spread", prefix + "dispersion", prefix + "foam",
-        prefix + "turbulence", prefix + "lighting", prefix + "rain", prefix + "wind"};
+        prefix + "turbulence", prefix + "lighting", prefix + "rain", prefix + "wind",
+        prefix + "ocean", prefix + "breakers", prefix + "spray"};
     private static final int[][] presets = {
-        {75, 0, 0, 60, 0, 70, 60, 60},
-        {100, 100, 100, 100, 100, 100, 100, 100},
-        {115, 125, 125, 115, 120, 115, 115, 115}
+        {75, 0, 0, 60, 0, 70, 60, 60, 0, 65, 40},
+        {100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100},
+        {115, 125, 125, 115, 120, 115, 115, 115, 125, 120, 115}
     };
 
     static boolean enabled() { return Core.settings.getBool(master, true); }
@@ -34,6 +35,9 @@ final class WaterSettings {
     static float lighting() { return factor(5); }
     static float rain() { return factor(6); }
     static float wind() { return factor(7); }
+    static float ocean() { return factor(8); }
+    static float breakers() { return factor(9); }
+    static float spray() { return factor(10); }
 
     private static float factor(int index) {
         return Mathf.clamp(Core.settings.getInt(keys[index], 100), 0, 150) / 100f;

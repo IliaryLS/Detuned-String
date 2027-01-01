@@ -33,6 +33,7 @@ final class WaterWaves {
     private final WaterProjection surface;
     private final WaterContacts contacts;
     private final WaterWeather weather;
+    private final WaterExposure exposure = new WaterExposure();
     private final Sunlight sun;
     final WaterPackets packets = new WaterPackets();
     private final Mat saved = new Mat();
@@ -44,6 +45,8 @@ final class WaterWaves {
     private Runnable ribbons;
     private FrameBuffer current, next, input, swell;
     private boolean swellReady, noSwell;
+    private int[] obstacles;
+    private int maskX, maskY, stride, rows;
     private float now;
     private int left, bottom, width, height, originX, originY, steps;
     private float last, until;
@@ -67,10 +70,12 @@ final class WaterWaves {
         return source.substring(0, main) + common() + "\nuniform vec3 u_incident;\nvec2 waveUV;\n" +
             source.substring(main).replace("void main()", "void drawLiquid()").replace("v_texCoords", "waveUV") +
             "\nvoid main(){\n" +
-            "    vec4 field = waveField(v_texCoords * u_resolution + u_campos, u_incident);\n" +
+            "    float foam;\n" +
+            "    vec4 field = waveField(v_texCoords * u_resolution + u_campos, u_incident, foam);\n" +
             "    waveUV = v_texCoords + field.xy / u_resolution;\n" +
             "    drawLiquid();\n" +
             "    gl_FragColor.rgb *= 1.0 + field.z;\n" +
+            "    gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0), foam);\n" +
             "}\n";
     }
 
@@ -144,6 +149,8 @@ final class WaterWaves {
     }
 
     void uniforms(Shader shader) {
+        exposure.uniforms(shader);
+        shader.setUniformf("u_surf", WaterSettings.ocean(), WaterSettings.breakers());
         shader.setUniformf("u_wind", weather.wind.x, weather.wind.y);
         boolean radiating = active && swellReady && swell != null;
         shader.setUniformf("u_radiating", radiating ? 1f : 0f);
@@ -171,6 +178,7 @@ final class WaterWaves {
     void clear() {
         restore();
         weather.clear();
+        exposure.clear();
         packets.clear();
         active = false;
         fresh = true;
@@ -184,9 +192,15 @@ final class WaterWaves {
         if (current != null) current.dispose();
         if (next != null) next.dispose();
         if (input != null) input.dispose();
+        current = next = input = null;
+        freeSwell();
+    }
+
+    private void freeSwell() {
         if (swell != null) swell.dispose();
+        swell = null;
         swellReady = false;
-        current = next = input = swell = null;
+        obstacles = null;
     }
 
     void dispose() {
@@ -224,14 +238,20 @@ final class WaterWaves {
         restore();
         boolean enabled = available();
         weather.update(enabled);
+        boolean swellSea = enabled && WaterSettings.ocean() > 0f;
+        if (swellSea) exposure.update(surface);
+        else exposure.clear();
         now = time;
-        if (!enabled || noSwell) packets.clear();
+        if (!enabled || noSwell || (WaterSettings.spread() == 0f && WaterSettings.turbulence() == 0f)) {
+            packets.clear();
+            freeSwell();
+        }
         // Keep the existing world-space field when the camera zoom changes
         // during pause. Do not consume any pending impulses before resuming.
         if (state.isPaused()) {
             active = enabled && !fresh && current != null && time < until;
             steps = 0;
-            if (active || !weather.wind.isZero()) queue();
+            if (active || swellSea || !weather.wind.isZero()) queue();
             return active;
         }
         if (sailing || hitCount > 0 || contacts.sources.size > 0 || contacts.steps.size > 0) until = time + 125f;
@@ -243,7 +263,7 @@ final class WaterWaves {
         if (!active) {
             fresh = true;
             hitCount = 0;
-            if (!weather.wind.isZero()) queue();
+            if (swellSea || !weather.wind.isZero()) queue();
             return false;
         }
         // Snap to whole tiles. Scrolling copies the overlapping world area,
@@ -285,7 +305,7 @@ final class WaterWaves {
     }
 
     private void render() {
-        // Wind alone only needs the surface shader, no simulation buffers.
+        // Wind and ocean swell need no simulation buffers.
         if (active && steps > 0) {
             originX = World.toTile(Core.camera.position.x) * tilesize - width * spacing / 2;
             originY = World.toTile(Core.camera.position.y) * tilesize - height * spacing / 2;
@@ -385,8 +405,19 @@ final class WaterWaves {
         disc(x, y, r, color);
     }
 
+    // A fleet has thousands of overlapping packets. Reuse the viscosity
+    // scan's summed-area table to test an entire footprint in four reads.
+    private boolean openWater(float x, float y, float r) {
+        if (obstacles == null || !packets.active()) return surface.clear(x, y, r);
+        int l = World.toTile(x - r) - maskX, b = World.toTile(y - r) - maskY;
+        int right = World.toTile(x + r) - maskX + 1, t = World.toTile(y + r) - maskY + 1;
+        if (l < 0 || b < 0 || right >= stride || t > rows) return surface.clear(x, y, r);
+        return obstacles[t * stride + right] - obstacles[t * stride + l] ==
+               obstacles[b * stride + right] - obstacles[b * stride + l];
+    }
+
     private void disc(float x, float y, float radius, float color) {
-        if (surface.clear(x, y, radius)) {
+        if (openWater(x, y, radius)) {
             patch(x, y, radius, color, x - radius, y - radius, x + radius, y + radius);
         } else {
             // Walk out from the centre. A disc wider than a one-tile
@@ -433,10 +464,29 @@ final class WaterWaves {
             int x0 = Math.max(0, World.toTile(originX)), y0 = Math.max(0, World.toTile(originY));
             int x1 = Math.min(world.width(), World.toTile(originX + width * spacing) + 1);
             int y1 = Math.min(world.height(), World.toTile(originY + height * spacing) + 1);
+            boolean buildMask = packets.active() && x1 > x0 && y1 > y0;
+            if (buildMask) {
+                maskX = x0;
+                maskY = y0;
+                stride = x1 - x0 + 1;
+                rows = y1 - y0;
+                int size = stride * (rows + 1);
+                if (obstacles == null || obstacles.length < size) obstacles = new int[size];
+                else java.util.Arrays.fill(obstacles, 0, stride, 0);
+            } else {
+                rows = 0;
+            }
             for (int y = y0; y < y1; y++) {
-                int start = x0, alpha = 0;
+                int start = x0, alpha = 0, blocked = 0;
+                int index = (y - y0 + 1) * stride;
+                if (buildMask) obstacles[index] = 0;
                 for (int x = x0; x <= x1; x++) {
                     int next = x == x1 ? 0 : medium(x, y);
+                    if (buildMask && x < x1) {
+                        if (next == 0) blocked++;
+                        index++;
+                        obstacles[index] = obstacles[index - stride] + blocked;
+                    }
                     if (next == alpha) continue;
                     if (alpha > 0) {
                         Draw.color(0f, 0f, 0f, alpha / 255f);
