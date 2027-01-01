@@ -61,7 +61,7 @@ final class WaterWeather {
         saved.clear();
     }
 
-    void update(boolean enabled) {
+    void update(boolean enabled, boolean simulateRain) {
         restore();
         if (Groups.weather.size() == 0 || !renderer.drawWeather || renderer.weatherAlpha <= 0.0001f
             || !Core.settings.getBool("showweather")) {
@@ -78,6 +78,7 @@ final class WaterWeather {
             clear();
             return;
         }
+        if (!simulateRain) drops.clear();
         wind.setZero();
         float time = Time.time;
         float start = Float.isNaN(previous) || time < previous ? time - 1f : Math.max(time - 5f, previous);
@@ -86,7 +87,7 @@ final class WaterWeather {
             float opacity = renderer.weatherAlpha * event.opacity * event.weather.opacityMultiplier;
             if (opacity <= 0f || event.intensity <= 0f) continue;
             if (event.weather instanceof RainWeather rain) {
-                if (!state.isPaused() && time > start && WaterSettings.rain() > 0f) {
+                if (simulateRain && !state.isPaused() && time > start && WaterSettings.rain() > 0f) {
                     rain(rain, event.intensity, opacity, start, time, WaterSettings.rain());
                 }
             } else if (event.weather instanceof ParticleWeather storm && storm.useWindVector && storm.force > 0f) {

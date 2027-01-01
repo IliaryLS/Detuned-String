@@ -1234,7 +1234,52 @@ public class WaveUiTest extends ClientLauncher {
         drawnTrail = -1f;
     }
 
-    private static final int surfFrames = 90;
+    private static final int surfFrames = 90, distantFrames = 28;
+    private float originalZoom, departure;
+    private int distantPasses;
+    private boolean checkDistant;
+
+    // At 0.5x a 1280px window exceeds the local solver's size limit.
+    // Check the installed floor shader, not just the setting or texture.
+    private void distantSwell(int t) {
+        if (t == 0) {
+            originalZoom = Core.settings.getFloat("minzoomingamemultiplier", 1f);
+            Core.settings.put("minzoomingamemultiplier", 3f);
+            options.find(waterKey + "fine").fireClick();
+            Events.run(EventType.Trigger.draw, () -> {
+                if (!checkDistant) return;
+                float z = Draw.z();
+                Draw.draw(Layer.floor - 0.02f, () -> {
+                    check(Core.camera.width > 1856f && Reflect.get(waves, "current") == null, "expected distant fallback");
+                    check(((CacheLayer.ShaderLayer)CacheLayer.water).shader != original && exposure() != null,
+                        "distant swell disappeared");
+                    distantPasses++;
+                });
+                Draw.z(z);
+            });
+        }
+        if (t == 2) {
+            renderer.setScale(0.5f);
+            renderer.camerascale = renderer.getScale();
+            checkDistant = true;
+        }
+        if (t == 6) departure = ship.x;
+        if (t >= 6 && t < 18) ship.vel.set(ship.speed(), 0f);
+        else ship.vel.setZero();
+        if (t == 18) check(ship.x - departure > 5f, "ship never moved in distant view");
+        if (t == 20) state.set(State.paused);
+        if (t == 22) state.set(State.playing);
+        if (t == distantFrames - 1) {
+            checkDistant = false;
+            check(distantPasses == t - 2, "distant floor frames");
+            Core.settings.put("minzoomingamemultiplier", originalZoom);
+            options.find(waterKey + "balanced").fireClick();
+            renderer.setScale(5f);
+            renderer.camerascale = renderer.getScale();
+            System.out.printf("[SURF] Distant swell stayed active for %d frames across sailing, stop and pause%n", distantPasses);
+        }
+    }
+
     private byte[] sea, sand, seaOff, sandOff, seaOn;
     private boolean sampleSurf, withShip;
     private float frozenTime;
@@ -1675,7 +1720,8 @@ public class WaveUiTest extends ClientLauncher {
             }
             int pressure = extra - scenes.length * 40;
             int surface = pressure - 599 - presetFrames;
-            if (surface >= surfFrames) salvo(surface - surfFrames);
+            if (surface >= surfFrames + distantFrames) salvo(surface - surfFrames - distantFrames);
+            else if (surface >= surfFrames) distantSwell(surface - surfFrames);
             else if (surface >= 0) surf(surface);
             else if (pressure >= 599) presets(pressure - 599);
             else if (pressure >= 594) surfaceRings(pressure - 594);

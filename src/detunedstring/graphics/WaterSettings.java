@@ -35,7 +35,8 @@ final class WaterSettings {
     static float lighting() { return factor(5); }
     static float rain() { return factor(6); }
     static float wind() { return factor(7); }
-    static float ocean() { return factor(8); }
+    // Keep ambient swell subtle relative to ship wakes, including in reflections.
+    static float ocean() { return factor(8) * 0.20f; }
     static float breakers() { return factor(9); }
     static float spray() { return factor(10); }
 
