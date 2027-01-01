@@ -179,6 +179,10 @@ final class WaterWaves {
         restore();
         weather.clear();
         exposure.clear();
+        clearSimulation();
+    }
+
+    private void clearSimulation() {
         packets.clear();
         active = false;
         fresh = true;
@@ -237,7 +241,12 @@ final class WaterWaves {
     boolean schedule(float time, boolean sailing) {
         restore();
         boolean enabled = available();
-        weather.update(enabled);
+        // Only the local height solver needs a padded, tile-aligned field.
+        // The open sea and wind still run when a distant wake falls back.
+        int w = Mathf.ceil((Core.camera.width + 192f) / (64f * spacing)) * 64;
+        int h = Mathf.ceil((Core.camera.height + 192f) / (64f * spacing)) * 64;
+        boolean fits = w <= 2048 && h <= 2048;
+        weather.update(enabled, fits);
         boolean swellSea = enabled && WaterSettings.ocean() > 0f;
         if (swellSea) exposure.update(surface);
         else exposure.clear();
@@ -249,10 +258,15 @@ final class WaterWaves {
         // Keep the existing world-space field when the camera zoom changes
         // during pause. Do not consume any pending impulses before resuming.
         if (state.isPaused()) {
-            active = enabled && !fresh && current != null && time < until;
+            active = enabled && fits && !fresh && current != null && time < until;
             steps = 0;
             if (active || swellSea || !weather.wind.isZero()) queue();
             return active;
+        }
+        if (!fits) {
+            clearSimulation();
+            if (swellSea || !weather.wind.isZero()) queue();
+            return false;
         }
         if (sailing || hitCount > 0 || contacts.sources.size > 0 || contacts.steps.size > 0) until = time + 125f;
         // Rain ripples are smaller and use their own queue. Never shorten
@@ -264,14 +278,6 @@ final class WaterWaves {
             fresh = true;
             hitCount = 0;
             if (swellSea || !weather.wind.isZero()) queue();
-            return false;
-        }
-        // Snap to whole tiles. Scrolling copies the overlapping world area,
-        // never a screen-space stretch. Keep a margin for off-camera sources.
-        int w = Mathf.ceil((Core.camera.width + 192f) / (64f * spacing)) * 64;
-        int h = Mathf.ceil((Core.camera.height + 192f) / (64f * spacing)) * 64;
-        if (w > 2048 || h > 2048) {
-            clear();
             return false;
         }
         if (current == null || w > width || h > height) {
