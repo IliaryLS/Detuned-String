@@ -689,7 +689,13 @@ public class NativeIntegrationTest {
         advancePlayer(p, 1);
         check(!p.dead() && p.unit().type == Vars.content.unit(mod + "cyano") && p.unit().spawnedByCore
             && p.unit().within(vessel, .01f) && vessel.isValid(), "marine core did not launch Cyano");
+        Unit support = p.unit();
+        check(support.collisionLayer() == mindustry.async.PhysicsProcess.layerUnderwater,
+            "mobile marine core launched Cyano on the surface");
         vessel.set(20 * Vars.tilesize + marine.offset, 10 * Vars.tilesize + marine.offset);
+        support.update();
+        check(support.isValid() && support.collisionLayer() != mindustry.async.PhysicsProcess.layerUnderwater,
+            "Cyano did not surface clear of the vessel");
         mcv.getMethod("deployMcv", Unit.class, int.class, int.class).invoke(null, vessel, 20, 10);
         check(own.cores().size == 1 && own.core().block == marine && !vessel.isAdded()
             && own.core().health == hp && own.core().items.get(Items.lead) == stock, "water core lost after SaveIO");

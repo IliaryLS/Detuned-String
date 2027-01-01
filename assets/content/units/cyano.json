@@ -61,13 +61,15 @@
     }
   ],
   "rotateToBuilding": false,
-  "type": "naval",
+  "template": "DetunedSubmarine",
+  "diveOnLaunch": true,
   "canBoost": false,
   "flyingLayer": 40.0,
   "buildSpeed": 0.75,
   "abilities": [
     {
-      "type": "MoveEffectAbility",
+      "type": "DetunedDiveAbility",
+      "display": false,
       "effect": "colorTrail",
       "y": -8.0,
       "interval": 12.0,
@@ -81,41 +83,6 @@
   "health": 220.0,
   "shownPlanets": [
     "serpulo"
-  ],
-  "parts": [
-    {
-      "type": "ShapePart",
-      "weaponIndex": 0,
-      "sides": 4,
-      "rotation": 45,
-      "x": 0,
-      "y": 6.75,
-      "radius": 1.95,
-      "color": "414953ff",
-      "mirror": false
-    },
-    {
-      "type": "ShapePart",
-      "weaponIndex": 0,
-      "sides": 4,
-      "rotation": 45,
-      "x": 0,
-      "y": 6.75,
-      "radius": 1.35,
-      "color": "8abcd1ff",
-      "mirror": false
-    },
-    {
-      "type": "ShapePart",
-      "weaponIndex": 0,
-      "sides": 4,
-      "rotation": 45,
-      "x": 0,
-      "y": 6.75,
-      "radius": 0.65,
-      "color": "dafffcff",
-      "mirror": false
-    }
   ],
   "hidden": true,
   "hideDetails": false

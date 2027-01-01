@@ -2,7 +2,7 @@
   "requiresWater": true,
   "size": "2",
   "unitType": "detuned-string-cyano",
-  "solid": false,
+  "solid": true,
   "buildVisibility": "sandboxOnly",
   "category": "effect",
   "databaseTag": "effect",

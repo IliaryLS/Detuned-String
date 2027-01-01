@@ -693,7 +693,10 @@ public class McvBehaviorTest {
         }
         assertTrue(!ship.isAdded() && team.core() != null && team.core().block == core
             && team.core().tileX() == 14 && team.core().tileY() == 10, "T13: failed to deploy at 2x2 centre");
-        assertTrue(!canDeploy(team, core, 14, 10, null), "T13: another ship can overwrite a non-solid core");
+        assertTrue(core.solid && !type.create(team).canPass(14, 10) && !canDeploy(team, core, 14, 10, null),
+            "T13: a ship can pass through or replace a deployed marine core");
+        assertTrue(!core.customShadow && core.displayShadow(team.core().tile) && type.shadowElevation > 0f,
+            "T13: marine core or MCV excluded from normal shadows");
         System.out.println("[PASS] Test 13: Marine core mapping, water movement, coastline, deep-water deployment");
     }
 

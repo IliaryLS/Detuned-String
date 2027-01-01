@@ -9,6 +9,7 @@ import arc.util.Time;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
 import detunedstring.graphics.WaterRippleTest;
+import mindustry.Vars;
 import mindustry.ai.UnitStance;
 import mindustry.ai.types.LogicAI;
 import mindustry.async.PhysicsProcess;
@@ -27,6 +28,8 @@ import mindustry.net.Net;
 import mindustry.type.UnitType;
 import mindustry.type.weapons.RepairBeamWeapon;
 import mindustry.world.Block;
+import mindustry.world.Tile;
+import mindustry.world.blocks.storage.CoreBlock;
 import mindustry.world.blocks.defense.Radar.RadarBuild;
 import mindustry.world.blocks.payloads.UnitPayload;
 import mindustry.world.blocks.units.Reconstructor.ReconstructorBuild;
@@ -68,6 +71,9 @@ public final class WaterBehaviorTest {
         if (args.length > 1) oldSave(new Fi(args[1]));
         deaths();
         surfacedWeapons();
+        coreLaunch(false);
+        coreLaunch(true);
+        coreLaunchSave();
         submarinePhysics();
         submarine();
         flight();
@@ -234,6 +240,99 @@ public final class WaterBehaviorTest {
         var bytes = new ByteArrayOutputStream();
         source.writeSync(Writes.get(new DataOutputStream(bytes)));
         mirror.readSync(Reads.get(new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()))));
+    }
+
+    private static void coreLaunch(boolean deep) {
+        reset();
+        var core = (CoreBlock)content.block(prefix + "core-marine");
+        for (int x = 18; x < 31; x++) for (int y = 26; y < 38; y++) {
+            world.tile(x, y).setFloor((deep ? Blocks.deepwater : Blocks.water).asFloor());
+        }
+        var tile = world.tile(22, 30);
+        tile.setBlock(core, own);
+        world.tile(25, 30).setBlock(core, own);
+        world.tile(20, 30).setBlock(Blocks.copperWall, own);
+        world.tile(21, 32).setFloor(Blocks.stone.asFloor());
+        check(core.solid && !UnitTypes.risso.create(own).canPass(22, 30)
+            && !type("cyanonorm").create(own).canPass(23, 31)
+            && !type("cyano").create(own).canPass(22, 31), "ordinary vessels crossed the foundation");
+        Player p = player(own);
+        p.add();
+        // Drive a local pilot. A remote player interpolates back to their last input snapshot.
+        var previous = Vars.player;
+        Vars.player = p;
+        try {
+            launchChecks(p, tile, deep);
+        } finally {
+            Vars.player = previous;
+        }
+    }
+
+    private static void launchChecks(Player p, Tile tile, boolean deep) {
+        CoreBlock.playerSpawn(tile, p);
+        Unit boat = p.unit();
+        check(boat.type == type("cyano") && boat.spawnedByCore && boat.canPassOn()
+            && boat.collisionLayer() == PhysicsProcess.layerUnderwater, "Cyano did not launch submerged");
+        check(!boat.canPass(25, 30) && !boat.canPass(20, 30) && !boat.canPass(21, 32), "launch bypassed obstacles");
+        // Read the launch packet after driving. In one JVM readController otherwise
+        // transfers the same player to the mirror and orphaned core units despawn.
+        var launch = new ByteArrayOutputStream();
+        boat.writeSync(Writes.get(new DataOutputStream(launch)));
+        boat.vel.setZero();
+        boat.update();
+        check(boat.isValid() && boat.collisionLayer() == PhysicsProcess.layerUnderwater
+            && boat.getDuration(content.statusEffect(prefix + "diving")) == 0f, "launch killed or buffed Cyano");
+        boat.move(0f, 9f);
+        boat.update();
+        check(boat.isValid() && boat.collisionLayer() == PhysicsProcess.layerUnderwater,
+            "surfaced while the stern was still in the core");
+        boat.move(0f, 6f);
+        boat.update();
+        check(boat.isValid() && boat.collisionLayer() != PhysicsProcess.layerUnderwater
+            && !boat.canPass(22, 31), "exit stayed open after surfacing");
+        for (int i = 0; i < 12; i++) boat.move(0f, -2f);
+        check(boat.y >= tile.build.y + tilesize && boat.canPassOn(), "surfaced boat entered core");
+        Unit mirror = (Unit)EntityMapping.map(boat.classId()).get();
+        mirror.readSync(Reads.get(new DataInputStream(new ByteArrayInputStream(launch.toByteArray()))));
+        mirror.snapSync();
+        check(mirror.collisionLayer() == PhysicsProcess.layerUnderwater && mirror.canPass(22, 30)
+            && !mirror.canPass(25, 30), "launch snapshot lost its origin");
+        sync(boat, mirror);
+        check(mirror.collisionLayer() != PhysicsProcess.layerUnderwater && !mirror.canPass(22, 31),
+            "launch permission persisted on mirror");
+        System.out.println("[PASS] Submerged Cyano launch, exit, collision and sync on " + (deep ? "deep" : "shallow") + " water");
+    }
+
+    private static void coreLaunchSave() {
+        reset();
+        var tile = world.tile(22, 30);
+        tile.setBlock(content.block(prefix + "core-marine"), own);
+        UnitType cyano = type("cyano");
+        // Simulate the previous one-slot UnitWaterMove layout at the core and in open water.
+        for (int i = 0; i < 3; i++) {
+            Unit boat = i == 0 ? cyano.create(own) : UnitWaterMove.create();
+            boat.team(own);
+            boat.setType(cyano);
+            boat.resetController();
+            boat.set(tile.build.x + (i == 2 ? 36f : 0f), tile.build.y);
+            boat.spawnedByCore(true);
+            boat.flag = 100 + i;
+            boat.add();
+        }
+        var file = saveDirectory.child("marine-launch.msav");
+        SaveIO.write(file);
+        logic.reset();
+        SaveIO.load(file);
+        state.set(GameState.State.playing);
+        for (int i = 0; i < 3; i++) {
+            int flag = 100 + i;
+            Unit boat = Groups.unit.find(u -> u.type == cyano && u.flag == flag);
+            check(boat != null && boat.getClass() != UnitWaterMove.class && boat.canPassOn(),
+                "save lost or trapped Cyano " + i);
+            check((boat.collisionLayer() == PhysicsProcess.layerUnderwater) == (i != 2),
+                "save restored incorrect launch state " + i);
+        }
+        System.out.println("[PASS] Cyano launch SaveIO and migration from the previous naval entity");
     }
 
     private static void surfacedWeapons() {

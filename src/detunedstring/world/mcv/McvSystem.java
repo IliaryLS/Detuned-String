@@ -369,7 +369,7 @@ public final class McvSystem {
                 if (t == null) return false;
                 Floor floor = t.floor();
                 if (coreBlock.requiresWater) {
-                    // The marine core itself is non-solid. Never replace another core or a dock.
+                    // Require clear water, including tiles occupied by non-solid docks.
                     if (!WaterSurface.water(t) || !floor.placeableOn || t.block() != Blocks.air) return false;
                     continue;
                 }
