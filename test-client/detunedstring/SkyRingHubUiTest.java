@@ -7,6 +7,7 @@ import arc.backend.sdl.SdlConfig;
 import arc.files.Fi;
 import arc.graphics.Gl;
 import arc.graphics.gl.FrameBuffer;
+import arc.input.KeyCode;
 import arc.math.Mathf;
 import arc.math.geom.Mat3D;
 import arc.math.geom.Vec3;
@@ -16,6 +17,7 @@ import arc.util.ScreenUtils;
 import arc.util.Time;
 import mindustry.ClientLauncher;
 import mindustry.content.Items;
+import mindustry.content.Planets;
 import mindustry.core.GameState;
 import mindustry.game.EventType;
 import mindustry.graphics.g3d.PlanetParams;
@@ -126,7 +128,35 @@ public class SkyRingHubUiTest extends ClientLauncher {
         ray.direction.set(back);
         check(planet.getSector(ray, 1.17f * planet.radius) != hub, "picked through globe");
         check(canPlay(), "no launch route from menu");
-        dialog.selectSector(hub);
+        choosePlanet(Planets.erekir);
+        choosePlanet(planet);
+        // The two systems share a coordinate origin. Reproduce a projected overlap
+        // without depending on the vanilla campaign clock or the user's save.
+        int x = Math.round(mark.x), y = Math.round(mark.y);
+        Vec3 saved = Planets.erekir.position.cpy();
+        String lastPlanet = Core.settings.getString("lastplanet", "");
+        try {
+            ray = cam.getPickRay(x, y);
+            Planets.erekir.position.set(ray.origin).add(ray.direction, 5f);
+            check(dialog.getHoverPlanet(x, y) == Planets.erekir, "missing cross-system overlap fixture");
+            dialog.hovered = planet.getSector(ray, 1.17f * planet.radius);
+            check(dialog.hovered == hub, "cursor missed the hub");
+            Core.scene.touchDown(x, y, 0, KeyCode.mouseLeft);
+            Core.scene.touchUp(x, y, 0, KeyCode.mouseLeft);
+            check(dialog.state.planet == planet, "invisible Erekir stole the orbital tap");
+            check(lastPlanet.equals(Core.settings.getString("lastplanet", "")), "tap changed the saved planet");
+            check(dialog.selected == hub, "orbital tap did not select the hub");
+        } finally {
+            Planets.erekir.position.set(saved);
+        }
+        System.out.println("[PASS] Ring tap selects the hub despite an overlapping invisible Erekir");
+    }
+
+    private void choosePlanet(Planet target) {
+        TextButton button = dialog.find(e -> e instanceof TextButton t && target.localizedName.contentEquals(t.getText()));
+        check(button != null, "missing planet button " + target.name);
+        button.fireClick();
+        check(dialog.state.planet == target, "planet list failed to switch to " + target.name);
     }
 
     private void click(Table table, String key) {

@@ -1,6 +1,7 @@
 package detunedstring;
 
 import mindustry.content.Blocks;
+import mindustry.entities.Units;
 import mindustry.game.Team;
 import mindustry.gen.Building;
 import mindustry.world.Block;
@@ -119,6 +120,44 @@ public final class OceanCurrentTest {
         water(0, 0, 63, 63);
         close(output(place(generator, 32, 5)), sea, "world reset cleared channel");
         System.out.println("[PASS] Marine intake and world reset");
+        checkPowerAndTargeting();
+    }
+
+    private static void checkPowerAndTargeting() {
+        reset();
+        water(10, 10, 11, 10);
+        Building node = place(Blocks.powerNode, 15, 10);
+        Building first = place(generator, 11, 10);
+        first.placed();
+        check(first.power.links.contains(node.pos()) && node.power.links.contains(first.pos())
+            && node.power.graph == first.power.graph, "generator did not auto-link to node");
+
+        Building second = place(generator, 10, 10);
+        second.placed();
+        Building battery = place(Blocks.battery, 9, 10);
+        check(second.power.graph == node.power.graph && battery.power.graph == node.power.graph
+            && second.power.links.isEmpty(), "array should conduct without a second node link");
+        float generated = output(first) + output(second);
+        float stored = battery.power.graph.getBatteryStored();
+        battery.power.graph.update();
+        check(generated > 0f, "no current generation");
+        close(battery.power.graph.getBatteryStored(), stored + generated, "adjacent battery charge");
+
+        check(Units.findEnemyTile(Team.crux, first.x, first.y, 60f, b -> b == node) == node,
+            "enemy search must see the power node");
+        check(Units.findEnemyTile(Team.crux, first.x, first.y, 60f, b -> b.block == generator) == null,
+            "enemy search targeted a current generator");
+        check(generator.configurable, "player must still be able to inspect currents");
+
+        reset();
+        water(10, 10, 10, 10);
+        first = place(generator, 10, 10);
+        first.placed();
+        Building laterNode = place(Blocks.powerNode, 15, 10);
+        laterNode.placed();
+        check(laterNode.power.links.contains(first.pos()) && first.power.graph == laterNode.power.graph,
+            "new node did not auto-link to existing generator");
+        System.out.println("[PASS] Node auto-link in both orders, adjacent conduction and enemy targeting");
     }
 
     private static void reset() {

@@ -46,6 +46,6 @@
     ]
   },
   "powerProduction": 0.6,
-  "insulated": true,
+  "targetable": false,
   "type": "DetunedCurrentGenerator"
 }

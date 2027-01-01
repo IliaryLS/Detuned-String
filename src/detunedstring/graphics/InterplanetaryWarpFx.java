@@ -7,8 +7,11 @@ import arc.graphics.Color;
 import arc.graphics.g2d.Draw;
 import arc.graphics.g2d.Fill;
 import arc.graphics.g2d.Lines;
+import arc.input.KeyCode;
 import arc.math.Interp;
 import arc.math.Mathf;
+import arc.scene.event.ElementGestureListener;
+import arc.scene.event.InputEvent;
 import arc.util.Time;
 import arc.util.Tmp;
 import detunedstring.content.DetunedPlanets;
@@ -65,10 +68,14 @@ public final class InterplanetaryWarpFx {
         eventsRegistered = true;
         if (Vars.headless) return;
 
-        Events.on(EventType.ClientLoadEvent.class, event -> Vars.ui.planet.hidden(() -> {
-            ChordaLaunch.close();
-            resetWarp();
-        }));
+        Events.on(EventType.ClientLoadEvent.class, event -> {
+            PlanetDialog dialog = Vars.ui.planet;
+            guardPlanetTaps(dialog);
+            dialog.hidden(() -> {
+                ChordaLaunch.close();
+                resetWarp();
+            });
+        });
         Events.on(EventType.ResetEvent.class, event -> {
             if (Vars.ui != null && Vars.ui.planet != null) ChordaLaunch.close();
             resetWarp();
@@ -81,6 +88,37 @@ public final class InterplanetaryWarpFx {
         Events.run(EventType.Trigger.update, InterplanetaryWarpFx::update);
         Events.run(EventType.Trigger.drawOver, InterplanetaryWarpFx::drawAcceleratorSelection);
         Events.run(EventType.Trigger.uiDrawEnd, InterplanetaryWarpFx::drawWarpOverlay);
+    }
+
+    // v160.8 renders just the active system, but getHoverPlanet raycasts every system
+    // at the same origin. Filter only the stock map gesture, before viewPlanet can
+    // clear the selection and persist lastplanet. Sector taps and menu buttons are separate.
+    private static void guardPlanetTaps(PlanetDialog dialog) {
+        var listeners = dialog.getCaptureListeners();
+        for (int i = 0; i < listeners.size; i++) {
+            if (!(listeners.get(i) instanceof ElementGestureListener stock)
+                || stock.getClass().getEnclosingClass() != PlanetDialog.class) continue;
+            listeners.set(i, new ElementGestureListener() {
+                @Override
+                public void tap(InputEvent event, float x, float y, int count, KeyCode button) {
+                    Planet active = dialog.state.planet, hit = dialog.getHoverPlanet(x, y);
+                    if (hit != null && active != null && hit.solarSystem != active.solarSystem
+                        && (active.solarSystem == DetunedPlanets.barycenter || hit.solarSystem == DetunedPlanets.barycenter)) return;
+                    stock.tap(event, x, y, count, button);
+                }
+
+                @Override
+                public void zoom(InputEvent event, float initialDistance, float distance) {
+                    stock.zoom(event, initialDistance, distance);
+                }
+
+                @Override
+                public void touchUp(InputEvent event, float x, float y, int pointer, KeyCode button) {
+                    stock.touchUp(event, x, y, pointer, button);
+                }
+            });
+            return;
+        }
     }
 
     /** Pure-math alpha envelope for the solar-system warp overlay (0..1). */
