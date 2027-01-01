@@ -41,7 +41,7 @@ final class WaterRipple {
     }
 
     private boolean wet(int x, int y) {
-        return surface.water(tx + x, ty + y);
+        return surface.liquid(tx + x, ty + y);
     }
 
     void disturb(float x, float y, float strength) {
@@ -116,7 +116,7 @@ final class WaterRipple {
 
     void draw(float strength) {
         for (int y = 0; y < width; y++) for (int x = 0; x < width; x++) {
-            if (!surface.water(tx + x, ty + y)) continue;
+            if (!surface.liquid(tx + x, ty + y)) continue;
             var color = WaterProjection.color(world.tile(tx + x, ty + y));
             light.set(color).lerp(Color.white, 0.57f);
             shade.set(color).mul(0.39f);

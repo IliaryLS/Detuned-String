@@ -3,6 +3,9 @@ uniform sampler2D u_texture;
 uniform int u_pass;
 uniform vec4 u_delta;
 uniform float u_companion;
+uniform float u_darkness;
+uniform vec4 u_lightArea;
+uniform sampler2D u_lights;
 uniform vec2 u_pixels;
 uniform sampler2D u_lamp;
 uniform vec4 u_cellRect;
@@ -143,7 +146,7 @@ float shifted(vec2 offset){
     return iconAlpha(v_region.xy + d * u_invSize * (4.0 * v_edge.r));
 }
 
-void main(){
+void reflectSurface(){
     float wet = waterWeight();
     if(u_pass == 1){
         // Undo the stock projection in place. Fade its removal at the actual
@@ -219,4 +222,18 @@ void main(){
     vec4 edge = bank(0.10 * wave * wet + 0.15 * bend, tilt.y, depth);
     float fade = 1.0 - smoothstep(0.30, 1.0, depth);
     gl_FragColor = vec4(edge.rgb, reflectionStrength * wet * edge.a * fade * (0.75 + 0.08 * wave) * visibility);
+}
+
+// Native light.frag removes local light alpha from ambient darkness.
+// Apply that same factor to the mirror only, never to the shadow correction.
+void main(){
+    reflectSurface();
+    if(u_pass != 1 && u_darkness > 0.0){
+        vec2 uv = (v_point.xy - u_lightArea.xy) * u_lightArea.zw;
+        float local = 0.0;
+        if(u_lightArea.z > 0.0 && all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))){
+            local = texture2D(u_lights, uv).a;
+        }
+        gl_FragColor.a *= clamp(1.0 - u_darkness + local, 0.0, 1.0);
+    }
 }

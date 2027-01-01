@@ -54,6 +54,7 @@ final class WaterReflection extends Shader {
     private int pass;
     private final WaterProjection surface;
     private final WaterWaves field;
+    private final WaterLight light = new WaterLight();
     private final Sunlight sun;
     private final Rect bounds = new Rect();
     private final float[] quad = new float[24];
@@ -71,6 +72,11 @@ final class WaterReflection extends Shader {
     }
 
     void clear() {
+        light.clear();
+        clearImages();
+    }
+
+    private void clearImages() {
         images.clear();
         for (var layer : layers) layer.members.clear();
         waves.clear();
@@ -88,13 +94,23 @@ final class WaterReflection extends Shader {
         return surface.water(tile.x, tile.y);
     }
 
+    // A dead aircraft remains drawable until UnitComp.update destroys it.
+    // isFlying() turns false before touchdown. Keep reflecting the actual
+    // airframe through that interval, never a snapshot of its last pose.
+    void falling(Unit u) {
+        if (!u.dead || !u.isAdded() || !u.type.flying || u.type.naval || !u.type.createWreck
+            || u.isGrounded() || u.health <= -u.maxHealth * u.type.wreckHealthMultiplier) return;
+        add(u);
+    }
+
     void add(Unit u) {
         if (u.type.region == null || !u.type.region.found()) return;
         if (water || ice) images.add(u);
         if ((!water && sun.companion <= 0f) || (!u.isFlying() && u.type.shadowElevation <= 0f)) return;
         // Match UnitType.draw. Queue one correction per native layer after all of that
         // layer's stock shadows, but before its units, weapons and cell lights.
-        float z = Math.min(Layer.darkness, (u.elevation > 0.5f ? u.type.flyingLayer : u.type.groundLayer) - 1f);
+        boolean airborne = u.elevation > 0.5f || (u.type.flying && u.dead);
+        float z = Math.min(Layer.darkness, (airborne ? u.type.flyingLayer : u.type.groundLayer) - 1f);
         ShadowLayer target = null;
         for (var layer : layers) if (layer.z == z) {
             target = layer;
@@ -115,7 +131,8 @@ final class WaterReflection extends Shader {
     void schedule(Team team, boolean water, boolean ice) {
         this.water = water;
         this.ice = ice;
-        clear();
+        clearImages();
+        light.begin(water || ice);
         viewer = team;
         float z = Draw.z();
         // Every reflected image belongs to the surface, below ships and wrecks.
@@ -127,6 +144,7 @@ final class WaterReflection extends Shader {
 
     @Override public void apply() {
         field.uniforms(this);
+        if (pass != lift) light.uniforms(this);
         setUniformf("u_time", Time.time);
         setUniformf("u_motion", renderer.animateWater ? 1f : 0f);
         setUniformi("u_pass", pass);

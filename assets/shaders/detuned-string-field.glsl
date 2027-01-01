@@ -2,6 +2,7 @@ uniform sampler2D u_height;
 uniform sampler2D u_source;
 uniform vec4 u_area;
 uniform vec2 u_cell;
+uniform vec2 u_wind;
 
 float waveHeight(vec2 uv){
     vec2 h = texture2D(u_height, uv).rg;
@@ -10,7 +11,7 @@ float waveHeight(vec2 uv){
 
 // Returned values are world-space refraction, relative brightness, and
 // curvature for breaking up a reflection at this same surface point.
-vec4 waveField(vec2 pos){
+vec4 rippleField(vec2 pos){
     if(u_area.z == 0.0) return vec4(0.0);
     vec2 uv = (pos - u_area.xy) * u_area.zw;
     if(any(lessThan(uv, u_cell)) || any(greaterThan(uv, 1.0 - u_cell))) return vec4(0.0);
@@ -32,7 +33,24 @@ vec4 waveField(vec2 pos){
     float light = clamp(dot(slope, vec2(-0.678, -0.735)) * 5.6, -0.16, 0.33);
     // Light follows the moving surface, never the pressure stencil. The
     // shoulder keeps a travelling crest legible as its energy dissipates.
-    float rise = max(0.0, centre - 0.0012);
-    float crest = 0.39 * rise / (0.017 + rise) + clamp(centre * 3.0, -0.055, 0.0);
+    float rise = max(0.0, centre - 0.0009);
+    float crest = 0.34 * rise / (0.008 + rise) + clamp(centre * 3.0, -0.055, 0.0);
     return vec4(offset, clamp(light + crest, -0.22, 0.48), curvature);
+}
+
+// Short wind waves cross the longer swell. Evaluate at the same world
+// position and game time for the native liquid and its reflected objects.
+vec4 waveField(vec2 pos){
+    vec4 field = rippleField(pos);
+    float speed = length(u_wind);
+    if(speed > 0.001){
+        vec2 dir = u_wind / speed;
+        float along = dot(pos, dir), crosswind = dot(pos, vec2(-dir.y, dir.x));
+        float a = along * 0.49 - u_time * 0.34;
+        float b = crosswind * 0.14 + along * 0.13 - u_time * 0.07;
+        float slope = speed * (sin(a + 0.74 * sin(b)) + 0.38 * sin(1.72 * a - b));
+        field.xy -= 0.32 * slope * dir;
+        field.z -= 0.09 * slope * dot(dir, vec2(0.678, 0.735));
+    }
+    return field;
 }

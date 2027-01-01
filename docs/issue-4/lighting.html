@@ -43,7 +43,14 @@ img,video,.split{position:absolute;inset:0;width:100%;height:100%;user-select:no
 @media(max-width:480px){.selector button{padding:4px 7px;font-size:12px}.selector span{font-size:12px}}
 .controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 20px;margin-top:11px}
 .controls .selector{position:static;transform:none}
-#wave-options,#shadow-options{max-width:100%;flex-wrap:wrap;justify-content:center}
+video{object-fit:contain}
+.stage:has(#waves.wide:not([hidden])){aspect-ratio:1920/648}
+.stage:has(#waves.rain:not([hidden])){aspect-ratio:16/9}
+@media(max-height:500px) and (orientation:landscape){
+ main:has(#waves:not([hidden])){width:min(96%,max(415px,calc(160dvh - 190px)))}
+ main:has(#waves.wide:not([hidden])){width:min(96%,calc(260dvh - 295px))}
+}
+#wave-options,#water-options,#shadow-options{max-width:100%;flex-wrap:wrap;justify-content:center}
 footer{min-height:34px;gap:16px;justify-content:center;color:var(--muted);font-size:13px}
 footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color:#e5edf1}
 #shore{position:absolute;inset:0;display:grid;grid-template-columns:1fr 1fr;gap:4px}
@@ -135,10 +142,16 @@ footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color
       </div>
     </section>
     <video controls muted playsinline loop preload="none" src="chorda-ac.mp4" aria-label="克罗多光影实录" hidden></video>
-    <video id="waves" controls muted playsinline loop preload="none" src="wave-brake.mp4" aria-label="减速对照，上旧下新" hidden></video>
+    <video id="waves" controls muted playsinline loop preload="none" src="wave-turn.mp4" aria-label="急转，左旧右新" hidden></video>
     <img id="crossing" src="ice-crossing.png" alt="跨冰面飞行" hidden>
   </figure>
   <div class="controls">
+    <div id="water-options" class="selector" role="group" aria-label="水面倒影对照">
+      <button aria-pressed="true">开关对照</button>
+      <button aria-pressed="false">环境光</button>
+      <button aria-pressed="false">单位照明</button>
+      <button aria-pressed="false">飞机触水</button>
+    </div>
     <div id="shadow-options" class="selector" role="group" aria-label="侧影对照" hidden>
       <button aria-pressed="true">开关对照</button>
       <button aria-pressed="false">双日</button>
@@ -152,7 +165,12 @@ footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color
       <button aria-pressed="false" data-ice="crossing">跨冰面</button>
     </div>
     <div id="wave-options" class="selector" role="group" aria-label="海试实录" hidden>
-      <button aria-pressed="true" data-video="wave-brake.mp4">减速 · 上旧下新</button>
+      <button aria-pressed="true" data-video="wave-turn.mp4">急转 · 左旧右新</button>
+      <button aria-pressed="false" data-video="wave-rain.mp4">阵雨 · 半速</button>
+      <button aria-pressed="false" data-video="wave-cruise.mp4">匀速 · 上旧下新</button>
+      <button aria-pressed="false" data-video="wave-restart.mp4">停船再开 · 上旧下新</button>
+      <button aria-pressed="false" data-video="wave-waters.mp4">左污染水 · 右克罗多</button>
+      <button aria-pressed="false" data-video="wave-brake.mp4">减速 · 上旧下新</button>
       <button aria-pressed="false" data-video="wave-stop.mp4">停船余波 · 半速</button>
       <button aria-pressed="false" data-video="wave-salvo.mp4">炮击 · 半速</button>
       <button aria-pressed="false" data-video="footsteps.mp4">多足踩水 · 上旧下新</button>
@@ -172,6 +190,7 @@ const buttons = document.querySelectorAll("nav button");
 const waves = document.querySelector("#waves"), waveOptions = document.querySelector("#wave-options");
 const crossing = document.querySelector("#crossing"), iceOptions = document.querySelector("#ice-options");
 const footer = document.querySelector("footer");
+const waterOptions = document.querySelector("#water-options");
 const shadowOptions = document.querySelector("#shadow-options");
 const on = document.getElementById("on"), off = document.getElementById("off");
 const left = document.getElementById("left"), right = document.getElementById("right");
@@ -213,6 +232,14 @@ function compare(base, overlay, before, after, oldStyle = false) {
 function select(group, button) {
   group.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
 }
+waterOptions.querySelectorAll("button").forEach((button, i) => button.onclick = () => {
+  select(waterOptions, button);
+  document.querySelector("h1").textContent = i === 0 ? "克罗多 · 光影对照" : "原版 · " + button.textContent;
+  if (i === 0) compare("chorda-light", "chorda-dry", "倒影关", "倒影开");
+  if (i === 1) compare("light-night", "light-off", "固定强度", "随环境光", true);
+  if (i === 2) compare("light-unit", "light-night", "无灯", "苍穹照明", true);
+  if (i === 3) compare("air-contact", "air-fall-13", "触水前", "触水后", true);
+});
 shadowOptions.querySelectorAll("button").forEach((button, i) => button.onclick = () => {
   select(shadowOptions, button);
   document.querySelector("h1").textContent = i === 0 ? "克罗多 · 光影对照" : "原版 · " + button.textContent;
@@ -232,6 +259,8 @@ iceOptions.querySelectorAll("button").forEach(button => button.onclick = () => {
 });
 waveOptions.querySelectorAll("button").forEach(button => button.onclick = () => {
   select(waveOptions, button);
+  waves.classList.toggle("wide", ["wave-turn.mp4", "wave-waters.mp4"].includes(button.dataset.video));
+  waves.classList.toggle("rain", button.dataset.video === "wave-rain.mp4");
   if (waves.getAttribute("src") !== button.dataset.video) {
     waves.pause();
     waves.src = button.dataset.video;
@@ -244,6 +273,7 @@ buttons.forEach((button,i) => button.onclick = () => {
   document.querySelector("h1").textContent = button.dataset.title || "克罗多 · 光影对照";
   split.hidden = footer.hidden = crossing.hidden = true;
   iceOptions.hidden = i !== 5;
+  waterOptions.hidden = i !== 0;
   shadowOptions.hidden = i !== 1;
   document.querySelector("#length").hidden = document.querySelector("#ground").hidden = document.querySelector(".materials").hidden = i !== 2;
   document.querySelector("#shore").hidden = i !== 4;
@@ -252,7 +282,7 @@ buttons.forEach((button,i) => button.onclick = () => {
   waves.hidden = waveOptions.hidden = i !== 7;
   if (movie.hidden) movie.pause();
   if (waves.hidden) waves.pause();
-  if (i === 0) compare("chorda-light", "chorda-dry", "倒影关", "倒影开");
+  if (i === 0) waterOptions.querySelector("button").click();
   if (i === 1) shadowOptions.querySelector("button").click();
   if (i === 3) movie.play().catch(()=>{});
   if (i === 5) iceOptions.querySelector("button").click();
@@ -270,6 +300,14 @@ imageSelector("#phase", "#hulls");
 function openSection() {
   const index = ["#water", "#shadow", "#length", "#video", "#shore", "#ice", "#dive", "#waves"].indexOf(location.hash);
   if (index >= 0) buttons[index].click();
+  if (location.hash === "#rain") {
+    buttons[7].click();
+    waveOptions.querySelector('[data-video="wave-rain.mp4"]').click();
+  }
+  if (location.hash === "#light" || location.hash === "#fall") {
+    buttons[0].click();
+    waterOptions.querySelectorAll("button")[location.hash === "#light" ? 2 : 3].click();
+  }
   if (location.hash === "#contours") {
     buttons[1].click();
     shadowOptions.querySelector("button:last-child").click();

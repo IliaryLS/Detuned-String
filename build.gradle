@@ -124,7 +124,7 @@ def lightingJar = tasks.register('lightingJar', Jar) {
         include 'bundle.properties', 'bundle_zh_CN.properties'
         filteringCharset = 'UTF-8'
         def keys = ['ui.detuned-string-lighting'] as Set
-        ['reflections', 'ice-reflections', 'side-shadows', 'shadow-length', 'solar-shadows', 'binary-sun'].each { key ->
+        ['reflections', 'ice-reflections', 'reflection-light', 'side-shadows', 'shadow-length', 'solar-shadows', 'binary-sun'].each { key ->
             keys.add('setting.detuned-string-' + key + '.name')
             keys.add('setting.detuned-string-' + key + '.description')
         }
@@ -148,7 +148,7 @@ tasks.register('verifyLighting') {
             assert files.every { it in ['mod.hjson', 'META-INF/MANIFEST.MF'] ||
                 it.startsWith('detunedstring/lighting/') || it.startsWith('bundles/') || it.startsWith(lightingShaders + '/') }
             ['bundles/bundle.properties', 'bundles/bundle_zh_CN.properties'].each { path ->
-                assert jar.getInputStream(jar.getEntry(path)).getText('UTF-8').readLines().size() == 13
+                assert jar.getInputStream(jar.getEntry(path)).getText('UTF-8').readLines().size() == 15
             }
         }
     }

@@ -6,6 +6,7 @@ import arc.backend.sdl.SdlApplication;
 import arc.backend.sdl.SdlConfig;
 import arc.files.Fi;
 import arc.graphics.Gl;
+import arc.graphics.g2d.Draw;
 import arc.graphics.gl.FrameBuffer;
 import arc.graphics.gl.Shader;
 import arc.math.geom.Vec2;
@@ -19,8 +20,11 @@ import mindustry.ai.UnitStance;
 import mindustry.content.Blocks;
 import mindustry.content.Fx;
 import mindustry.content.UnitTypes;
+import mindustry.content.Weathers;
 import mindustry.core.ContentLoader;
 import mindustry.entities.Damage;
+import mindustry.entities.Effect;
+import mindustry.entities.Puddles;
 import mindustry.entities.bullet.ArtilleryBulletType;
 import mindustry.entities.bullet.BasicBulletType;
 import mindustry.entities.bullet.ExplosionBulletType;
@@ -32,6 +36,7 @@ import mindustry.gen.Groups;
 import mindustry.gen.Legsc;
 import mindustry.gen.Unit;
 import mindustry.graphics.CacheLayer;
+import mindustry.graphics.Layer;
 import mindustry.type.Liquid;
 import mindustry.type.UnitType;
 import mindustry.world.Tile;
@@ -87,7 +92,7 @@ public class WaveUiTest extends ClientLauncher {
         check(density > 0 && tilesize % density == 0, "invalid grid density");
         spacing = tilesize / density;
         half = 12 * density;
-        pixels = Buffers.newByteBuffer(2 * half * 6 * density * 4);
+        pixels = Buffers.newByteBuffer(2 * half * 2 * half * 4);
         original = ((CacheLayer.ShaderLayer)CacheLayer.water).shader;
         water = Blocks.deepwater.asFloor().liquidDrop;
         originalViscosity = water.viscosity;
@@ -154,8 +159,8 @@ public class WaveUiTest extends ClientLauncher {
         FrameBuffer target = Reflect.get(waves, name);
         check(target != null, "missing GPU field " + name);
         int left = Reflect.get(waves, "left"), bottom = Reflect.get(waves, "bottom");
-        int x = (cx - left) / spacing - half, y = (cy - bottom) / spacing - 3 * density;
-        int w = 2 * half, h = 6 * density;
+        int x = (cx - left) / spacing - half, y = (cy - bottom) / spacing - half;
+        int w = 2 * half, h = 2 * half;
         check(x >= 0 && x + w <= target.getWidth() && y >= 0 && y + h <= target.getHeight(), "probe bounds");
         pixels.clear();
         target.beginBind();
@@ -167,7 +172,7 @@ public class WaveUiTest extends ClientLauncher {
     }
 
     private int index(int x, int y) {
-        return ((y + 3 * density) * 2 * half + x + half) * 4;
+        return ((y + half) * 2 * half + x + half) * 4;
     }
 
     private float height(int x, int y) {
@@ -289,8 +294,8 @@ public class WaveUiTest extends ClientLauncher {
             if (t == 0) sailingPeak = peak;
             check(peak <= sailingPeak * 1.05f, "stop generated a higher wave");
             followCrest(t, 0, x, 1, 0, 4 * density);
-            followCrest(t, 1, x - 10, 0, 1, 3 * density);
-            followCrest(t, 2, x - 10, 0, -1, 3 * density);
+            followCrest(t, 1, x - 10, 0, 1, 5 * density);
+            followCrest(t, 2, x - 10, 0, -1, 5 * density);
             System.out.printf("[GPU] Unforced wake tick=%d peak=%.5f crest=%s%n", t, peak, Arrays.toString(crest));
             if (t == 10) for (int d : crest) check(d >= 18, "stalled wake");
         }
@@ -340,7 +345,7 @@ public class WaveUiTest extends ClientLauncher {
         for (int d = front + 1; d < 4 * density; d++) {
             if (height(x + d, 0) > height(x + front, 0)) front = d;
         }
-        for (int d = side + 1; d < 3 * density; d++) {
+        for (int d = side + 1; d < 5 * density; d++) {
             if (height(brakeSection, d) > height(brakeSection, side)) side = d;
         }
         System.out.printf("[BRAKE] tick=%d pressure=%d/%d bow=%d side=%d%n", t, bow, stern, front, side);
@@ -351,6 +356,196 @@ public class WaveUiTest extends ClientLauncher {
         if (t == 16) {
             check(front >= brakeBow + 6 && height(x + front, 0) > 0.01f, "bow crest pinned while braking");
             check(side >= brakeSide + 6 && height(brakeSection, side) > 0.001f, "stern crest pinned while braking");
+        }
+    }
+
+    private int outer, initial;
+    private float idleWash;
+    private boolean sampleWash;
+    private byte[] clearWater, whiteWater;
+
+    private byte[] sampleStern() {
+        Draw.flush();
+        var p = Core.camera.project(cx, cy);
+        return ScreenUtils.getFrameBufferPixels((int)p.x - 90, (int)p.y - 24, 180, 48, false);
+    }
+
+    // Isolate the wash from both the water shader and the reflection beneath it.
+    // A white overlay lifts all channels, including red over deep blue water.
+    private float wash() {
+        int red = 0, green = 0, blue = 0;
+        for (int i = 0; i < clearWater.length; i += 4) {
+            red += (whiteWater[i] & 255) - (clearWater[i] & 255);
+            green += (whiteWater[i + 1] & 255) - (clearWater[i + 1] & 255);
+            blue += (whiteWater[i + 2] & 255) - (clearWater[i + 2] & 255);
+        }
+        // Red and green can gain the same byte in a nearly faded trail.
+        check(red >= green && green > blue && blue > 0, "tinted or missing stern foam");
+        return (red + green + blue) * 4f / (3 * clearWater.length);
+    }
+
+    // One fixed transect. Follow a crest while the ship is at full speed,
+    // then a second crest across the stop, without ever moving the probe.
+    private void cruising(int tick) {
+        if (tick == 0) {
+            map(false, false);
+            ship = spawn(UnitTypes.sei, -10);
+            Events.run(EventType.Trigger.draw, () -> {
+                if (!sampleWash) return;
+                float z = Draw.z();
+                Draw.draw(Layer.debris - 0.67f, () -> clearWater = sampleStern());
+                Draw.draw(Layer.debris - 0.655f, () -> whiteWater = sampleStern());
+                Draw.z(z);
+            });
+        }
+        int t = tick - 96;
+        ship.rotation = 0f;
+        if (t < 44 || t >= 68) ship.vel.set(ship.speed(), 0f);
+        else ship.vel.setZero();
+        sampleWash = t == 67 || t == 68;
+        if (t == 68) idleWash = wash();
+        if (t == 69) {
+            float resumed = wash();
+            System.out.printf("[WASH] idle=%.2f restarted=%.2f%n", idleWash, resumed);
+            check(idleWash > 1 && Math.abs(idleWash - resumed) < idleWash * 0.20f, "restart flashed or cleared old wash");
+        }
+        if (t < 0 || t > 60 || t % 4 != 0) return;
+        int x = -2 * density;
+        read("input");
+        for (int y = 6 * density; y < half; y++) {
+            int i = index(x, y);
+            check((pixels.get(i) | pixels.get(i + 1) | pixels.get(i + 2)) == 0, "forced distant wake");
+        }
+        read("current");
+        boolean first = t == 0 || t == 36;
+        int low = first ? 4 * density : outer, high = first ? 7 * density : outer + 7;
+        int best = low;
+        for (int d = low + 1; d <= high; d++) if (height(x, d) > height(x, best)) best = d;
+        float h = height(x, best);
+        System.out.printf("[CRUISE] t=%d ship=%.2f offset=%d height=%.5f%n", t, ship.x - cx, best, h);
+        check(h > 0.002f && h >= height(x, best - 1) && h >= height(x, best + 1), "lost free crest");
+        if (first) initial = best;
+        else check(best >= outer + 2 && best <= outer + 7, "stalled or jumping crest");
+        outer = best;
+        if (t == 32) check(outer - initial >= 32 && ship.vel.len() > 0.9f, "wave only spread after stopping");
+        if (t == 60) check(outer - initial >= 22, "discontinuous wave during stop");
+    }
+
+    private static final int weatherFrames = 126;
+    private int firstDrop = -1, rainyFrames;
+    private boolean showWeather, drawWeather, splashSuppressed;
+    private float weatherAlpha, initialRain, resumedRain;
+    private boolean[] splash;
+
+    // Stop after the first observed rain pulse and mark every cell it touched,
+    // with room for the two solver steps in that frame. Waves outside this
+    // mask must have travelled through the water after the rain was hidden.
+    private void weather(int tick) {
+        if (tick == 0) {
+            map(false, true);
+            Core.camera.position.set(cx, cy);
+            showWeather = Core.settings.getBool("showweather");
+            drawWeather = renderer.drawWeather;
+            weatherAlpha = renderer.weatherAlpha;
+            Core.settings.put("showweather", true);
+            renderer.drawWeather = true;
+            renderer.weatherAlpha = 1f;
+            Weathers.rain.create(1f, 720f).opacity = 1f;
+            var rain = (mindustry.type.weather.RainWeather)Weathers.rain;
+            var frames = rain.splashes;
+            Events.run(EventType.Trigger.drawOver, () -> {
+                if (!rain.isActive() || !renderer.drawWeather || !Core.settings.getBool("showweather")) return;
+                check(rain.splashes == frames, "rain atlas changed before weather pass");
+                float z = Draw.z();
+                Draw.draw(Layer.debris, () -> splashSuppressed = rain.splashes[0].width == 0);
+                Draw.draw(Layer.debris + 0.01f, () -> check(rain.splashes == frames, "rain atlas not restored"));
+                Draw.z(z);
+            });
+            return;
+        }
+        if (firstDrop < 0) {
+            check(tick <= 28, "no rain on still water");
+            if (Reflect.get(waves, "input") == null) return;
+        }
+        if (tick <= 118) {
+            read("input");
+            int peak = 0;
+            for (int i = 0; i < pixels.limit(); i += 4) {
+                int blue = pixels.get(i + 2) & 255;
+                if (blue == 0) continue;
+                check(pixels.get(i + 3) != 0, "rain source on land");
+                peak = Math.max(peak, blue);
+                if (firstDrop >= 0) continue;
+                if (splash == null) splash = new boolean[pixels.limit() / 4];
+                int x = i / 4 % (2 * half) - half, y = i / 4 / (2 * half) - half;
+                for (int j = Math.max(-half, y - 4); j <= Math.min(half - 1, y + 4); j++) {
+                    for (int k = Math.max(-half, x - 4); k <= Math.min(half - 1, x + 4); k++) {
+                        splash[index(k, j) / 4] = true;
+                    }
+                }
+            }
+            if (firstDrop < 0) {
+                if (peak == 0) return;
+                firstDrop = tick;
+                Core.settings.put("showweather", false);
+            } else if (tick <= 64 || tick > 88) {
+                check(peak == 0, "new drop after disabling or removing rain");
+            } else if (peak > 0) rainyFrames++;
+
+            int age = tick - firstDrop;
+            if (age == 0 || age == 8 || age == 24 || tick == 88 || tick == 118) {
+                read("current");
+                float high = 0f, beyond = 0f;
+                for (int y = -half; y < half; y++) for (int x = -half; x < half; x++) {
+                    float h = Math.abs(height(x, y));
+                    if (x >= 3.5f * density && x < 4.5f * density) check(h == 0f, "rain wave on sand");
+                    high = Math.max(high, h);
+                    if (!splash[index(x, y) / 4]) beyond = Math.max(beyond, h);
+                }
+                System.out.printf("[RAIN] tick=%d age=%d source=%d height=%.6f beyond=%.6f%n", tick, age, peak, high, beyond);
+                if (age == 0) {
+                    initialRain = high;
+                    check(high > 0.001f && beyond == 0f, "missing or unlocalised first drop");
+                }
+                if (age == 8) check(beyond > 0.0001f, "rain did not propagate");
+                if (age == 24) check(high < initialRain * 0.5f, "hidden rain did not fade");
+                if (tick == 88) {
+                    check(rainyFrames > 1 && high > 0f, "rain did not resume");
+                    check(splashSuppressed, "stock splash circle still visible");
+                    resumedRain = high;
+                    shot("wave-rain");
+                    Weathers.rain.remove();
+                }
+                if (tick == 118) check(high < resumedRain, "rain persisted after storm ended");
+            }
+            if (tick == 52) {
+                Core.settings.put("showweather", true);
+                renderer.drawWeather = false;
+            }
+            if (tick == 64) renderer.drawWeather = true;
+            if (tick == 118) {
+                var storm = Weathers.sandstorm.create(1f, 720f);
+                storm.opacity = 1f;
+                storm.windVector.set(1f, 0f);
+            }
+            return;
+        }
+        Object weather = Reflect.get(waves, "weather");
+        Vec2 wind = Reflect.get(weather, "wind");
+        if (tick == 120) {
+            check(wind.x > 0f && wind.y == 0f, "missing storm wind");
+            Weathers.sandstorm.instance().windVector.set(0f, -1f);
+        }
+        if (tick == 122) {
+            check(wind.x == 0f && wind.y < 0f, "wind direction did not follow storm");
+            Weathers.sandstorm.remove();
+        }
+        if (tick == weatherFrames - 1) {
+            check(wind.isZero(), "lingering wind");
+            Core.settings.put("showweather", showWeather);
+            renderer.drawWeather = drawWeather;
+            renderer.weatherAlpha = weatherAlpha;
+            System.out.println("[PASS] Rain on still water, coast, propagation, weather switches and storm direction");
         }
     }
 
@@ -379,6 +574,7 @@ public class WaveUiTest extends ClientLauncher {
     }
 
     private int source(int dx, int channel) {
+        check((Math.abs(dx) + 2) * density <= half, "source outside readback window");
         int peak = 0;
         for (int y = -2 * density; y < 2 * density; y++) {
             for (int x = (dx - 2) * density; x < (dx + 2) * density; x++) {
@@ -517,6 +713,41 @@ public class WaveUiTest extends ClientLauncher {
     // Run the same scene against either JAR with -Ddetuned.crashCells=true.
     private final Team[] crashTeams = {Team.crux, Team.green, Team.blue};
     private final Unit[] aircraft = new Unit[crashTeams.length];
+    private byte[] beforeMirror, afterMirror;
+    private boolean sampleFall;
+    private float highDrop;
+
+    // Read the centre lane on either side of the reflection pass in the same
+    // frame. Native shadows, fire, falling sprites and debris cannot stand in
+    // for the reflected aircraft.
+    private byte[] mirrorLane() {
+        Draw.flush();
+        var p = Core.camera.project(cx, cy);
+        return ScreenUtils.getFrameBufferPixels((int)p.x - 150, (int)p.y - 300, 300, 400, false);
+    }
+
+    private void fallingMirror(int t) {
+        check(beforeMirror != null && afterMirror != null, "missing aircraft reflection sample");
+        int changed = 0, total = 0;
+        for (int k = 0; k < beforeMirror.length; k += 4) {
+            if (beforeMirror[k] == afterMirror[k] && beforeMirror[k + 1] == afterMirror[k + 1]
+                && beforeMirror[k + 2] == afterMirror[k + 2]) continue;
+            changed++;
+            total += 300 - k / 4 / 300;
+        }
+        beforeMirror = afterMirror = null;
+        float drop = total / (float)Math.max(1, changed);
+        System.out.printf("[FALL] t=%d reflected pixels=%d drop=%.1f%n", t, changed, drop);
+        if (t == 11 || t == 13) {
+            Unit u = aircraft[1];
+            check(u.dead && u.isAdded() && changed > 1000 && drop > 0f, "missing falling hull reflection");
+            if (t == 11) highDrop = drop;
+            else check(!u.isFlying() && drop < highDrop - 25f, "reflection did not follow descent");
+        } else {
+            check(changed == 0, "whole hull reflected with water disabled or after impact");
+            if (t == 14) check(!aircraft[1].isAdded(), "expected fragments on contact");
+        }
+    }
 
     private void crashCells(int t) {
         if (t < 0) return;
@@ -557,7 +788,27 @@ public class WaveUiTest extends ClientLauncher {
             renderer.setScale(10f);
             renderer.camerascale = renderer.getScale();
         }
-        if (t == 14) shot("air-contact");
+        if (t == 10) {
+            shot("engines");
+            sampleFall = true;
+            Core.settings.put("detuned-string-reflections", true);
+            Events.run(EventType.Trigger.draw, () -> {
+                if (!sampleFall) return;
+                float z = Draw.z();
+                Draw.draw(Layer.debris - 0.71f, () -> beforeMirror = mirrorLane());
+                Draw.draw(Layer.debris - 0.69f, () -> afterMirror = mirrorLane());
+                Draw.z(z);
+            });
+        }
+        if (t >= 11 && t <= 14) {
+            fallingMirror(t);
+            if (t == 11 || t == 13) shot("air-fall-" + t);
+            if (t == 11 || t == 12) Core.settings.put("detuned-string-reflections", t == 12);
+        }
+        if (t == 14) {
+            sampleFall = false;
+            shot("air-contact");
+        }
         if (t == 186) shot("naval-contact");
         if (t >= 185) {
             // The centre ship sinks. Both flanking units must keep their own flash.
@@ -604,8 +855,7 @@ public class WaveUiTest extends ClientLauncher {
             }
             return;
         }
-        if (t != 4 && t != 12 && t != 42 && t != 90 && t != 184) return;
-        if (t == 12) shot("engines");
+        if (t != 4 && t != 10 && t != 12 && t != 42 && t != 90 && t != 184) return;
         if (t > 12) shot("crash-cells-" + t);
         for (int i = 0; i < crashTeams.length; i++) {
             float x = cx + (i - 1) * 40f;
@@ -615,13 +865,18 @@ public class WaveUiTest extends ClientLauncher {
                 if (u.isCommandable()) u.command().setStance(UnitStance.holdFire);
                 continue;
             }
-            if (t == 12) {
+            if (t == 10) {
                 Unit u = aircraft[i];
                 u.set(x, cy);
                 u.rotation = 30f + i * 60f;
-                u.vel.set(0f, 0.2f);
+                u.vel.setZero();
                 u.kill();
                 check(u.isAdded() && u.dead, "missing native fall");
+                continue;
+            }
+            if (t == 12) {
+                Unit u = aircraft[i];
+                u.vel.set(0f, 0.2f);
                 u.elevation = u.type.fallSpeed * 2f;
                 continue;
             }
@@ -735,8 +990,8 @@ public class WaveUiTest extends ClientLauncher {
                 if (world.tileWorld(foot.x, foot.y).floor().isLiquid) {
                     check(splash == null, "expected one water foot per stride");
                     check(ring != null && ring.within(foot, 0.5f) && !ring.isAdded(), "native water foot ring");
-                    if (wetSteps == 0) check(Groups.effect.contains(e -> e.id == independentId && e.effect == Fx.ripple),
-                        "independent ripple removed");
+                    if (wetSteps == 0) check(independentId >= 0 && !Groups.effect.contains(e -> e.id == independentId),
+                        "coincident water ring survived");
                     splash = foot;
                     wetSteps++;
                 } else {
@@ -767,6 +1022,8 @@ public class WaveUiTest extends ClientLauncher {
             System.out.printf("[GPU] Atrax foot=(%.3f,%.3f) blue peak=%d sum=%d previous=%.1f%n",
                 splash.x, splash.y, peak, sum, previous * 255f);
             check(peak >= previous * 255f * 1.2f, "weak footfall impulse");
+            float single = Math.min(0.80f, (0.29f + size * 0.033f) * walker.type.rippleScale);
+            check(peak <= single * 255f + 1f, "duplicate footfall impulse");
             if (wetSteps == 4) shot("wave-footsteps");
         }
         walker.vel.set(t >= 18 && t < 96 ? walker.type.speed : 0f, 0f);
@@ -801,6 +1058,71 @@ public class WaveUiTest extends ClientLauncher {
             Core.settings.put("animatedwater", true);
             System.out.println("[PASS] Local foot waves without native rings or lingering pulses");
         }
+    }
+
+    private boolean ringAt(int dx, Effect effect) {
+        return Groups.effect.contains(e -> e.effect == effect && e.within(cx + dx * tilesize, cy, 2f));
+    }
+
+    // Real floor effects, a puddle on sand and matching controls on dry sand.
+    // Retire the units immediately so the next frame cannot add another step.
+    private void surfaceRings(int tick) {
+        if (tick == 0) {
+            map(false, false);
+            Core.camera.position.set(cx, cy);
+            world.tile(58, 52).setFloor(Blocks.water.asFloor());
+            world.tile(54, 52).setFloor(Blocks.tar.asFloor());
+            for (int x = 65; x <= 75; x++) for (int y = 49; y <= 55; y++) {
+                world.tile(x, y).setFloor(Blocks.sand.asFloor());
+            }
+        }
+        if (tick == 2) {
+            Unit wader = spawn(UnitTypes.dagger, -6);
+            wader.splashTimer = 7f + wader.hitSize / 8f;
+            wader.update();
+            wader.remove();
+
+            Unit drowning = spawn(UnitTypes.dagger, -2);
+            float delta = Time.delta;
+            try {
+                // Make the native 5% per-tick bubble certain for this update alone.
+                Time.delta = 20f;
+                drowning.updateDrowning();
+            } finally {
+                Time.delta = delta;
+            }
+            check(drowning.drownTime > 0f, "expected a drowning Dagger");
+            drowning.remove();
+
+            Tile tile = world.tile(67, 52);
+            Puddles.deposit(tile, water, 40f);
+            Puddles.get(tile).lastRipple = Time.time - 41f;
+            Puddles.deposit(tile, water, 1f);
+            Puddles.get(tile).lastRipple = Time.time - 41f;
+            Puddles.deposit(tile, world.tile(68, 52), water, 1f);
+            var tar = world.tile(54, 52);
+            tar.floor().walkEffect.at(tar.worldx(), tar.worldy(), 1f, tar.getFloorColor());
+            check(ringAt(-10, Fx.ripple) && ringAt(-6, Fx.ripple) && ringAt(-2, Fx.bubble) && ringAt(3, Fx.ripple),
+                "missing native wading, drowning or puddle effect");
+            check(Groups.effect.contains(e -> e.effect == Fx.ripple && e.within(tile.worldx() + 4f, cy, 1f)),
+                "missing puddle edge ripple");
+            Fx.ripple.at(cx + 8 * tilesize, cy, 1f, water.color);
+            Fx.bubble.at(cx + 8 * tilesize, cy, 8f, water.color);
+        }
+        if (tick < 3) return;
+        read("input");
+        int step = source(-6, 2), bubble = source(-2, 2);
+        System.out.printf("[RINGS] tick=%d wade=%d drown=%d puddle=%d dry=%d tar=%d%n",
+            tick, step, bubble, source(3, 2), source(8, 2), source(-10, 2));
+        check(!ringAt(-6, Fx.ripple) && !ringAt(-2, Fx.bubble) && !ringAt(3, Fx.ripple), "native wet rings survived");
+        check(!ringAt(-10, Fx.ripple) && (tick == 3 ? source(-10, 2) > 0 : source(-10, 2) == 0),
+            "tar floor ripple not replaced exactly once");
+        check(!Groups.effect.contains(e -> e.effect == Fx.ripple && e.within(cx + 3.5f * tilesize, cy, 1f)),
+            "puddle edge ripple survived");
+        check(ringAt(8, Fx.ripple) && ringAt(8, Fx.bubble), "removed independent dry effects");
+        check(Puddles.get(world.tile(67, 52)) != null && source(3, 2) == 0 && source(8, 2) == 0,
+            "puddle lost or waves generated on sand");
+        check(tick == 3 ? step > 0 && bubble > 0 : step == 0 && bubble == 0, "missing or repeated water impulses");
     }
 
     // Compare arrival as a fraction of each signal's own peak so attenuation
@@ -1090,8 +1412,12 @@ public class WaveUiTest extends ClientLauncher {
             if (frame >= 72 && frame < 72 + duration) stopping(frame - 72);
             int brake = frame - 72 - duration;
             if (brake >= 0 && brake < 67) braking(brake);
-            // The first and third maps differ only in the viscosity of the same liquid.
-            int tick = brake - 67 - 18, interval = duration + 20;
+            int cruise = brake - 67;
+            if (cruise >= 0 && cruise < 166) cruising(cruise);
+            int rain = cruise - 166;
+            if (rain >= 0 && rain < weatherFrames) weather(rain);
+            // The first and third blast maps differ only in the viscosity of the same liquid.
+            int tick = rain - weatherFrames - 18, interval = duration + 20;
             impact(tick, false, 0.5f, open, through);
             impact(tick - interval, true, 0.5f, coast, blocked);
             impact(tick - 2 * interval, false, 0.9f, null, thick);
@@ -1101,7 +1427,8 @@ public class WaveUiTest extends ClientLauncher {
                 verify();
             }
             int pressure = extra - scenes.length * 40;
-            if (pressure >= 594) salvo(pressure - 594);
+            if (pressure >= 599) salvo(pressure - 599);
+            else if (pressure >= 594) surfaceRings(pressure - 594);
             else if (pressure >= 487) fallbackSteps(pressure - 487);
             else if (pressure >= 366) footsteps(pressure - 366);
             else if (pressure >= 141) sinking(pressure - 141);

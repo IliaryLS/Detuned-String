@@ -18,7 +18,7 @@ float filteredRim(float x, float width){
 }
 
 // R/G drive the bow and stern. B records a one-tick impact. In the
-// unanimated fallback, draw this same ribbon directly in the liquid colour.
+// unanimated fallback, draw the local crest directly in the liquid colour.
 void main(){
     if(u_mode == 2 || u_mode == 4){
         float edge = max(0.0, 1.0 - dot(v_uv, v_uv));
@@ -33,21 +33,15 @@ void main(){
         gl_FragColor = vec4(0.58 * max(-pressure, 0.0), max(pressure, 0.0), 0.0, 0.0);
         return;
     }
-    float bank = (v_wake.g * 2.0 - 1.0) * clamp(3.0 * v_uv.x, -1.0, 1.0);
-    float tail = v_wake.b * 8.0;
-    float y = v_uv.y, x = abs(v_uv.x) * (1.0 + 0.085 * bank);
-    float life = v_wake.r * (1.0 - smoothstep(0.46 * tail, tail, y)) * (1.0 - 0.27 * bank);
-    float d = max(0.0, y - 0.38);
     if(u_mode == 3){
-        // Entrained air washes out the water behind the propellers. Draw it
-        // separately so its colour and persistence cannot power the solver.
-        float spread = 0.72 + 0.27 * d;
-        float wash = (1.0 - smoothstep(0.04, spread, x)) * smoothstep(0.63, 1.12, y);
-        float fade = 1.0 - smoothstep(1.10, 4.25, y);
-        vec3 tint = mix(v_water, vec3(0.34, 0.93, 0.91), 0.72);
-        gl_FragColor = vec4(tint, 0.42 * wash * fade * life);
+        float r = max(0.0, 1.0 - dot(v_uv, v_uv));
+        gl_FragColor = vec4(vec3(1.0), 0.18 * v_wake.r * r * r * r);
         return;
     }
+    float bank = (v_wake.g * 2.0 - 1.0) * clamp(3.0 * v_uv.x, -1.0, 1.0);
+    float y = v_uv.y, x = abs(v_uv.x) * (1.0 + 0.085 * bank);
+    float life = v_wake.r * (1.0 - smoothstep(1.12, 1.66, y)) * (1.0 - 0.27 * bank);
+    float d = max(0.0, y - 0.38);
     float blade = 1.50 * sqrt(max(0.0, y + 0.021));
     float lip = x - min(blade, 0.93 + 0.53 * d);
     float bow = 1.0 - smoothstep(0.12, 0.81, y);
@@ -72,7 +66,18 @@ void main(){
         float lane = max(0.0, 0.85 - 1.22 * max(0.0, y - 0.76));
         float inward = filteredRim(x - lane, width + 0.04 * d) * power
             * smoothstep(0.62, 0.92, y) * (1.0 - smoothstep(1.40, 1.67, y));
-        gl_FragColor = vec4(1.70 * bowWave + 0.16 * stern + 0.28 * inward, 1.15 * stern, 0.0, 0.0);
+        // A moving pressure band crosses the shoulder and leaves the hull.
+        // Drive only nearby cells. Previously the entire historical V was
+        // forced every frame and sprang back together at a stop.
+        float period = 12.0 * v_water.g + 0.56;
+        float phase = 6.2831853 * (v_wake.b - (x - 0.90) / (1.20 * period));
+        // The two sides overlap more on narrow hulls.
+        float scale = 1.0 - 0.50 * smoothstep(0.07, 0.145, v_water.g);
+        float train = cos(phase) * power * scale * smoothstep(0.20, 0.42, y)
+            * (1.0 - smoothstep(0.87, 1.32, y)) * rim(x - 1.22, 0.56);
+        float contact = 1.0 - 0.58 * smoothstep(0.46, 1.18, y);
+        gl_FragColor = vec4(1.70 * bowWave * contact + 0.16 * stern + 0.46 * inward + 0.88 * max(train, 0.0),
+            1.15 * stern + 1.32 * max(-train, 0.0), 0.0, 0.0);
         return;
     }
     float value = crest * (1.0 + 0.10 * facing) + echo - shadow;

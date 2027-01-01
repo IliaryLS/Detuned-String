@@ -1,6 +1,7 @@
 package detunedstring.graphics;
 
 import arc.Core;
+import arc.Events;
 import arc.graphics.Blending;
 import arc.graphics.Color;
 import arc.graphics.Gl;
@@ -14,6 +15,7 @@ import arc.math.Mathf;
 import arc.struct.Seq;
 import arc.util.Log;
 import mindustry.core.World;
+import mindustry.game.EventType;
 import mindustry.graphics.CacheLayer;
 import mindustry.graphics.Layer;
 import mindustry.graphics.Shaders;
@@ -29,6 +31,7 @@ final class WaterWaves {
     private static final Blending add = new Blending(Gl.one, Gl.one, Gl.zero, Gl.one);
     private final WaterProjection surface;
     private final WaterContacts contacts;
+    private final WaterWeather weather;
     private final Mat saved = new Mat();
     private final Seq<Pass> passes = new Seq<>();
     private final float[] quad = new float[24];
@@ -44,6 +47,9 @@ final class WaterWaves {
 
     WaterWaves(WaterProjection surface, WaterContacts contacts) {
         this.contacts = contacts;
+        weather = new WaterWeather(surface);
+        Events.run(EventType.Trigger.postDraw, weather::restore);
+        Events.run(EventType.Trigger.update, weather::restore);
         this.surface = surface;
     }
 
@@ -122,6 +128,7 @@ final class WaterWaves {
     }
 
     void uniforms(Shader shader) {
+        shader.setUniformf("u_wind", weather.wind.x, weather.wind.y);
         if (active && current != null) {
             current.getTexture().bind(2);
             input.getTexture().bind(3);
@@ -141,6 +148,7 @@ final class WaterWaves {
 
     void clear() {
         restore();
+        weather.clear();
         active = false;
         fresh = true;
         until = 0;
@@ -189,19 +197,25 @@ final class WaterWaves {
 
     boolean schedule(float time, boolean sailing) {
         restore();
+        boolean enabled = available();
+        weather.update(enabled);
         // Keep the existing world-space field when the camera zoom changes
         // during pause. Do not consume any pending impulses before resuming.
         if (state.isPaused()) {
-            active = available() && !fresh && current != null && time < until;
+            active = enabled && !fresh && current != null && time < until;
             steps = 0;
-            if (active) queue();
+            if (active || !weather.wind.isZero()) queue();
             return active;
         }
         if (sailing || hitCount > 0 || contacts.sources.size > 0 || contacts.steps.size > 0) until = time + 125f;
-        active = available() && time < until;
+        // Rain ripples are smaller and use their own queue. Never shorten
+        // the remaining travel of a ship wake or an impact.
+        if (weather.drops.size > 0) until = Math.max(until, time + 55f);
+        active = enabled && time < until;
         if (!active) {
             fresh = true;
             hitCount = 0;
+            if (!weather.wind.isZero()) queue();
             return false;
         }
         // Snap to whole tiles. Scrolling copies the overlapping world area,
@@ -243,8 +257,8 @@ final class WaterWaves {
     }
 
     private void render() {
-        if (!active) return;
-        if (steps > 0) {
+        // Wind alone only needs the surface shader, no simulation buffers.
+        if (active && steps > 0) {
             originX = World.toTile(Core.camera.position.x) * tilesize - width * spacing / 2;
             originY = World.toTile(Core.camera.position.y) * tilesize - height * spacing / 2;
             if (fresh) {
@@ -302,10 +316,10 @@ final class WaterWaves {
                     int min = World.toTile(x - radius), max = World.toTile(x + radius);
                     int end = World.toTile(y + dir * radius);
                     for (int row = cy; dir * (row - end) <= 0; row += dir) {
-                        if (!surface.water(cx, row)) break;
+                        if (medium(cx, row) == 0) break;
                         int left = cx, right = cx;
-                        while (left > min && surface.water(left - 1, row)) left--;
-                        while (right < max && surface.water(right + 1, row)) right++;
+                        while (left > min && medium(left - 1, row) != 0) left--;
+                        while (right < max && medium(right + 1, row) != 0) right++;
                         min = left;
                         max = right;
                         if (dir > 0 && row == cy) continue;
@@ -367,6 +381,10 @@ final class WaterWaves {
                 contacts.steps.clear();
             }
             if (hitCount > 0) discs(hits, hitCount, 2);
+            if (weather.drops.size > 0) {
+                discs(weather.drops.items, weather.drops.size, 2);
+                weather.drops.clear();
+            }
             Draw.flush();
         } finally {
             mode = 0;

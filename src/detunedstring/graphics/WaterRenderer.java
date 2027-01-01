@@ -90,6 +90,7 @@ public final class WaterRenderer {
                 table -> {
                     table.checkPref(setting, true);
                     table.checkPref(iceSetting, true);
+                    table.checkPref(WaterLight.setting, false);
                     table.checkPref(Sunlight.setting, true);
                     table.sliderPref(Sunlight.lengthSetting, 100, 50, 150, 5, value -> value + "%");
                     table.checkPref(Sunlight.solarSetting, false);
@@ -109,10 +110,7 @@ public final class WaterRenderer {
             if (reflection != null) reflection.dispose();
             if (wake != null) wake.dispose();
         });
-        Events.run(EventType.Trigger.afterGameUpdate, () -> {
-            now += Time.delta;
-            contacts.afterUpdate();
-        });
+        Events.run(EventType.Trigger.afterGameUpdate, () -> now += Time.delta);
         Events.run(EventType.Trigger.draw, this::draw);
         Events.run(EventType.Trigger.drawOver, this::hideTrails);
         Events.run(EventType.Trigger.postDraw, this::restoreTrails);
@@ -169,9 +167,8 @@ public final class WaterRenderer {
         Track tail = tracks.get(u.id);
         if (tail != null && !tail.dived) {
             tail.lost = now;
-            tail.bowX = u.x;
-            tail.bowY = u.y;
-            tail.heading = u.rotation;
+            // A wreck now owns its water contact. Only the deposited foam remains.
+            tail.moving = 0f;
         } else tracks.remove(u.id);
         if (wrecks.size >= 128) wrecks.remove(0);
         WaterImpact wreck = new WaterImpact(u, now);
@@ -255,19 +252,15 @@ public final class WaterRenderer {
         while (it.hasNext()) {
             var t = it.next().value;
             if (t.lost >= 0f) {
-                if (now - t.lost > 66f || !view.contains(t.bowX, t.bowY) || !surface.visible(t.bowX, t.bowY)) it.remove();
-                else {
-                    sailing |= t.samples > 0 && t.moving >= 0.035f;
-                    aerated |= t.wash() > 0f;
-                }
+                if (now - t.lost > 100f || !view.contains(t.prevX, t.prevY) || !surface.visible(t.prevX, t.prevY)) it.remove();
+                else aerated |= t.hasFoam();
                 continue;
             }
             if (t.seen != pass || t.unit != Groups.unit.getByID(t.unit.id)) it.remove();
             else if (t.dived || wake == null) t.draw();
             else {
-                t.breakFoam();
-                if (t.samples > 0 && t.moving >= 0.035f) sailing = true;
-                aerated |= t.wash() > 0f;
+                if (t.moving > 0f) sailing = true;
+                aerated |= t.hasFoam();
             }
         }
         Draw.z(Layer.debris - 0.4f);
@@ -352,7 +345,13 @@ public final class WaterRenderer {
     }
 
     private void unit(Unit u) {
-        if (!u.isValid() || u.isMissile() || !u.type.drawBody || !surface.visible(u.x, u.y)) return;
+        if (u.isMissile() || !u.type.drawBody || !surface.visible(u.x, u.y)) return;
+        if (!u.isValid()) {
+            // Native aircraft remain drawable from death until ground contact.
+            if (reflection != null && (reflect || ice || sunlight.companion > 0f)
+                && !u.inFogTo(viewer) && !concealed.get(u, viewer)) reflection.falling(u);
+            return;
+        }
         boolean dived = submerged.get(u);
         boolean hidden = u.inFogTo(viewer);
         if (!dived && hidden) return;
@@ -386,10 +385,9 @@ public final class WaterRenderer {
         final float[] xs = new float[count], ys = new float[count], headings = new float[count],
             turns = new float[count], strengths = new float[count], births = new float[count];
         int cursor, seen;
-        float last, angle, moving, bank, aeration;
+        float last, angle, moving, bank, phase;
         float prevX, prevY, measured;
-        float foamX, foamY, foamStart = -60f;
-        float lost = -1f, bowX, bowY, heading;
+        float lost = -1f;
         int samples;
 
         Track(Unit unit, boolean dived) {
@@ -423,23 +421,18 @@ public final class WaterRenderer {
                 moving = 0f;
                 return;
             }
+            // Roll the pressure outwards while under way. A wider hull
+            // displaces a longer wave. Stopping leaves both height buffers alone.
+            phase = (phase + dt * (0.6f + 0.4f * moving) / (12f + 0.56f * halfBeam)) % 1f;
             if (now - last < 4f) return;
             float turn = Mathf.clamp(Mathf.mod(unit.rotation - angle + 180f, 360f) - 180f, -24f, 24f);
             angle = unit.rotation;
             last = now;
             bank = Mathf.lerp(bank, turn / 24f, 0.48f);
-            aeration = moving;
-            if (!dived && moving > 0.55f && Math.abs(bank) > 0.055f && now - foamStart >= 32f) {
-                // A small stock ripple breaks away on the outside of the turn.
-                float side = Mathf.sign(bank) * halfBeam;
-                foamX = unit.x + Mathf.sinDeg(angle) * side;
-                foamY = unit.y - Mathf.cosDeg(angle) * side;
-                foamStart = now;
-            }
-            if (now - births[cursor] > 10f) samples = 0;
+            if (now - births[cursor] > 100f) samples = 0;
             samples = Math.min(samples + 1, count);
             cursor = (cursor + 1) % count;
-            float stern = dived ? unit.hitSize * 0.54f : length * 0.10f;
+            float stern = dived ? unit.hitSize * 0.54f : length * 0.38f;
             xs[cursor] = unit.x - Mathf.cosDeg(angle) * stern;
             ys[cursor] = unit.y - Mathf.sinDeg(angle) * stern;
             headings[cursor] = angle;
@@ -448,64 +441,46 @@ public final class WaterRenderer {
             births[cursor] = now;
         }
 
-        void breakFoam() {
-            float age = now - foamStart;
-            float scale = Mathf.clamp(halfBeam / 21f, 0.38f, 0.82f);
-            if (age >= 30f * scale || !Fx.ripple.shouldCreate() || !surface.clear(foamX, foamY, 6f * scale + 1f)) return;
-            tint.set(WaterProjection.color(world.tileWorld(foamX, foamY))).a(0.54f);
-            float z = Draw.z();
-            Fx.ripple.render(unit.id, tint, age, 30f * scale, scale, foamX, foamY, null);
-            Draw.z(z);
+        boolean hasFoam() {
+            return !dived && samples >= 2 && now - births[cursor] < 100f;
         }
 
-        float wash() {
-            if (samples < 2 || dived) return 0f;
-            float age = now - births[cursor];
-            return aeration * Mathf.clamp((52f - age) / 46f);
+        // Integrate the white wash along the actual propeller path. The
+        // contribution is proportional to distance, not the number of
+        // samples. Broad overlapping kernels remain smooth at bends.
+        void drawFoam() {
+            if (!hasFoam()) return;
+            for (int k = 1; k < samples; k++) {
+                int i = (cursor - k + count) % count, j = (i + 1) % count;
+                float age = (now - (births[i] + births[j]) * 0.5f) / 100f;
+                if (age >= 1f) break;
+                float dist = Mathf.dst(xs[i], ys[i], xs[j], ys[j]);
+                // Never bridge a pause or a teleport. Older wash still fades in place.
+                if (births[j] - births[i] > 9f || dist > Math.max(12f, length * 0.62f)) continue;
+                if (dist < 0.05f) continue;
+                float radius = Math.max(3f, halfBeam * (0.88f + age * 0.76f));
+                int steps = Mathf.ceil(dist / (radius * 0.58f));
+                float speed = 0.5f * (strengths[i] + strengths[j]);
+                float rise = Mathf.clamp(age * 6f);
+                float opacity = speed * rise * rise * (3f - 2f * rise) * (1f - age) * (1f - age)
+                    * dist / (steps * radius);
+                Draw.color(opacity, 0f, 0f, 1f);
+                for (int n = 0; n < steps; n++) {
+                    float f = (n + 0.5f) / steps;
+                    surface.foam(Mathf.lerp(xs[i], xs[j], f), Mathf.lerp(ys[i], ys[j], f), radius);
+                }
+            }
         }
 
-        // A swept ribbon follows old stern positions. Hold the bow to the current
-        // heading and let the outside wake fan out through the turn.
         void breakers() {
-            boolean wash = waves.mode == 3;
-            if (samples == 0 || (!wash && moving < 0.035f)) return;
-            // Dynamic pressure scales with speed squared. Ease the response
-            // toward saturation at cruise so moderate wakes remain visible.
-            // Never scale the existing height or velocity of free waves.
+            if (waves.mode == 3) {
+                drawFoam();
+                return;
+            }
+            if (moving <= 0f || lost >= 0f) return;
             float pressure = moving * moving;
-            float strength = wash ? wash() : pressure * (2f - pressure);
-            if (strength <= 0f) return;
-            float fade = lost < 0f ? 1f : Mathf.clamp(1f - (now - lost) / 66f);
-            float rot = lost < 0f ? unit.rotation : heading;
-            float px = lost < 0f ? unit.x : bowX, py = lost < 0f ? unit.y : bowY;
-            float c = Mathf.cosDeg(rot), s = Mathf.sinDeg(rot);
-            float x = px - c * length * 0.10f, y = py - s * length * 0.10f;
-            float ax = x, ay = y, end = 0.60f;
-            int span = 0;
-            for (; span < samples; span++) {
-                int i = (cursor - span + count) % count;
-                float d = Mathf.dst(ax, ay, xs[i], ys[i]);
-                if (d > Math.max(12f, length * 0.62f) || end > 4.4f || now - births[i] > 124f) break;
-                end += d / length;
-                ax = xs[i];
-                ay = ys[i];
-            }
-            Draw.color(strength * fade, 0.5f + bank * 0.5f, Mathf.clamp(end / 8f), 1f);
-            if (!wash) surface.strip(px + c * length * 0.65f, py + s * length * 0.65f, -s, c, -0.15f,
-                x, y, -s, c, 0.60f, halfBeam);
-            float aft = 0.60f;
-            for (int k = 0; k < span; k++) {
-                int i = (cursor - k + count) % count;
-                float d = Mathf.dst(x, y, xs[i], ys[i]);
-                if (d < 0.1f) continue;
-                float nc = Mathf.cosDeg(headings[i]), ns = Mathf.sinDeg(headings[i]);
-                surface.strip(x, y, -s, c, aft, xs[i], ys[i], -ns, nc, aft + d / length, halfBeam);
-                aft += d / length;
-                c = nc;
-                s = ns;
-                x = xs[i];
-                y = ys[i];
-            }
+            Draw.color(pressure * (2f - pressure), 0.5f + bank * 0.5f, phase, 1f);
+            surface.hull(unit.x, unit.y, Mathf.cosDeg(unit.rotation), Mathf.sinDeg(unit.rotation), length, halfBeam);
         }
 
         void draw() {
