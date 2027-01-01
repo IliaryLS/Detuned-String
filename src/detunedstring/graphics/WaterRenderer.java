@@ -44,6 +44,8 @@ public final class WaterRenderer {
     private Shader wake;
     private final Sunlight sunlight;
     private final WaterLightRays rays = new WaterLightRays();
+    private final WaterLight light = new WaterLight();
+    private final WaterBounce bounce;
     private WaterReflection reflection;
     private final Rect view = new Rect();
     private final WaterProjection surface = new WaterProjection();
@@ -74,6 +76,7 @@ public final class WaterRenderer {
         this.concealed = concealed;
         sunlight = new Sunlight(sky);
         waves = new WaterWaves(surface, contacts, sunlight);
+        bounce = new WaterBounce(waves, sunlight, light);
         Events.on(EventType.ClientLoadEvent.class, e -> {
             try {
                 wake = new Shader(tree.get("shaders/detuned-string-water.vert"), tree.get("shaders/detuned-string-water.frag")) {
@@ -94,7 +97,7 @@ public final class WaterRenderer {
             }
             sunlight.load();
             try {
-                reflection = new WaterReflection(surface, waves, sunlight);
+                reflection = new WaterReflection(surface, waves, sunlight, light);
             } catch (RuntimeException ex) {
                 Log.warn("[detuned-string] Reflections unavailable: @", ex.getMessage());
             }
@@ -105,6 +108,7 @@ public final class WaterRenderer {
                     table.checkPref(iceSetting, true);
                     table.checkPref(WaterLight.setting, false);
                     table.checkPref(WaterLightRays.setting, false);
+                    table.checkPref(WaterBounce.setting, false);
                     table.checkPref(Sunlight.setting, true);
                     if (sky != null) table.checkPref(Sunlight.ambientSetting, true);
                     table.sliderPref(Sunlight.lengthSetting, 100, 50, 150, 5, value -> value + "%");
@@ -160,6 +164,8 @@ public final class WaterRenderer {
     private void clear() {
         restoreTrails();
         contacts.clear();
+        light.clear();
+        bounce.dispose();
         rays.dispose();
         sunlight.clear();
         waves.clear();
@@ -266,6 +272,8 @@ public final class WaterRenderer {
         Draw.z(Layer.debris - 1.2f);
         sunlight.schedule(viewer, reflect ? reflection::replaces : null);
         rays.schedule(viewer);
+        boolean indirect = bounce.schedule(viewer);
+        light.begin(reflect || ice, indirect);
         if (reflection != null && (reflect || ice || sunlight.binary())) reflection.schedule(viewer, reflect, ice);
         contacts.begin(now);
         Groups.unit.intersect(view.x, view.y, view.width, view.height, this::unit);

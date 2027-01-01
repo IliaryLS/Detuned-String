@@ -32,6 +32,7 @@
 - **冰面反射**覆盖冰、红冰和冰雪。机身边缘清晰，冰面保持静止。
 - **倒影随光照变化**默认关闭。开启原版照明并勾选此项后，水面和冰面的倒影在暗处变淡，靠近[灯光](../docs/issue-4/light-unit.png)时变清晰。侧影和影长不变。
 - **[二维光线追踪](../docs/issue-4/light-rays.png)**默认关闭。开启原版照明后，墙体和建筑会挡住单位与建筑的灯光。开门透光，关门遮光。勾选「倒影随光照变化」后，水面和冰面的倒影也会跟着明暗变化。灯光密集时可能降低帧率。
+- **[一次漫反射](../docs/issue-4/light-bounce.mp4)**默认关闭。亮处的墙面会把自身的颜色映到地面上。临水建筑的底部随波明暗，隔一格岸滩也能看到较淡的波光。可独立于倒影和二维光线追踪开启。
 - **侧向阴影**让建筑、自然墙、地面单位和舰船向左下投影。[建筑柔影](../docs/issue-4/building-c.png)沿贴图轮廓展开，保留缺口和切角。
 - **双日模式**默认关闭。开启侧向阴影后，可在原版地图上让建筑、墙体和海陆空单位投下[两道影子](../docs/issue-4/sun-twin.png)。克罗多自动跟随曜阳和潮阳。水面与冰面仍只映出一份倒影。
 - **基础影长**默认 100%，可在 50% 至 150% 之间调整。勾选**影长随日照变化**后，影长随太阳能板的发电效率变化，强光缩短，弱光拉长。无需建造太阳能板。
@@ -73,9 +74,9 @@
 桌面测试需要图形环境。把下方路径换成本机的 v160.8 完整桌面客户端。
 
 ```powershell
-.\gradlew.bat testLightingUi testLightingBoth testLightRayUi testLightRayBoth testWaveUi testWreckUi testLightingPeers "-PmindustryClientJar=D:/Games/Mindustry.jar"
+.\gradlew.bat testLightingUi testLightingBoth testLightRayUi testLightRayBoth testLightBounceUi testLightBounceBoth testWaveUi testWreckUi testLightingPeers "-PmindustryClientJar=D:/Games/Mindustry.jar"
 ```
 
-`testWaveUi` 检查长涌浪、破浪、舰首飞沫、停船余波、起步白沫、雨点、风向、涉水、岸边回波、黏度和炮击。`testWreckUi` 检查坠海前的整机倒影和触水后的碎片。`testLightingUi` 检查环境光、单位照明、机腹涂装、建筑轮廓和双日投影。`testLightingBoth` 检查与本体同装时的设置和画面。`testLightRayUi` 和 `testLightRayBoth` 检查关门遮光、两侧补光、移动光源和原生档。`testLightingPeers` 检查加入原版主机后的停火指令、伤害和沉没同步。
+`testWaveUi` 检查长涌浪、破浪、舰首飞沫、停船余波、起步白沫、雨点、风向、涉水、岸边回波、黏度和炮击。`testWreckUi` 检查坠海前的整机倒影和触水后的碎片。`testLightingUi` 检查环境光、单位照明、机腹涂装、建筑轮廓和双日投影。`testLightingBoth` 检查与本体同装时的设置和画面。`testLightRayUi` 和 `testLightRayBoth` 检查关门遮光、两侧补光、移动光源和原生档。`testLightBounceUi` 和 `testLightBounceBoth` 检查墙面反光、昼夜波光、断电、遮挡和迷雾。`testLightingPeers` 检查加入原版主机后的停火指令、伤害和沉没同步。
 
 [桌面实测与性能记录](../docs/issue-4/README.md#复测)列出了 v160.8 的测试结果。尚未在 Android 真机上验证。

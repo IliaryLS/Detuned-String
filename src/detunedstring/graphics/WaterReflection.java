@@ -58,16 +58,17 @@ final class WaterReflection extends Shader {
     private int pass;
     private final WaterProjection surface;
     private final WaterWaves field;
-    private final WaterLight light = new WaterLight();
+    private final WaterLight light;
     private final Sunlight sun;
     private final Rect bounds = new Rect();
     private final float[] quad = new float[24];
     private Team viewer;
 
-    WaterReflection(WaterProjection surface, WaterWaves field, Sunlight sun) {
+    WaterReflection(WaterProjection surface, WaterWaves field, Sunlight sun, WaterLight light) {
         super(tree.get("shaders/detuned-string-reflection.vert").readString(),
             tree.get("shaders/detuned-string-reflection.frag").readString().replace("// WAVE_FIELD", WaterWaves.common()));
         this.field = field;
+        this.light = light;
         this.sun = sun;
         this.surface = surface;
         // Generated floor edges use the same alpha stencil regardless of their colour.
@@ -82,7 +83,6 @@ final class WaterReflection extends Shader {
 
     void clear() {
         weapons.clear();
-        light.clear();
         clearImages();
     }
 
@@ -151,7 +151,6 @@ final class WaterReflection extends Shader {
         this.water = water;
         this.ice = ice;
         clearImages();
-        light.begin(water || ice);
         viewer = team;
         float z = Draw.z();
         // Every reflected image belongs to the surface, below ships and wrecks.

@@ -119,8 +119,7 @@ final class Sunlight {
                 @Override public void apply() {
                     // LightRenderer supplies the actual campaign / scripted ambient just before blitting.
                     // Keep the stock shader's lamp mask and never modify the Rules object.
-                    boolean natural = Math.abs(ambient.r - .01f) < .004f && Math.abs(ambient.g - .01f) < .004f
-                        && Math.abs(ambient.b - .04f) < .004f;
+                    boolean natural = naturalNight(ambient);
                     float t = skyTint.a * (natural ? 1f : 0.35f);
                     setUniformf("u_ambient", Mathf.lerp(ambient.r, skyTint.r, t),
                         Mathf.lerp(ambient.g, skyTint.g, t), Mathf.lerp(ambient.b, skyTint.b, t),
@@ -251,6 +250,23 @@ final class Sunlight {
 
     private static float darkness(Planet p, float light) {
         return 1f - Mathf.clamp(Mathf.map(light, p.lightSrcFrom, p.lightSrcTo, p.lightDstFrom, p.lightDstTo));
+    }
+
+    private static boolean naturalNight(Color ambient) {
+        return Math.abs(ambient.r - .01f) < .004f && Math.abs(ambient.g - .01f) < .004f && Math.abs(ambient.b - .04f) < .004f;
+    }
+
+    // Match the ambient applied by the compositor, including scripted nights.
+    float ambientDarkness() {
+        if (!state.rules.lighting) return 0f;
+        Color ambient = state.rules.ambientLight;
+        boolean binarySky = skyTint.a >= .001f && localLight != null && naturalNight(ambient)
+            && Shaders.light != null && Shaders.light.getClass() == Shaders.LightShader.class;
+        return binarySky ? binaryDarkness : ambient.a;
+    }
+
+    float daylightGain() {
+        return smooth(1f - ambientDarkness() / .72f);
     }
 
     private void beginLight() {
