@@ -1,0 +1,30 @@
+{
+  "type": "ConsumeGenerator",
+  "category": "power",
+  "size": 2,
+  "powerProduction": 5.5,
+  "hasLiquids": true,
+  "consumes": {
+    "liquid": {"liquid": "detuned-string-steam-water", "amount": 0.1}
+  },
+  "requirements": [
+    {"item": "copper", "amount": 35},
+    {"item": "graphite", "amount": 25},
+    {"item": "lead", "amount": 40},
+    {"item": "silicon", "amount": 30}
+  ],
+  "fullOverride": "detuned-string-turbofan-generator-full",
+  "drawer": {
+    "type": "DrawMulti",
+    "iconOverride": ["-full"],
+    "drawers": [
+      {"type": "DrawRegion", "suffix": "-bottom"},
+      {"type": "DrawRegion", "suffix": "-rotation", "spinSprite": true, "rotateSpeed": 2},
+      {"type": "DrawRegion", "suffix": ""},
+      {"type": "DrawRegion", "suffix": "-top"}
+    ]
+  },
+  "ambientSound": "loopSmelter",
+  "ambientSoundVolume": 0.06,
+  "shownPlanets": ["serpulo"]
+}

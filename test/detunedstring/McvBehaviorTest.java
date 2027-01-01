@@ -15,6 +15,7 @@ import arc.util.io.Reads;
 import arc.util.io.Writes;
 import mindustry.Vars;
 import mindustry.ai.BlockIndexer;
+import mindustry.ai.ControlPathfinder;
 import mindustry.ai.UnitCommand;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
@@ -167,8 +168,9 @@ public class McvBehaviorTest {
         test10FogOfWarBuildZone();
         test11CrushSizeAndDatabaseStats();
         test12CenteredDeployment(mcvClass.getMethod("deployProgress", Unit.class, int.class, int.class));
+        test13MarineCore();
 
-        System.out.println("ALL 12 MCV BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 13 MCV BEHAVIORAL TESTS PASSED!");
     }
 
     private static void resetWorld() throws Exception {
@@ -654,6 +656,45 @@ public class McvBehaviorTest {
             assertEq(charging, 59, "T12: must complete on the 60th uninterrupted tick");
         }
         System.out.println("[PASS] Test 12: All tiers center, stop and charge from zero after displacement or blockage");
+    }
+
+    private static void test13MarineCore() throws Exception {
+        resetWorld();
+        Team team = Team.sharded;
+        var core = (CoreBlock)Vars.content.block("detuned-string-core-marine");
+        UnitType type = Vars.content.unit("detuned-string-marine-mcv");
+        assertTrue(type.naval && !type.canDrown && type.commands.contains(deployCmd)
+            && type.pathCost == ControlPathfinder.costNaval, "T13: expected naval movement and deployment");
+        var base = (CoreBlock.CoreBuild)place(core, 10, 10, team);
+        assertTrue(pack(base, 90f) == null && base.isValid(), "T13: packed a dry-docked core onto land");
+        for (int x = 6; x <= 19; x++) for (int y = 6; y <= 19; y++) {
+            Vars.world.tile(x, y).setFloor((x <= 11 ? Blocks.water : Blocks.deepwater).asFloor());
+        }
+        Unit ship = pack(base, 90f);
+        assertTrue(ship != null && ship.type == type && mcvUnitClass.isInstance(ship), "T13: wrong marine vehicle");
+        assertEq((int)mcvUnitClass.getMethod("coreUnitCapBonus").invoke(ship), core.unitCapModifier,
+            "T13: unit cap changed when packing");
+        assertTrue(ship.canPass(11, 10) && ship.canPass(12, 10) && !ship.canPass(20, 10),
+            "T13: shallow/deep water or land collision");
+        for (int i = 0; i < 60; i++) ship.move(2f, 0f);
+        assertTrue(ship.tileX() >= 12 && ship.tileX() <= 19, "T13: sailed onto the beach or never reached deep water");
+        assertTrue(!canDeploy(team, core, 19, 10, ship), "T13: second column of 2x2 footprint on shore");
+        Vars.world.tile(15, 11).setFloor(Blocks.slag.asFloor());
+        assertTrue(!ship.canPass(15, 11) && !canDeploy(team, core, 14, 10, ship),
+            "T13: non-water liquid accepted");
+        Vars.world.tile(15, 11).setFloor(Blocks.deepwater.asFloor());
+        assertTrue((boolean)orderDeployMethod.invoke(null, ship, 14, 10), "T13: rejected deep-water order");
+        for (int tick = 0; tick < 400 && ship.isAdded(); tick++) {
+            Time.time++;
+            ship.command().updateUnit();
+            if (!ship.isAdded()) break;
+            ship.move(ship.vel.x, ship.vel.y);
+            ship.vel.scl(0.85f);
+        }
+        assertTrue(!ship.isAdded() && team.core() != null && team.core().block == core
+            && team.core().tileX() == 14 && team.core().tileY() == 10, "T13: failed to deploy at 2x2 centre");
+        assertTrue(!canDeploy(team, core, 14, 10, null), "T13: another ship can overwrite a non-solid core");
+        System.out.println("[PASS] Test 13: Marine core mapping, water movement, coastline, deep-water deployment");
     }
 
     private static void assertTrue(boolean cond, String msg) {

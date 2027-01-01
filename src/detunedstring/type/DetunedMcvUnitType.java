@@ -2,17 +2,20 @@ package detunedstring.type;
 
 import arc.Core;
 import arc.graphics.Color;
+import arc.graphics.g2d.Draw;
+import arc.graphics.g2d.TextureRegion;
 import arc.util.Strings;
 import detunedstring.entities.units.DetunedMcvUnit;
 import detunedstring.world.mcv.McvSystem;
 import detunedstring.world.meta.DetunedStats;
 import mindustry.Vars;
+import mindustry.gen.Unit;
 import mindustry.type.unit.TankUnitType;
 import mindustry.world.Block;
 import mindustry.world.meta.StatUnit;
 
 /**
- * Dedicated UnitType for MCV mobile core units (aleph, bet, gimel).
+ * Dedicated UnitType for tracked and naval mobile cores.
  * Attribute-izes core deployment, unit cap retention, crush size, cargo behavior,
  * target priority, and fog-of-war vision, and displays them cleanly in the database.
  */
@@ -26,6 +29,7 @@ public class DetunedMcvUnitType extends TankUnitType {
     public boolean loseCargoOnDestroy = true;
     public boolean coreDestructionBlast = true;
     public Color coreMarkerColor = Color.valueOf("ffd37f");
+    private TextureRegion hullTeam;
 
     public DetunedMcvUnitType(String name) {
         super(name);
@@ -43,6 +47,23 @@ public class DetunedMcvUnitType extends TankUnitType {
             crushDamage = 0f;
         }
         super.init();
+    }
+
+    @Override
+    public void load() {
+        super.load();
+        if (naval) hullTeam = Core.atlas.find(name + "-team");
+    }
+
+    @Override
+    public void drawBody(Unit unit) {
+        super.drawBody(unit);
+        if (hullTeam == null || !hullTeam.found()) return;
+        // The hull stripe stays in team colour while the native cell pulses with damage.
+        applyColor(unit);
+        Draw.color(unit.team.color);
+        Draw.rect(hullTeam, unit.x, unit.y, unit.rotation - 90f);
+        Draw.reset();
     }
 
     @Override

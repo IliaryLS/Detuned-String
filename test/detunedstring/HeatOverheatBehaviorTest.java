@@ -22,6 +22,7 @@ import mindustry.world.Block;
 import mindustry.world.Tile;
 import mindustry.world.blocks.Attributes;
 import mindustry.world.blocks.heat.HeatBlock;
+import mindustry.world.blocks.power.ConsumeGenerator;
 import mindustry.world.blocks.power.ThermalGenerator;
 import mindustry.world.blocks.power.VariableReactor;
 import mindustry.world.blocks.production.AttributeCrafter;
@@ -81,6 +82,7 @@ public class HeatOverheatBehaviorTest {
         isOverheatedMethod = overheatClass.getMethod("isOverheated", Building.class);
         getOverheatRatioMethod = overheatClass.getMethod("getOverheatRatio", Building.class);
 
+        testTurbofanGenerator();
         testExchanger(exchangerBlock, 8f, 32f);
         testExchanger(infiniteExchangerBlock, 10f, 400f);
         testExchangerLimits(exchangerBlock, 32f);
@@ -112,7 +114,48 @@ public class HeatOverheatBehaviorTest {
         testMeltdownWeather(true);
         testMeltdownReload();
 
-        System.out.println("ALL 30 HEAT & OVERHEAT BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 31 HEAT & OVERHEAT BEHAVIORAL TESTS PASSED!");
+    }
+
+    private static void testTurbofanGenerator() throws Exception {
+        resetWorld();
+        var original = (ConsumeGenerator)Blocks.steamGenerator;
+        var turbine = (ConsumeGenerator)Vars.content.block("detuned-string-turbofan-generator");
+        assertTrue(turbine != null && turbine != original && turbine.size == 2 && !turbine.alwaysUnlocked
+            && turbine.techNode != null && turbine.techNode.parent.content == exchangerBlock
+            && turbine.techNode.requirements.length > 0, "Missing independent research after the heat exchanger");
+        assertTrue(Vars.content.block("steam-generator") == original && original.techNode.content == original
+            && original.consumesLiquid(Liquids.water) && original.consumesItem(Items.coal)
+            && !original.consumesLiquid(steamWater), "Original steam generator recipe changed");
+        Building old = place(original, 7, 12, Team.sharded, 0);
+        old.items.add(Items.coal, 1);
+        old.liquids.add(Liquids.water, 1f);
+        old.update();
+        assertNear(old.getPowerProduction(), 5.5f, .001f, "Original turbine cannot run on coal and water");
+        assertTrue(turbine.consumers.length == 1 && turbine.consumesLiquid(steamWater)
+            && !turbine.consumesLiquid(Liquids.water) && !turbine.consumesItem(Items.coal),
+            "Expected only critical steam in the turbine recipe");
+        Building gen = place(turbine, 12, 12, Team.sharded, 0);
+        assertTrue(!gen.acceptLiquid(gen, Liquids.water) && gen.acceptLiquid(gen, steamWater)
+            && !gen.acceptItem(gen, Items.coal), "Turbine input filters did not refresh");
+        gen.liquids.add(Liquids.water, 1f);
+        if (gen.items != null) gen.items.add(Items.coal, 1);
+        gen.update();
+        assertNear(gen.getPowerProduction(), 0f, .001f, "Legacy water and coal should not generate power");
+        gen.liquids.clear();
+        if (gen.items != null) gen.items.clear();
+        gen.liquids.add(steamWater, 7f);
+        float power = 0f;
+        for (int i = 0; i < 60; i++) {
+            gen.update();
+            power += gen.getPowerProduction();
+        }
+        assertNear(gen.liquids.get(steamWater), 1f, .001f, "Expected 6 critical steam per second");
+        assertNear(power, 330f, .01f, "Expected 330 power per second without fuel");
+        gen.liquids.clear();
+        gen.update();
+        assertNear(gen.getPowerProduction(), 0f, .001f, "Generator kept running without steam");
+        System.out.println("[PASS] Vanilla turbine unchanged, independent turbofan converts 6 steam to 330 power per second");
     }
 
     private static void resetWorld() throws Exception {

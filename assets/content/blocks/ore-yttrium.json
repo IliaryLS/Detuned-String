@@ -1,0 +1,6 @@
+{
+  "type": "OreBlock",
+  "itemDrop": "detuned-string-yttrium",
+  "saveData": true,
+  "buildVisibility": "editorOnly"
+}

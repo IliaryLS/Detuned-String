@@ -17,6 +17,7 @@ import detunedstring.entities.units.DetunedMcvUnit;
 import detunedstring.graphics.McvFx;
 import detunedstring.type.DetunedMcvUnitType;
 import detunedstring.world.blocks.entangle.EntangleNetwork;
+import detunedstring.world.water.WaterSurface;
 import mindustry.Vars;
 import mindustry.ai.UnitCommand;
 import mindustry.content.Blocks;
@@ -68,6 +69,7 @@ public final class McvSystem {
     private static final ObjectMap<Unit, PreviewState> activePreviews = new ObjectMap<>();
 
     private static final Rect tmpRect = new Rect();
+    private static final Seq<Tile> tmpWaterTiles = new Seq<>();
     private static final boolean[] tmpBlocked = new boolean[1];
 
     private static final ObjectMap<Block, UnitType> coreToUnit = new ObjectMap<>();
@@ -154,6 +156,12 @@ public final class McvSystem {
         registerPair(Blocks.coreShard, Vars.content.unit(DetunedStringMod.name("aleph")));
         registerPair(Blocks.coreFoundation, Vars.content.unit(DetunedStringMod.name("bet")));
         registerPair(Blocks.coreNucleus, Vars.content.unit(DetunedStringMod.name("gimel")));
+        Block waterCore = Vars.content.block(DetunedStringMod.name("core-marine"));
+        UnitType vessel = Vars.content.unit(DetunedStringMod.name("marine-mcv"));
+        if (waterCore instanceof CoreBlock && vessel instanceof DetunedMcvUnitType marine) {
+            marine.coreUnitCapBonus = waterCore.unitCapModifier;
+            registerPair(waterCore, vessel);
+        }
         defaultsRegistered = !coreToUnit.isEmpty();
     }
 
@@ -174,6 +182,7 @@ public final class McvSystem {
             teamReserves[i].clear();
         }
         packHolds.clear();
+        tmpWaterTiles.clear();
         packOrders.clear();
         vehicles.clear();
         McvRespawn.clear();
@@ -359,6 +368,11 @@ public final class McvSystem {
                 Tile t = Vars.world.tile(x, y);
                 if (t == null) return false;
                 Floor floor = t.floor();
+                if (coreBlock.requiresWater) {
+                    // The marine core itself is non-solid. Never replace another core or a dock.
+                    if (!WaterSurface.water(t) || !floor.placeableOn || t.block() != Blocks.air) return false;
+                    continue;
+                }
                 if (floor == null
                     || !floor.placeableOn
                     || floor.isDeep()
@@ -412,6 +426,7 @@ public final class McvSystem {
         return core != null
             && core.isValid()
             && core.team != null
+            && (!core.block.requiresWater || core.tile.getLinkedTiles(tmpWaterTiles).allMatch(WaterSurface::water))
             && isMcvUnlockedForCore(core.block);
     }
 

@@ -188,6 +188,21 @@ public class HeadlessModVerify {
         }
         System.out.printf("Client load() checks passed: blocks=%d units=%d%n", loadedBlocks, loadedUnits);
 
+        for (String id : new String[]{"chromium", "yttrium", "uranium", "iodine", "yttria-ceramic", "tiwu-alloy"}) {
+            var item = Vars.content.item(DetunedStringMod.name(id));
+            if (item == null || item.minfo.mod != loaded) throw new AssertionError("Missing material " + id);
+            if (id.equals("chromium") || id.equals("yttrium")) {
+                var block = Vars.content.block(DetunedStringMod.name("ore-" + id));
+                if (!(block instanceof mindustry.world.blocks.environment.OreBlock ore)
+                    || ore.itemDrop != item || ore.variants != 3 || ore.oreDefault
+                    || ore.buildVisibility != mindustry.world.meta.BuildVisibility.editorOnly
+                    || item.hardness != (id.equals("chromium") ? 4 : 3)) {
+                    throw new AssertionError("Wrong ore, variants, generation or hardness for " + id);
+                }
+            }
+        }
+        System.out.println("[PASS] Six materials and two editor ores with three variants each");
+
         // Exercise the actual placement menu buffers, including the keyboard list.
         var menu = new PlacementFragment();
         DetunedBlockOrder.install(menu);
@@ -210,6 +225,7 @@ public class HeadlessModVerify {
         assertAdjacent(palette, "plastanium-conveyor", DetunedStringMod.name("entangle-conveyor"));
         assertAdjacent(palette, "tsunami", DetunedStringMod.name("cutstream"));
         assertAdjacent(palette, "ripple", DetunedStringMod.name("wasteland"));
+        assertAdjacent(palette, "steam-generator", DetunedStringMod.name("turbofan-generator"));
         assertAdjacent(palette, "thorium-reactor", DetunedStringMod.name("spc-thorium-reactor"));
         assertAdjacent(palette, "hyper-processor",
             DetunedStringMod.name("quantum-processor"),

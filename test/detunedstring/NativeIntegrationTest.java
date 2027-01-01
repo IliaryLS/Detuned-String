@@ -71,8 +71,10 @@ public class NativeIntegrationTest {
         guided(true);
         System.out.println("[PASS] Guided retarget and same-target overshoot");
         HeadlessTestEnv.initSaveServices();
+        surveyOre();
         mobileVictory();
         saveWithoutCore();
+        saveMarineCore();
         saveLogistics();
         warp();
         warpConveyor(false);
@@ -508,6 +510,74 @@ public class NativeIntegrationTest {
         SaveIO.load(file);
     }
 
+    private static void surveyOre() throws Exception {
+        reset();
+        Vars.state.map = new mindustry.maps.Map(StringMap.of("name", "survey"));
+        Block unknown = Vars.content.block(mod + "unsurveyed-ore");
+        Block chrome = Vars.content.block(mod + "ore-chromium"), yttrium = Vars.content.block(mod + "ore-yttrium");
+        var drill = (mindustry.world.blocks.production.Drill)Blocks.laserDrill;
+        check(unknown != null && unknown.itemDrop == null && unknown.saveData && chrome.saveData && yttrium.saveData
+            && !unknown.inEditor && chrome.inEditor && yttrium.inEditor, "survey overlay content");
+        check(mindustry.io.MapIO.colorFor(Blocks.air, Blocks.stone, chrome, own) ==
+            mindustry.io.MapIO.colorFor(Blocks.air, Blocks.stone, yttrium, own), "map preview shows material");
+        Vars.world.loadGenerator(80, 80, tiles -> {
+            tiles.fill();
+            tiles.getn(10, 10).setBlock(Blocks.coreShard, own);
+            tiles.getn(10, 20).setOverlay(Blocks.oreCopper);
+            for (int x = 20; x < 40; x++) tiles.getn(x, 20).setOverlay(chrome);
+            tiles.getn(40, 21).setOverlay(chrome);
+            tiles.getn(41, 21).setOverlay(yttrium);
+            tiles.getn(44, 21).setOverlay(chrome);
+            tiles.getn(38, 20).setFloor(Blocks.sand.asFloor());
+        });
+        var first = Vars.world.tile(20, 20);
+        var next = Vars.world.tile(41, 21);
+        check(first.overlay() == unknown && next.overlay() == unknown && first.drop() == null && !drill.canMine(first)
+            && !Vars.indexer.hasOre(chrome.itemDrop) && !Vars.indexer.hasOre(yttrium.itemDrop)
+            && Vars.indexer.hasOre(Items.sand) && Vars.world.tile(10, 20).drop() == Items.copper,
+            "unsurveyed ore leaked or changed ordinary terrain");
+        var pilot = waitingPlayer(first.worldx(), first.worldy());
+        var scout = UnitTypes.alpha.spawn(own, first.worldx(), first.worldy());
+        for (int i = 0; i < 12; i++) Events.fire(EventType.Trigger.update);
+        check(first.overlay() == unknown, "AI unit or spectator revealed ore");
+        pilot.unit(scout);
+        scout.set(14 * 8, 20 * 8);
+        advancePlayer(pilot, 12);
+        check(first.overlay() == unknown, "revealed beyond survey range");
+        scout.set(15 * 8, 20 * 8);
+        Net old = Vars.net;
+        try {
+            Vars.net = new Net(null) {
+                @Override public boolean client() { return true; }
+            };
+            for (int i = 0; i < 12; i++) Events.fire(EventType.Trigger.update);
+            check(first.overlay() == unknown, "client surveyed without server");
+        } finally {
+            Vars.net = old;
+        }
+        advancePlayer(pilot, 12);
+        check(first.overlay() == chrome && drill.canMine(first), "failed to reveal ore at exactly five tiles");
+        check(Vars.world.tile(40, 21).overlay() == chrome, "survey missed a diagonal");
+        check(Vars.indexer.hasOre(chrome.itemDrop) && !Vars.indexer.hasOre(Items.sand), "stale survey ore index");
+        check(next.overlay() == unknown && Vars.world.tile(44, 21).overlay() == unknown,
+            "survey crossed a seam or revealed a disconnected vein");
+        pilot.clearUnit();
+        pilot.remove();
+        reload();
+        check(Vars.world.tile(20, 20).drop() == chrome.itemDrop && Vars.world.tile(40, 21).overlay() == chrome
+            && Vars.world.tile(41, 21).overlay() == unknown && Vars.world.tile(44, 21).overlay() == unknown,
+            "SaveIO confused surveyed and unknown tiles");
+        check(Vars.world.tile(41, 21).overlayData == 2 && Vars.world.tile(44, 21).overlayData == 1,
+            "SaveIO lost the type codes");
+        Vars.state.set(mindustry.core.GameState.State.playing);
+        var second = waitingPlayer(41 * 8, 21 * 8);
+        second.unit(UnitTypes.alpha.spawn(own, 41 * 8, 21 * 8));
+        advancePlayer(second, 12);
+        check(Vars.world.tile(41, 21).drop() == yttrium.itemDrop && Vars.world.tile(44, 21).drop() == chrome.itemDrop,
+            "save lost buried ore type");
+        System.out.println("[PASS] Player survey, connected veins, vanilla drills, ore index, authority and SaveIO");
+    }
+
     private static void checkStock(int stock, int cargo, int held) throws Exception {
         int onUnit = 0;
         for (Unit u : Groups.unit) {
@@ -592,6 +662,38 @@ public class NativeIntegrationTest {
         check(own.cores().size == 1 && own.core().items.get(Items.copper) == 1493 && !truck.isAdded(),
             "deploy after reload lost cargo");
         System.out.println("[PASS] Last-core SaveIO, mobile respawn, redeploy and recovered inventory");
+    }
+
+    private static void saveMarineCore() throws Exception {
+        reset();
+        Vars.state.map = new mindustry.maps.Map(StringMap.of("name", "marine-mobile-only"));
+        for (int x = 8; x <= 24; x++) for (int y = 8; y <= 14; y++) {
+            Vars.world.tile(x, y).setFloor(Blocks.deepwater.asFloor());
+        }
+        var marine = (CoreBlock)Vars.content.block(mod + "core-marine");
+        var home = (CoreBuild)put(marine, 10, 10, own);
+        home.health *= .75f;
+        float hp = home.health;
+        int stock = Math.min(5, home.storageCapacity);
+        home.items.set(Items.lead, stock);
+        Unit packed = (Unit)mcv.getMethod("packCore", CoreBuild.class, float.class).invoke(null, home, 90f);
+        check(packed.type == Vars.content.unit(mod + "marine-mcv") && own.cores().isEmpty(), "marine pack");
+        reload();
+        Vars.state.set(mindustry.core.GameState.State.playing);
+        Unit vessel = Groups.unit.find(u -> u.type == packed.type);
+        check(vessel != null && vessel.isValid() && vessel.health == hp && own.cores().isEmpty()
+            && !vessel.canPass(25, 10) && vessel.canPass(20, 10), "SaveIO lost mobile core at sea");
+        Player p = waitingPlayer(vessel.x, vessel.y);
+        advancePlayer(p, 179);
+        check(p.dead() && !Vars.state.gameOver, "marine core failed to keep team alive or spawned early");
+        advancePlayer(p, 1);
+        check(!p.dead() && p.unit().type == Vars.content.unit(mod + "cyano") && p.unit().spawnedByCore
+            && p.unit().within(vessel, .01f) && vessel.isValid(), "marine core did not launch Cyano");
+        vessel.set(20 * Vars.tilesize + marine.offset, 10 * Vars.tilesize + marine.offset);
+        mcv.getMethod("deployMcv", Unit.class, int.class, int.class).invoke(null, vessel, 20, 10);
+        check(own.cores().size == 1 && own.core().block == marine && !vessel.isAdded()
+            && own.core().health == hp && own.core().items.get(Items.lead) == stock, "water core lost after SaveIO");
+        System.out.println("[PASS] Marine-only SaveIO, survival, Cyano respawn and redeployment");
     }
 
     private static Unit standAt(Building gate, float dx, Team team, boolean enter) {

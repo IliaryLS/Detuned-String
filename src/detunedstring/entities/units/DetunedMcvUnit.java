@@ -8,14 +8,17 @@ import arc.util.io.Writes;
 import detunedstring.type.DetunedMcvUnitType;
 import detunedstring.world.mcv.McvAlert;
 import detunedstring.world.mcv.McvSystem;
+import detunedstring.world.water.WaterSurface;
 import mindustry.Vars;
 import mindustry.content.Fx;
 import mindustry.entities.Effect;
+import mindustry.entities.EntityCollisions.SolidPred;
 import mindustry.game.Team;
 import mindustry.gen.Building;
 import mindustry.gen.EntityMapping;
 import mindustry.gen.TankUnit;
 import mindustry.type.Item;
+import mindustry.world.Tile;
 
 /**
  * Dedicated entity class for MCV mobile core units.
@@ -55,6 +58,25 @@ public class DetunedMcvUnit extends TankUnit {
 
     public int coreUnitCapBonus() {
         return type instanceof DetunedMcvUnitType mt ? mt.coreUnitCapBonus : 0;
+    }
+
+    // Keep the same entity ID, cargo and lifecycle as the tracked MCVs. Naval pathfinding
+    // comes from UnitType.naval, but manual movement uses the entity's collision predicate.
+    @Override
+    public SolidPred solidity() {
+        if (!type.naval) return super.solidity();
+        return isFlying() || ignoreSolids() ? null : DetunedMcvUnit::shore;
+    }
+
+    private static boolean shore(int x, int y) {
+        Tile tile = Vars.world.tile(x, y);
+        return !WaterSurface.water(tile) || tile.solid();
+    }
+
+    @Override
+    public float floorSpeedMultiplier() {
+        if (!type.naval) return super.floorSpeedMultiplier();
+        return (floorOn().shallow ? 1f : 1.3f) * speedMultiplier;
     }
 
     private void syncUnitCap(boolean shouldApply) {

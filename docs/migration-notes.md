@@ -8,9 +8,9 @@
 
 - 项目由 `AtomicStatesMod`（`atomic-states`）重命名升级为 **失准弦 · Detuned String**（目录 `D:\Develop\DetunedString`，Mod ID `detuned-string`，主类 `detunedstring.DetunedStringMod`，输出产物 `build/libs/DetunedString.jar`）。
 - 内容基线同步至原仓库 `AtomicStates` 的 `origin/main`（`148a853`，V3.31+ / PR #296）：
-  - 现有 144 个内容 JSON，含 75 方块、5 物品、2 液体、17 状态、44 单位、1 天气。
-  - 6 份原版扩展补丁（`assets/patches/*.json`）。
-  - 684 张非缓存贴图，排除 `sprites/generated/`。其中 `sprites/ui/mcv-deploy.png` 和 `sprites/ui/mcv-pack.png` 分别用于展开和收起核心。战役装饰 `campaign-emblem.png` 沿用原子物态 `148a853` 的徽标原图。
+  - 现有 153 个内容 JSON，含 78 方块、11 物品、2 液体、16 状态、45 单位、1 天气。
+  - 7 份原版扩展补丁（`assets/patches/*.json`）。
+  - 722 张非缓存贴图，排除 `sprites/generated/`。其中 `sprites/ui/mcv-deploy.png` 和 `sprites/ui/mcv-pack.png` 分别用于展开和收起核心。战役装饰 `campaign-emblem.png` 沿用原子物态 `148a853` 的徽标原图。
   - 16 条音效（15 `.ogg` + `sonar.mp3`，保留原 `as-*` 与 `sonar` 文件名及引用）。
   - 2 份中英文双语包（`assets/bundles/*.properties`）。
   - 83 份旧版世处脚本（归档于 `docs/legacy-wp-scripts/`）。
@@ -38,6 +38,14 @@
 - 算子发生器按 `entangle-operator-wp.mlog` 每 3 刻结算一次，倍率只影响单次产额。详情页按处理器的 IPS 展示常速单台产量。多台先合计 IPS，再除以 60 代入原公式。原生制导引信仅在同一目标上比较最近距离。
 - `testNativeIntegration` 覆盖原版指令入口、敌方指令拒绝、蓝图确认、仓库分离与存读档、晶种重复落点、阵营隔离、产量倍率和目标切换。
 - `testClientUi` 使用 v160.8 桌面客户端检查混选分行、炮台模式切换与撤销、两种收起方式的进度条与移动时序、基地车到位与展开动画、指挥面板重建及算子详情。仅选中核心时才允许点地收起并移动。混选时可主动点击收起按钮，点地仍会向单位和其他建筑下令。停火会清除原集火目标并持续阻止自动射击，玩家手动接管时保留操作权。重新读图会清空停火状态。移动端、多人联机和完整战役通关仍需实机验收。
+
+### 星图通信记录
+
+`CommunicationLog` 统一展示已解锁的剧情。后续条目在这里登记列表文字、进度条件和回放方法。首次播放由剧情事件处理，回放方法只重现画面和对白，不能发奖励、切时钟或重写关卡状态。隐藏记录只在解锁后出现，存档中无需再维护一份剧情进度。
+
+### 铬矿与钇矿
+
+编辑器保留两种矿脉原图。对局加载时，`UnsurveyedOre` 在矿点索引建立前将未探明的矿层换为同一个无掉落物的覆盖层。原版 `Tile.overlayData` 中的 1、2 分别对应铬、钇，原版存档同时保存覆盖层和编号。服务端按玩家所控单位的位置揭示八方向连通矿脉，使用原版地块同步刷新钻头和采矿索引。探明结果在当前地图上共享。
 
 ## 阶段二规划（世处原生 Java 化）
 
@@ -100,7 +108,8 @@
   - `McvRespawn` 为玩家建造对应核心机，耗时 180 刻。车辆不提供物品接口。`McvVictory` 在原版胜负检查与 PvP 败方清理时计入存活基地车，保留地图主动关闭结算的设置。
   - `detunedstring.graphics.McvFx` 提供原生 `packEffect` / `deployEffect`。命令展开时，蓝图逐渐显现，方框向外扩大，底部进度条同步填充。命令收起时，方框向内收缩，进度条同步缩短。联机客户端按转发的建筑命令显示收起动画，根据同步的目标和位置估算展开进度。服务端决定实际收放时机。手动驾驶保留蓄力进度环。
 - **单位配置调整**：`aleph.json`、`bet.json`、`gimel.json` 加入 `"detuned-string-mcv-deploy"` 指令、原生 `crushDamage`（2.5 / 4.0 / 6.0），并设置 `"useUnitCap": false` 防止满人口打包核心时 MCV 被单位上限直接销毁。
-- `McvBehaviorTest` 的 12 项无头测试覆盖三阶核心往返、末核收放、库存与血量、地形和占位、解锁、存档、人口上限、战争迷雾、碾压、中心对齐及中断后重新蓄力。桌面客户端另行检查点击与画面中的进度条。
+- 水上核心 `core-marine` 与一级海上移动核心 `marine-mcv` 配对。收放需要完整的 2×2 水面。海上移动核心沿用基地车的存档格式和重生计时，按海军路线航行，重生时建造蓝藻。
+- `McvBehaviorTest` 的 13 项无头测试覆盖三阶陆上核心及水上核心往返、末核收放、库存与血量、地形和占位、解锁、存档、人口上限、战争迷雾、碾压、中心对齐及中断后重新蓄力。桌面客户端另行检查点击与画面中的进度条。
 
 ### 已完成：多诺莉安泰伯利亚生态与采矿原生 Java 化
 
