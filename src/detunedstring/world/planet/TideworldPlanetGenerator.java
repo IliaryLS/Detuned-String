@@ -5,6 +5,7 @@ import arc.math.Mathf;
 import arc.math.geom.Vec3;
 import arc.util.Log;
 import arc.util.noise.Simplex;
+import detunedstring.content.ChordaSea;
 import detunedstring.content.DetunedSectors;
 import mindustry.content.Blocks;
 import mindustry.game.Schematics;
@@ -25,12 +26,12 @@ import java.util.zip.GZIPInputStream;
 public class TideworldPlanetGenerator extends PlanetGenerator {
     private static final String GEO_RESOURCE = "/planets/tideworld-geo.bin.gz";
 
-    // Depth and elevation palette aligned with Age of Tides modern_world.png
-    private static final Color TRENCH = Color.valueOf("0c2038");
-    private static final Color ABYSSAL_PLAIN = Color.valueOf("1c4768");
-    private static final Color OCEAN_BASIN = Color.valueOf("2f6a8a");
-    private static final Color SLOPE_SHELF = Color.valueOf("79b0c0");
-    private static final Color SHALLOW_SHELF = Color.valueOf("cde4de");
+    // Keep the geology and shoreline elevations, grading the ocean toward turquoise reefs.
+    private static final Color TRENCH = Color.valueOf("0c2b3b");
+    private static final Color ABYSSAL_PLAIN = Color.valueOf("165b67");
+    private static final Color OCEAN_BASIN = Color.valueOf("268785");
+    private static final Color SLOPE_SHELF = Color.valueOf("62bbb0");
+    private static final Color SHALLOW_SHELF = Color.valueOf("b0e1d3");
     private static final Color COASTAL_SAND = Color.valueOf("c9c698");
     private static final Color LOWLAND = Color.valueOf("9fb081");
     private static final Color HIGHLAND = Color.valueOf("b5a085");
@@ -189,11 +190,11 @@ public class TideworldPlanetGenerator extends PlanetGenerator {
     protected void genTile(Vec3 position, TileGen tile) {
         float elev = sampleElevationMeters(position);
         if (elev <= -1000f) {
-            tile.floor = Blocks.deepwater;
+            tile.floor = ChordaSea.deep;
         } else if (elev <= -200f) {
-            tile.floor = Blocks.water;
+            tile.floor = ChordaSea.water;
         } else if (elev <= 0f) {
-            tile.floor = Blocks.sandWater;
+            tile.floor = ChordaSea.sand;
         } else if (elev <= 160f) {
             tile.floor = Blocks.sand;
         } else if (elev <= 650f) {
@@ -212,13 +213,13 @@ public class TideworldPlanetGenerator extends PlanetGenerator {
         pass((x, y) -> {
             float elev = noise(x, y, 5, 0.55f, 140f);
             if (elev < 0.40f) {
-                floor = Blocks.deepwater;
+                floor = ChordaSea.deep;
                 block = Blocks.air;
             } else if (elev < 0.58f) {
-                floor = Blocks.water;
+                floor = ChordaSea.water;
                 block = Blocks.air;
             } else if (elev < 0.65f) {
-                floor = Blocks.sandWater;
+                floor = ChordaSea.sand;
                 block = Blocks.air;
             } else if (elev < 0.72f) {
                 floor = Blocks.sand;
