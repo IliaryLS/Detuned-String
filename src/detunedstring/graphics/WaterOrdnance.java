@@ -54,11 +54,15 @@ final class WaterOrdnance {
             // Direct hitEntity runs after removal. Splash victims are notified
             // earlier and must not turn a surface blast into an air burst.
             Bullet b = e.bullet;
-            if (b != null && b.hit && !b.isAdded() && direct.add(b.id)) collision(b, e.unit);
+            if (WaterSettings.enabled() && b != null && b.hit && !b.isAdded() && direct.add(b.id)) collision(b, e.unit);
         });
         // Also catch removals between updates, before the queue is recycled.
         Events.run(EventType.Trigger.beforeGameUpdate, () -> collect(consumed));
         Events.run(EventType.Trigger.afterGameUpdate, () -> {
+            if (!WaterSettings.enabled()) {
+                consumed = removed == null ? 0 : removed.size;
+                return;
+            }
             collect(0);
             consumed = removed == null ? 0 : removed.size;
             explosions();
@@ -82,7 +86,7 @@ final class WaterOrdnance {
     }
 
     private void collect(int start) {
-        if (removed == null || start >= removed.size || player == null || !Fx.ripple.shouldCreate()) return;
+        if (!WaterSettings.enabled() || removed == null || start >= removed.size || player == null || !Fx.ripple.shouldCreate()) return;
         Core.camera.bounds(view).grow(96f);
         for (int i = start; i < removed.size; i++) {
             if (removed.get(i) instanceof Bullet b && !direct.contains(b.id) && view.contains(b.x, b.y)) {

@@ -18,7 +18,7 @@ float filteredRim(float x, float width){
 }
 
 // R/G drive the bow and stern. B records a one-tick impact. In the
-// unanimated fallback, draw this same ribbon directly in the liquid colour.
+// unanimated fallback, draw the local crest directly in the liquid colour.
 void main(){
     if(u_mode == 2 || u_mode == 4){
         float edge = max(0.0, 1.0 - dot(v_uv, v_uv));
@@ -33,21 +33,43 @@ void main(){
         gl_FragColor = vec4(0.58 * max(-pressure, 0.0), max(pressure, 0.0), 0.0, 0.0);
         return;
     }
-    float bank = (v_wake.g * 2.0 - 1.0) * clamp(3.0 * v_uv.x, -1.0, 1.0);
-    float tail = v_wake.b * 8.0;
-    float y = v_uv.y, x = abs(v_uv.x) * (1.0 + 0.085 * bank);
-    float life = v_wake.r * (1.0 - smoothstep(0.46 * tail, tail, y)) * (1.0 - 0.27 * bank);
-    float d = max(0.0, y - 0.38);
-    if(u_mode == 3){
-        // Entrained air washes out the water behind the propellers. Draw it
-        // separately so its colour and persistence cannot power the solver.
-        float spread = 0.72 + 0.27 * d;
-        float wash = (1.0 - smoothstep(0.04, spread, x)) * smoothstep(0.63, 1.12, y);
-        float fade = 1.0 - smoothstep(1.10, 4.25, y);
-        vec3 tint = mix(v_water, vec3(0.34, 0.93, 0.91), 0.72);
-        gl_FragColor = vec4(tint, 0.42 * wash * fade * life);
+    if(u_mode == 5){
+        // Localised travelling wave. Store signed world-space slopes in
+        // separate additive channels, never an illuminated strip.
+        float edge = max(0.0, 1.0 - dot(v_uv, v_uv));
+        vec2 n = v_water.rg * 2.0 - 1.0;
+        float arg = 6.2831853 * (4.0 * v_wake.g * dot(v_uv, n) + v_wake.b);
+        vec2 tilt = n * cos(arg);
+        float side = v_water.b * 3.0 - 1.0;
+        float lip = 0.0;
+        if(side > 1.5){
+            // Small, shearing eddies under the propeller wash.
+            vec2 crossFlow = vec2(-n.y, n.x);
+            float crossPhase = dot(v_uv, crossFlow) * 7.0;
+            tilt = n * sin(arg + 1.7 * sin(crossPhase)) + crossFlow * cos(crossPhase - arg * 0.72);
+        }
+        if(abs(side) > 0.5 && side < 1.5){
+            // The cusp is the envelope of the freely travelling groups.
+            // Its outward normal is rotated a further 35 degrees from n.
+            vec2 outward = n * 0.816497 + vec2(-n.y, n.x) * (side * 0.577350);
+            float d = dot(v_uv, outward) - 0.15;
+            float flank = d * 9.0 * (1.0 - smoothstep(0.0, 0.37, abs(d)));
+            tilt = tilt * (1.0 - smoothstep(0.04, 0.65, d)) - outward * flank;
+            lip = (1.0 - smoothstep(0.0, 0.15, abs(d))) * (0.52 + 0.32 * sin(arg));
+        }
+        float envelope = v_wake.r * edge * edge;
+        gl_FragColor = (max(vec4(tilt.x, -tilt.x, tilt.y, -tilt.y), vec4(0.0)) + lip) * envelope;
         return;
     }
+    if(u_mode == 3){
+        float r = max(0.0, 1.0 - dot(v_uv, v_uv));
+        gl_FragColor = vec4(vec3(1.0), 0.18 * v_wake.r * r * r * r);
+        return;
+    }
+    float bank = (v_wake.g * 2.0 - 1.0) * clamp(3.0 * v_uv.x, -1.0, 1.0);
+    float y = v_uv.y, x = abs(v_uv.x) * (1.0 + 0.085 * bank);
+    float life = (v_wake.b * 1.5) * v_wake.r * (1.0 - smoothstep(1.12, 1.66, y)) * (1.0 - 0.27 * bank);
+    float d = max(0.0, y - 0.38);
     float blade = 1.50 * sqrt(max(0.0, y + 0.021));
     float lip = x - min(blade, 0.93 + 0.53 * d);
     float bow = 1.0 - smoothstep(0.12, 0.81, y);
@@ -72,7 +94,11 @@ void main(){
         float lane = max(0.0, 0.85 - 1.22 * max(0.0, y - 0.76));
         float inward = filteredRim(x - lane, width + 0.04 * d) * power
             * smoothstep(0.62, 0.92, y) * (1.0 - smoothstep(1.40, 1.67, y));
-        gl_FragColor = vec4(1.70 * bowWave + 0.16 * stern + 0.28 * inward, 1.15 * stern, 0.0, 0.0);
+        // A steady translating footprint. Outgoing gravity waves retain
+        // their own momentum after leaving the shoulders.
+        float contact = 1.0 - 0.40 * smoothstep(0.46, 1.18, y);
+        gl_FragColor = vec4(1.82 * bowWave * contact + 0.16 * stern + 0.58 * inward,
+            1.15 * stern, 0.0, 0.0);
         return;
     }
     float value = crest * (1.0 + 0.10 * facing) + echo - shadow;

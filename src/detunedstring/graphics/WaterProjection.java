@@ -48,7 +48,7 @@ final class WaterProjection {
 
     private float wakeMix(Tile t, float light) {
         if (!wakePass) return packed(color(t), light);
-        // One wave texel is one world unit. Pass its width in ribbon coordinates.
+        // One wave texel is one world unit. Pass its width in hull coordinates.
         return Color.toFloatBits(0f, inverseBeam, 0f, Mathf.clamp(0.5f + 0.5f * light));
     }
 
@@ -75,25 +75,28 @@ final class WaterProjection {
         return water(World.toTile(x), World.toTile(y));
     }
 
-    /** Wake UVs measure signed distance across the beam and distance aft in hull lengths. */
-    void strip(float ax, float ay, float nx, float ny, float start, float bx, float by, float mx, float my,
-               float end, float halfBeam) {
+    // A single, rigid hull footprint. Bending a wide strip around old
+    // headings can invert its triangles on the inside of a tight turn.
+    void hull(float x, float y, float c, float s, float length, float halfBeam) {
         inverseBeam = Math.min(1f, 1f / halfBeam);
-        // Project the sun onto the segment's average port and forward axes before widening the strip.
-        float portX = (nx + mx) * 0.5f, portY = (ny + my) * 0.5f;
-        float portLight = -portX * Sunlight.sx - portY * Sunlight.sy;
-        float bowLight = -portY * Sunlight.sx + portX * Sunlight.sy;
-        float aWidth = 1.52f + Math.max(0f, start) * 0.86f;
-        float bWidth = 1.52f + Math.max(0f, end) * 0.86f;
-        nx *= halfBeam * aWidth;
-        ny *= halfBeam * aWidth;
-        mx *= halfBeam * bWidth;
-        my *= halfBeam * bWidth;
-        corner(0, ax - nx, ay - ny, -aWidth, start);
-        corner(4, ax + nx, ay + ny, aWidth, start);
-        corner(8, bx + mx, by + my, bWidth, end);
-        corner(12, bx - mx, by - my, -bWidth, end);
-        project(Core.atlas.white(), true, portLight, bowLight);
+        float ax = x + c * length * 0.60f, ay = y + s * length * 0.60f;
+        float bx = x - c * length * 1.20f, by = y - s * length * 1.20f;
+        float nx = -s * halfBeam * 2.05f, ny = c * halfBeam * 2.05f;
+        corner(0, ax - nx, ay - ny, -2.05f, -0.10f);
+        corner(4, ax + nx, ay + ny, 2.05f, -0.10f);
+        corner(8, bx + nx, by + ny, 2.05f, 1.70f);
+        corner(12, bx - nx, by - ny, -2.05f, 1.70f);
+        project(Core.atlas.white(), true, s * Sunlight.sx - c * Sunlight.sy, -c * Sunlight.sx - s * Sunlight.sy);
+    }
+
+    // Circular deposits have no heading. Use the same water/fog clipping
+    // as reflections, without a floor tint or a texture lookup.
+    void foam(float x, float y, float r) {
+        corner(0, x - r, y - r, -1f, -1f);
+        corner(4, x - r, y + r, -1f, 1f);
+        corner(8, x + r, y + r, 1f, 1f);
+        corner(12, x + r, y - r, 1f, -1f);
+        project(Core.atlas.white(), false, 0f, 0f);
     }
 
     void draw(TextureRegion image, float x, float y, float w, float h, float degrees) {

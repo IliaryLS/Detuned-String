@@ -3,6 +3,9 @@ uniform sampler2D u_texture;
 uniform int u_pass;
 uniform vec4 u_delta;
 uniform vec2 u_shares;
+uniform float u_darkness;
+uniform vec4 u_lightArea;
+uniform sampler2D u_lights;
 uniform vec2 u_pixels;
 uniform sampler2D u_lamp;
 uniform vec4 u_cellRect;
@@ -143,7 +146,7 @@ float shifted(vec2 offset){
     return iconAlpha(v_region.xy + d * u_invSize * (4.0 * v_edge.r));
 }
 
-void main(){
+void reflectSurface(){
     float wet = waterWeight();
     if(u_pass == 1){
         // Undo the stock projection in place. Fade its removal at the actual
@@ -181,7 +184,8 @@ void main(){
     float phase = u_time * 0.047 * u_motion;
     float y = floor(v_point.y * 0.8);
     float wave = sin(y * 0.82 + phase) + 0.55 * sin(y * 2.11 - phase * 1.13 + v_point.x * 0.028);
-    vec4 field = waveField(v_point.xy, vec3(0.0));
+    float wash;
+    vec4 field = waveField(v_point.xy, vec3(0.0), wash);
     vec2 tilt = (field.xy + vec2(1.18, 0.54) * v_surge) * wet;
     // The projected eye is fixed in map space. Facets grazing the eye catch
     // light. Fast changes of normal break up the image at a moving crest.
@@ -190,7 +194,7 @@ void main(){
     float fresnel = grazing * grazing * grazing * grazing * grazing;
     float rough = smoothstep(0.055, 1.10, length(tilt) + 7.0 * field.w * wet);
     float broken = smoothstep(0.012, 0.114, field.w * wet);
-    float visibility = 1.0 + rough * (1.65 * fresnel - 0.34) - 0.22 * broken;
+    float visibility = 1.0 + rough * (1.65 * fresnel - 0.34) - 0.22 * broken - 0.70 * wash;
     if(u_pass == 2 || u_pass == 4){
         vec2 drift = vec2(0.20 * swell + 0.06 * wave * u_motion, 0.0) * wet
             + vec2(1.34, 1.76) * tilt;
@@ -219,4 +223,18 @@ void main(){
     vec4 edge = bank(0.10 * wave * wet + 0.15 * bend, tilt.y, depth);
     float fade = 1.0 - smoothstep(0.30, 1.0, depth);
     gl_FragColor = vec4(edge.rgb, reflectionStrength * wet * edge.a * fade * (0.75 + 0.08 * wave) * visibility);
+}
+
+// Native light.frag removes local light alpha from ambient darkness.
+// Apply that same factor to the mirror only, never to the shadow correction.
+void main(){
+    reflectSurface();
+    if(u_pass != 1 && u_darkness > 0.0){
+        vec2 uv = (v_point.xy - u_lightArea.xy) * u_lightArea.zw;
+        float local = 0.0;
+        if(u_lightArea.z > 0.0 && all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))){
+            local = texture2D(u_lights, uv).a;
+        }
+        gl_FragColor.a *= clamp(1.0 - u_darkness + local, 0.0, 1.0);
+    }
 }

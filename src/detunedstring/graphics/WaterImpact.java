@@ -175,30 +175,14 @@ final class WaterImpact implements WaterInteraction.Source {
     }
 
     void drawSplash(WaterProjection water, float now) {
-        float cx = sinkX(now), cy = sinkY(now);
-        // Replay native particles at game time so pause, fog and map changes also
-        // apply to the whole effect. The aircraft splash replaces the explosion.
+        // Each sinking piece already displaces the surface through contact().
+        // Only replay the droplets at game time so they respect pause and fog.
         float ticks = now - start;
-        if (!Fx.ripple.shouldCreate()) return;
+        if (!Fx.hitLiquid.shouldCreate()) return;
         float z = Draw.z();
         if (ticks < Fx.hitLiquid.lifetime && water.clear(x, y, 18f)) {
             tint.set(WaterProjection.color(world.tileWorld(x, y))).mul(1.46f);
             Fx.hitLiquid.render(seed, tint, ticks, Fx.hitLiquid.lifetime, angle + 90f, x, y, null);
-        }
-        float late = ticks - life * 0.69f;
-        float scale = Mathf.clamp(size / 14f, 0.8f, 2.4f);
-        if (late >= 0f && late < 30f * scale && water.clear(cx, cy, 6f * scale + 1f)) {
-            tint.set(WaterProjection.color(world.tileWorld(cx, cy)));
-            Fx.ripple.render(seed, tint, late, 30f * scale, scale, cx, cy, null);
-        }
-        for (int i = 0; i < pieces.length; i++) {
-            float t = ticks - life * (0.44f + 0.18f * i);
-            if (t < 0f || t >= Fx.bubble.lifetime) continue;
-            Piece p = pieces[i];
-            float bx = p.x, by = p.y;
-            if (p.depth >= 1f || !water.clear(bx, by, 8f)) continue;
-            tint.set(WaterProjection.color(world.tileWorld(bx, by))).mul(1.29f);
-            Fx.bubble.render(seed + i, tint, t, Fx.bubble.lifetime, 3f, bx, by, null);
         }
         Draw.z(z);
     }

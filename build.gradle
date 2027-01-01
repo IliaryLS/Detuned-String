@@ -102,11 +102,22 @@ jar {
     }
 }
 
+def lightingKeys = ['ui.detuned-string-lighting'] as Set
+['off', 'light', 'balanced', 'fine', 'custom', 'details'].each { lightingKeys.add('ui.detuned-string-water-' + it) }
+['enabled', 'hull', 'spread', 'dispersion', 'foam', 'turbulence', 'lighting', 'rain', 'wind', 'ocean', 'breakers', 'spray'].each {
+    lightingKeys.add('setting.detuned-string-water-' + it + '.name')
+}
+['reflections', 'ice-reflections', 'reflection-light', 'side-shadows', 'shadow-length', 'solar-shadows', 'binary-sun'].each {
+    lightingKeys.add('setting.detuned-string-' + it + '.name')
+    lightingKeys.add('setting.detuned-string-' + it + '.description')
+}
+
 def lightingJar = tasks.register('lightingJar', Jar) {
     group = 'build'
     description = 'Packages the standalone client lighting mod for vanilla Mindustry'
     archiveFileName = 'DetunedStringLighting.jar'
     inputs.property('modVersion', project.version)
+    inputs.property('lightingKeys', lightingKeys)
     from sourceSets.lighting.output
     from('lighting/mod.hjson') {
         filteringCharset = 'UTF-8'
@@ -123,12 +134,7 @@ def lightingJar = tasks.register('lightingJar', Jar) {
         into 'bundles'
         include 'bundle.properties', 'bundle_zh_CN.properties'
         filteringCharset = 'UTF-8'
-        def keys = ['ui.detuned-string-lighting'] as Set
-        ['reflections', 'ice-reflections', 'side-shadows', 'shadow-length', 'solar-shadows', 'binary-sun'].each { key ->
-            keys.add('setting.detuned-string-' + key + '.name')
-            keys.add('setting.detuned-string-' + key + '.description')
-        }
-        filter { String line -> keys.contains(line.split('=', 2)[0].trim()) ? line : null }
+        filter { String line -> lightingKeys.contains(line.split('=', 2)[0].trim()) ? line : null }
     }
 }
 
@@ -148,7 +154,9 @@ tasks.register('verifyLighting') {
             assert files.every { it in ['mod.hjson', 'META-INF/MANIFEST.MF'] ||
                 it.startsWith('detunedstring/lighting/') || it.startsWith('bundles/') || it.startsWith(lightingShaders + '/') }
             ['bundles/bundle.properties', 'bundles/bundle_zh_CN.properties'].each { path ->
-                assert jar.getInputStream(jar.getEntry(path)).getText('UTF-8').readLines().size() == 13
+                def lines = jar.getInputStream(jar.getEntry(path)).getText('UTF-8').readLines()
+                assert lines.size() == lightingKeys.size()
+                assert lines.collect { it.split('=', 2)[0].trim() }.toSet() == lightingKeys
             }
         }
     }

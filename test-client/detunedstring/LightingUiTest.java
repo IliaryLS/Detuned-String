@@ -12,7 +12,14 @@ import arc.graphics.g2d.Draw;
 import arc.graphics.g2d.Fill;
 import arc.graphics.g2d.TextureRegion;
 import arc.math.Mathf;
+import arc.scene.ui.Button;
+import arc.scene.ui.Label;
+import arc.scene.ui.Slider;
+import arc.scene.ui.TextButton;
+import arc.scene.ui.layout.Collapser;
+import arc.scene.ui.layout.Table;
 import arc.struct.StringMap;
+import arc.util.Reflect;
 import arc.util.ScreenUtils;
 import arc.util.Time;
 import mindustry.ClientLauncher;
@@ -37,6 +44,9 @@ import static mindustry.Vars.*;
 public class LightingUiTest extends ClientLauncher {
     private static final String lighting = "detuned-string-lighting", iceKey = "detuned-string-ice-reflections";
     private static final String binaryKey = "detuned-string-binary-sun";
+    private static final String lightKey = "detuned-string-reflection-light";
+    private static final String water = "detuned-string-water-";
+    private Table options;
     private static final int width = 1280, height = 800;
     private static Fi dir;
     private int frame;
@@ -79,11 +89,16 @@ public class LightingUiTest extends ClientLauncher {
         var categories = ui.settings.getCategories().select(c -> c.name.equals("光影"));
         check(categories.size == 1, "lighting categories: " + categories.size);
         var settings = categories.first().table.getSettings();
+        options = categories.first().table;
+        check(Boolean.TRUE.equals(Core.settings.getDefault(water + "enabled")), "lighting default");
         check(settings.count(s -> binaryKey.equals(s.name)) == 1 && Boolean.FALSE.equals(Core.settings.getDefault(binaryKey)),
             "single opt-in binary switch");
         Core.settings.put(binaryKey, false);
         check(settings.count(s -> iceKey.equals(s.name)) == 1 && Boolean.TRUE.equals(Core.settings.getDefault(iceKey)),
             "ice control and default");
+        check(settings.count(s -> lightKey.equals(s.name)) == 1 && Boolean.FALSE.equals(Core.settings.getDefault(lightKey)),
+            "opt-in reflection lighting");
+        Core.settings.put(lightKey, false);
     }
 
     private Block floor(int x, int y) {
@@ -592,6 +607,68 @@ public class LightingUiTest extends ClientLauncher {
         check(enabled ? count == 0 : count > 500, "stock turret shadow toggle");
     }
 
+    private byte[] beforeLight, afterLight;
+    private final int[] reference = new int[2];
+    private float horizonLight;
+
+    private void lightScene() {
+        logic.reset();
+        state.map = new mindustry.maps.Map(StringMap.of("name", "Night flight"));
+        state.rules.canGameOver = state.rules.pvpAutoPause = state.rules.waves = false;
+        state.rules.lighting = true;
+        state.rules.unitLight = false;
+        state.rules.ambientLight.set(0.08f, 0.10f, 0.18f, 0.78f);
+        world.loadGenerator(128, 104, tiles -> {
+            for (int x = 0; x < tiles.width; x++) for (int y = 0; y < tiles.height; y++) {
+                tiles.set(x, y, new Tile(x, y, Blocks.deepwater, Blocks.air, Blocks.air));
+            }
+            tiles.getn(19, 77).setBlock(Blocks.coreShard, Team.sharded);
+        });
+        player.team(Team.sharded);
+        logic.play();
+        ui.hudfrag.shown = false;
+        Core.settings.put("drawlight", true);
+        renderer.setScale(7f);
+        renderer.camerascale = renderer.getScale();
+        unit(UnitTypes.zenith, 57, 27, 35);
+        unit(UnitTypes.horizon, 71, 22, 140);
+        horizonLight = UnitTypes.horizon.lightRadius;
+        // Isolate the two reflections before the native night overlay, sprites
+        // and shadow correction. Only sample on frames used in the comparison.
+        Events.run(EventType.Trigger.draw, () -> {
+            if (frame < 728 || frame > 752 || frame % 4 != 0) return;
+            float z = Draw.z();
+            Draw.draw(Layer.debris - 0.71f, () -> beforeLight = lightPixels());
+            Draw.draw(Layer.debris - 0.69f, () -> afterLight = lightPixels());
+            Draw.z(z);
+        });
+    }
+
+    private byte[] lightPixels() {
+        Draw.flush();
+        return ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
+    }
+
+    private void mirrorStrength(String scene, float ambient) {
+        check(beforeLight != null && afterLight != null, "missing reflection pass");
+        int[] contrast = new int[2];
+        for (int i = 0; i < beforeLight.length; i += 4) {
+            int side = i / 4 % width < width / 2 ? 0 : 1;
+            for (int j = i; j < i + 3; j++) contrast[side] += Math.abs((beforeLight[j] & 255) - (afterLight[j] & 255));
+        }
+        beforeLight = afterLight = null;
+        if (reference[0] == 0) {
+            check(contrast[0] > 10000 && contrast[1] > 10000, "missing baseline reflections");
+            System.arraycopy(contrast, 0, reference, 0, 2);
+        }
+        float a = (float)contrast[0] / reference[0], b = (float)contrast[1] / reference[1];
+        System.out.printf("[LIGHT] %s zenith=%.3f horizon=%.3f%n", scene, a, b);
+        shot("light-" + scene);
+        check(Math.abs(b - ambient) < 0.05f, "unlit control " + scene);
+        check(state.rules.unitLight ? a > b + 0.15f && a <= 1.02f : Math.abs(a - ambient) < 0.05f,
+            "reflection lighting " + scene);
+    }
+
     @Override
     public void update() {
         try {
@@ -722,6 +799,9 @@ public class LightingUiTest extends ClientLauncher {
                 case 378 -> enableCell();
                 case 379 -> {
                     checkPaint(false);
+                    // Isolate the sinking impulse. An open sea keeps moving
+                    // after it dissipates; WaveUiTest covers that surface.
+                    options.<Slider>find(water + "ocean").setValue(0f);
                     probe.remove();
                     Core.settings.put("animatedwater", true);
                     state.set(State.playing);
@@ -733,6 +813,7 @@ public class LightingUiTest extends ClientLauncher {
                     probe.type.drawCell = true;
                 }
                 case 661 -> {
+                    options.<Slider>find(water + "ocean").setValue(100f);
                     probe.type.wobble = originalWobble;
                     restoreProbe();
                     probe.remove();
@@ -820,7 +901,93 @@ public class LightingUiTest extends ClientLauncher {
                         check(!java.util.Arrays.equals(off, chorda), "Chorda should use both stars automatically");
                         state.rules.planet = mindustry.content.Planets.serpulo;
                     }
-                    System.out.println("[PASS] Lighting, ice, vanilla wrecks, building edges and twin suns");
+                    lightScene();
+                }
+                case 725 -> state.set(State.paused);
+                case 729 -> {
+                    mirrorStrength("off", 1f);
+                    Core.settings.put(lightKey, true);
+                    state.rules.ambientLight.a = 0f;
+                }
+                case 733 -> {
+                    mirrorStrength("day", 1f);
+                    state.rules.ambientLight.a = 0.78f;
+                }
+                case 737 -> {
+                    mirrorStrength("night", 0.22f);
+                    // Keep the right-hand aircraft dark as a simultaneous control.
+                    UnitTypes.horizon.lightRadius = 0f;
+                    state.rules.unitLight = true;
+                }
+                case 741 -> {
+                    mirrorStrength("unit", 0.22f);
+                    state.rules.unitLight = false;
+                    UnitTypes.horizon.lightRadius = horizonLight;
+                }
+                case 745 -> {
+                    mirrorStrength("extinguished", 0.22f);
+                    Core.settings.put("drawlight", false);
+                }
+                case 749 -> {
+                    mirrorStrength("no-lighting", 1f);
+                    Core.settings.put("drawlight", true);
+                    Core.settings.put(lightKey, false);
+                    options.find(water + "off").fireClick();
+                }
+                case 753 -> {
+                    mirrorStrength("vanilla", 0f);
+                    check(!Core.settings.getBool(water + "enabled") && Core.settings.getBool("detuned-string-reflections"),
+                        "vanilla mode changed individual controls");
+                    options.find(water + "balanced").fireClick();
+                    ui.settings.show();
+                }
+                case 777 -> {
+                    Table menu = Reflect.get(ui.settings, "menu");
+                    menu.find(e -> e instanceof TextButton b && b.getText().toString().equals("光影")).fireClick();
+                }
+                case 785 -> {
+                    Collapser fold = options.find(water + "sliders");
+                    Button balanced = options.find(water + "balanced");
+                    check(fold.isCollapsed() && balanced.isChecked(), "default preset and collapsed sliders");
+                    shot("lighting-presets");
+                    options.find(water + "fine").fireClick();
+                    options.find(water + "details").fireClick();
+                }
+                case 789 -> {
+                    Collapser fold = options.find(water + "sliders");
+                    Slider foam = options.find(water + "foam");
+                    check(!fold.isCollapsed() && foam.getValue() > 100f && foam.getMaxValue() == 150f,
+                        "detailed preset and slider range");
+                    foam.setValue(65f);
+                }
+                case 793 -> {
+                    Label mode = options.find(water + "mode");
+                    check(mode.getText().toString().equals("自定义"), "custom preset");
+                    shot("lighting-custom");
+                    Core.settings.manualSave();
+                    Core.settings.load();
+                    check(Core.settings.getInt(water + "foam") == 65, "foam not saved");
+                    options.find(water + "off").fireClick();
+                }
+                case 797 -> {
+                    check(!Core.settings.getBool(water + "enabled"), "vanilla preset");
+                    TextButton nativeButton = options.find(water + "off");
+                    Label mode = options.find(water + "mode");
+                    check(nativeButton.isChecked() && nativeButton.getText().toString().equals("原生")
+                        && mode.getText().toString().equals("原生"), "native preset label");
+                    shot("lighting-vanilla");
+                    options.getChildren().peek().fireClick(); // native Reset to Defaults
+                }
+                case 801 -> {
+                    Button balanced = options.find(water + "balanced");
+                    check(Core.settings.getBool(water + "enabled") && balanced.isChecked(), "reset to balanced");
+                    for (String key : new String[]{"hull", "spread", "dispersion", "foam", "turbulence", "lighting", "rain", "wind", "ocean", "breakers", "spray"}) {
+                        Slider s = options.find(water + key);
+                        check(s.getValue() == 100f && Core.settings.getInt(water + key) == 100, "reset " + key);
+                    }
+                    Core.settings.manualSave();
+                    System.out.println("[PASS] Lighting presets, native rendering, custom sliders and reset");
+                    System.out.println("[PASS] Lighting, ice, vanilla wrecks, building edges, twin suns and local lights");
                     System.exit(0);
                 }
             }

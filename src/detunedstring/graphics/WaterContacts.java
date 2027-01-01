@@ -1,16 +1,17 @@
 package detunedstring.graphics;
 
 import arc.graphics.Color;
-import arc.graphics.g2d.Draw;
 import arc.math.Mathf;
 import arc.math.geom.Rect;
 import arc.struct.FloatSeq;
 import arc.struct.IntMap;
 import mindustry.content.Fx;
 import mindustry.entities.Leg;
+import mindustry.entities.Puddles;
 import mindustry.gen.Groups;
 import mindustry.gen.Legsc;
 import mindustry.gen.Unit;
+import mindustry.world.Tile;
 
 import static mindustry.Vars.world;
 
@@ -18,12 +19,11 @@ import static mindustry.Vars.world;
 final class WaterContacts implements WaterInteraction {
     private final WaterProjection surface;
     private final Rect view;
-    private final Color tint = new Color();
     final FloatSeq sources = new FloatSeq();
     private final IntMap<Stride> walkers = new IntMap<>();
     final FloatSeq steps = new FloatSeq();
-    private int frame, effectEnd;
-    private float now;
+    private int frame, cursor;
+    private float now, nextContact;
 
     WaterContacts(WaterProjection surface, Rect view) {
         this.surface = surface;
@@ -34,13 +34,8 @@ final class WaterContacts implements WaterInteraction {
         sources.clear();
         steps.clear();
         walkers.clear();
-        effectEnd = 0;
-    }
-
-    // LegsComp submits its floor effect during the unit update. Effects
-    // appended later by render callbacks belong to other sources.
-    void afterUpdate() {
-        effectEnd = Groups.effect.size();
+        nextContact = 0f;
+        cursor = 0;
     }
 
     void begin(float time) {
@@ -93,7 +88,6 @@ final class WaterContacts implements WaterInteraction {
             if (!landing || (u.type.legContinuousMove && !u.moving())) continue;
             float x = leg.base.x, y = leg.base.y;
             if (!view.contains(x, y) || !surface.waterAt(x, y)) continue;
-            removeStepRing(u, x, y);
             var foot = u.type.footRegion;
             float size = foot != null && foot.found() ? foot.width * foot.scl() : u.hitSize * 0.35f;
             float radius = Mathf.clamp(2.8f + size * 0.74f, 4f, 10f);
@@ -102,39 +96,56 @@ final class WaterContacts implements WaterInteraction {
         }
     }
 
-    private void removeStepRing(Unit u, float x, float y) {
-        var tile = world.tileWorld(x, y);
-        if (tile.floor().walkEffect != Fx.ripple) return;
-        // Groups.all updates before Groups.unit, so this foot's ring has
-        // not aged yet. Preserve other ripples, the walk sound and dry dust.
-        for (int i = Math.min(effectEnd, Groups.effect.size()) - 1; i >= 0; i--) {
-            var e = Groups.effect.index(i);
-            if (e.effect == Fx.ripple && e.time == 0f && e.data == null && e.x == x && e.y == y
-                && e.rotation == Fx.ripple.baseRotation + u.type.rippleScale && e.color.equals(tile.getFloorColor())) {
-                e.remove();
-                return;
-            }
-        }
-    }
-
+    // Replace stock water sprites before Groups.draw. Unit walking, drowning
+    // and liquid deposits emit these independently of LegsComp. A foot that
+    // already submitted pressure at this position must not drive it twice.
     void end() {
-        effectEnd = 0;
         var it = walkers.entries();
         while (it.hasNext()) if (it.next().value.seen != frame) it.remove();
+        for (int i = Groups.effect.size() - 1; i >= 0; i--) {
+            var e = Groups.effect.index(i);
+            if ((e.effect != Fx.ripple && e.effect != Fx.bubble) || e.data != null) continue;
+            float x = e.x, y = e.y;
+            var tile = world.tileWorld(x, y);
+            if (tile == null) continue;
+            boolean bubble = e.effect == Fx.bubble;
+            if (!tile.floor().isLiquid && (bubble || !puddleRipple(tile, e.color))) continue;
+            float scale = Mathf.clamp(e.rotation * (bubble ? 0.125f : 1f), 0.5f, 2.5f);
+            e.remove();
+            // Small puddles on dry land have no connected surface to disturb.
+            if (steps.size >= 128 * 4 || !view.contains(x, y) || !surface.liquid(tile.x, tile.y) || covered(x, y)) continue;
+            steps.add(x, y, 2.5f + 1.6f * scale, (bubble ? 0.055f : 0.14f) * scale);
+        }
     }
 
-    // No solver or animated water. Replay small native rings without spawning
-    // effects, touching the one-shot budget, or advancing while paused.
-    void fallback() {
-        float z = Draw.z();
-        for (int i = 0; i < sources.size; i += 4) {
-            float x = sources.items[i], y = sources.items[i + 1], radius = sources.items[i + 2];
-            // Fx.ripple derives its own lifetime and radius from rotation.
-            float t = (now % 30f) / 30f, scale = radius / 6f, life = 30f * scale;
-            if (!surface.clear(x, y, (2f + 4f * t) * scale + 1f)) continue;
-            tint.set(WaterProjection.color(world.tileWorld(x, y))).a(Math.abs(sources.items[i + 3]));
-            Fx.ripple.render(i, tint, t * life, life, scale, x, y, null);
+    // Puddles.deposit can place the effect halfway between two tiles.
+    // A walking unit can also overlap a puddle without standing at its centre.
+    private boolean puddleRipple(Tile tile, Color color) {
+        for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) {
+            var p = Puddles.get(world.tile(tile.x + dx, tile.y + dy));
+            if (p != null && p.liquid != null && p.liquid.color.equals(color)) return true;
         }
-        Draw.z(z);
+        return false;
+    }
+
+    private boolean covered(float x, float y) {
+        for (int i = 0; i < steps.size; i += 4) {
+            if (Mathf.within(x, y, steps.items[i], steps.items[i + 1], 0.75f)) return true;
+        }
+        return false;
+    }
+
+    // Reuse the limited CPU wave budget when the native liquid shaders
+    // are unavailable. Leave room for individual footsteps and impacts.
+    void fallback() {
+        if (now < nextContact || sources.size == 0) return;
+        nextContact = now + 18f;
+        for (int n = 0; n < sources.size && steps.size < 4 * 4; n += 4) {
+            if (cursor >= sources.size) cursor = 0;
+            int i = cursor;
+            cursor += 4;
+            steps.add(sources.items[i], sources.items[i + 1], Math.min(8f, sources.items[i + 2]),
+                0.32f * sources.items[i + 3]);
+        }
     }
 }
