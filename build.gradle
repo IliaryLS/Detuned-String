@@ -395,6 +395,8 @@ if (project.hasProperty('mindustryClientJar')) {
         'Checks picking, landing, repairs and restored lighting of the orbital hub', [fullJar])
     registerUi('testAcceleratorUi', 'accelerator-ui', 'detunedstring.AcceleratorUiTest',
         'Checks interplanetary launch selection and landing in the desktop client', [fullJar])
+    registerUi('testEbbUi', 'ebb-ui', 'detunedstring.EbbUiTest',
+        'Checks the coastal guide, isolated plots, capture and optional routes in the desktop client', [fullJar])
     registerUi('testMcvAlerts', 'mcv-alerts', 'detunedstring.CommandUiTest',
         'Checks mobile core alerts and camera tracking', [fullJar]).configure {
         systemProperty 'detuned.mcvAlerts', 'true'

@@ -543,13 +543,15 @@ public final class DoraliaSystem {
         }
     }
 
-    /**
-     * Strikes or assimilates an enemy building. Never assimilates Cores or Resonance towers.
-     */
+    public static float strikeDamage(float maxHealth, int size, boolean onOre) {
+        return maxHealth * 0.10f + 500f * size * (onOre ? ORE_DMG_MULT : 1.0f);
+    }
+
+    /** Strikes or assimilates an enemy building. Never assimilates cores or resonance towers. */
     public static void strikeBuilding(Building attacker, Building target, boolean onOre) {
         if (attacker == null || target == null || !target.isValid()) return;
         ensureResolved();
-        float damage = target.maxHealth * 0.10f + 500f * attacker.block.size * (onOre ? ORE_DMG_MULT : 1.0f);
+        float damage = strikeDamage(target.maxHealth, attacker.block.size, onOre);
         if (target.health - damage <= 0f
             && target.block != resonanceTower
             && !(target instanceof CoreBlock.CoreBuild)) {

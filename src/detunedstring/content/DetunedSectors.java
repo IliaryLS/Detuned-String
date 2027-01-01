@@ -1,6 +1,7 @@
 package detunedstring.content;
 
 import detunedstring.world.campaign.SkyRingMission;
+import mindustry.type.Sector;
 import mindustry.type.SectorPreset;
 
 /**
@@ -32,8 +33,18 @@ public class DetunedSectors {
             showSectorLandInfo = true;
         }};
 
-        afterTheEbb = new SectorPreset("after-the-ebb", DetunedPlanets.chorda, 15) {{
+        // A peaceful map is normally considered conquered on arrival. F1 owns this event.
+        var chorda = DetunedPlanets.chorda;
+        chorda.sectors.set(15, new Sector(chorda, chorda.sectors.get(15).tile) {
+            @Override public boolean isCaptured() {
+                return info.wasCaptured && (isBeingPlayed() || hasBase());
+            }
+        });
+        afterTheEbb = new SectorPreset("after-the-ebb", chorda, 15) {{
             difficulty = 4;
+            overrideLaunchDefaults = true;
+            allowLaunchSchematics = allowLaunchLoadout = false;
+            captureWave = 0;
             addStartingItems = true;
             showSectorLandInfo = true;
         }};

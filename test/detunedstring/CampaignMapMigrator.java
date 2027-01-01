@@ -7,6 +7,7 @@ import arc.struct.StringMap;
 import arc.util.io.CounterInputStream;
 import detunedstring.world.doralia.DoraliaSystem;
 import detunedstring.world.campaign.BrokenMoonMap;
+import detunedstring.world.campaign.EbbMap;
 import mindustry.Vars;
 import mindustry.content.Blocks;
 import mindustry.game.Rules;
@@ -69,7 +70,7 @@ public class CampaignMapMigrator {
         new MapSpec(
             "after-the-ebb",
             "退潮以后",
-            "紧邻碎月群岛东侧的退潮海湾，衔接到蚀月沙洲的过渡战区。",
+            "从南堤向东飞往隔离岛，在西舱完成同化对照实验。全岛开放后可自由建设或前往蚀月沙洲。",
             "退潮以后.msav",
             // MCV core/display, Doralia ecology/mining, Entangle logistics/operator
             new int[]{262, 87}, new int[]{262, 88},
@@ -175,6 +176,7 @@ public class CampaignMapMigrator {
         // Convert before counting retained processors. The campaign conversion also removes
         // the five obsolete event scripts left by the earlier native migration.
         int removedWps = spec.outName.equals("broken-moon-islands") ? BrokenMoonMap.convert(Vars.state.rules) : 0;
+        if (spec.outName.equals("after-the-ebb")) removedWps += EbbMap.convert(Vars.state.rules);
         int remappedWps = 0;
         int keptWps = 0;
 
