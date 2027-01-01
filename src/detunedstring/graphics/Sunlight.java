@@ -30,6 +30,8 @@ import mindustry.type.Sector;
 import mindustry.type.UnitType;
 import mindustry.world.Tile;
 import mindustry.world.meta.Attribute;
+import mindustry.world.blocks.defense.AutoDoor;
+import mindustry.world.blocks.defense.Door;
 import mindustry.world.blocks.defense.Wall;
 import mindustry.world.blocks.defense.turrets.Turret;
 import mindustry.world.draw.DrawTurret;
@@ -443,15 +445,23 @@ final class Sunlight {
         return Math.min(200, 48 + b.size * 32);
     }
 
-    private TextureRegion profile(Tile tile) {
+    // Shadows and mirrors must follow the same fixed sprite, including when
+    // a door changes shape or a multi-tile building has several variants.
+    static TextureRegion profile(Tile tile) {
         var block = tile.block();
-        if (tile.build == null || block instanceof Wall) return null;
+        if (block instanceof Door door && tile.build instanceof Door.DoorBuild b) return b.open ? door.openRegion : door.region;
+        if (block instanceof AutoDoor door && tile.build instanceof AutoDoor.AutoDoorBuild b) return b.open ? door.openRegion : door.region;
         TextureRegion region = block.fullIcon;
         if (block instanceof Turret turret && turret.drawer instanceof DrawTurret draw) region = draw.base;
-        else if (block.variants > 0 && block.variantRegions != null) {
-            region = block.variantRegions[Mathf.randomSeed(tile.pos(), 0, block.variants - 1)];
+        else if (block.variants > 0 && block.variantRegions != null && block.variantRegions.length > 0) {
+            int seed = tile.build == null ? tile.pos() : tile.build.tile.pos();
+            region = block.variantRegions[Mathf.randomSeed(seed, 0, block.variantRegions.length - 1)];
         }
         return region != null && region.found() ? region : null;
+    }
+
+    static boolean shaped(Tile tile) {
+        return tile.build != null && (!(tile.block() instanceof Wall) || tile.block() instanceof Door || tile.block() instanceof AutoDoor);
     }
 
     // Rasterise only visible building footprints. A sample stores the local
@@ -488,6 +498,7 @@ final class Sunlight {
                 int height = heights[p];
                 if (height == 0) continue;
                 Tile t = world.tile(x0 + i, y0 + j);
+                if (!shaped(t)) continue;
                 TextureRegion r = profile(t);
                 if (r == null) continue;
                 // Clip each tile separately so a hidden part of a multiblock
@@ -550,7 +561,7 @@ final class Sunlight {
             Tile tile = world.tile(x, y);
             reachMask[i] = 0;
             heights[i++] = height(tile, viewer);
-            if (heights[i - 1] > 0 && tile.build != null && !(tile.block() instanceof Wall)) buildings = true;
+            if (heights[i - 1] > 0 && shaped(tile)) buildings = true;
         }
         if (buildings) profiles(x0, y0, stride, y1 - y0 + margin, margin);
 

@@ -9,6 +9,7 @@ uniform sampler2D u_lights;
 uniform vec2 u_pixels;
 uniform sampler2D u_lamp;
 uniform vec4 u_cellRect;
+uniform vec4 u_cover;
 uniform vec4 u_cellScale;
 uniform vec4 u_cellTint;
 uniform sampler2D u_stencil;
@@ -20,6 +21,7 @@ uniform vec2 u_invSize;
 uniform float u_time;
 uniform float u_motion;
 varying vec4 v_edge;
+varying vec2 v_bank;
 varying vec4 v_region;
 varying vec4 v_point;
 varying float v_surge;
@@ -48,24 +50,93 @@ float waterWeight(){
     return w;
 }
 
-vec4 bank(float bend, float rise, out float depth){
-    // Reflect towards the viewer, independently of the sun's diagonal cast.
-    // A small horizontal component keeps the west face visible at a corner.
-    float slope = max(0.032, 0.12 + 0.36 * bend);
-    bool west = mod(floor(v_edge.z + 0.5), 8.0) >= 4.0;
+// Distance to the first opaque or hidden neighbour along the ray. A
+// transparent corner of the caster itself remains part of the surface.
+float bankLimit(vec2 cell, float slope, float reach){
+    float mask = floor(v_bank.y + 0.5);
+    if(mask < 0.5) return reach;
+    float east = (1.0 - cell.x) / slope;
+    float north = 1.0 - cell.y;
+    if(east < north && mod(mask, 2.0) >= 1.0) reach = min(reach, east);
+    if(east > north && mod(floor(mask / 2.0), 2.0) >= 1.0) reach = min(reach, north);
+    if(east < north + 1.0 && mod(floor(mask / 4.0), 2.0) >= 1.0) reach = min(reach, max(east, north));
+    if(east > north + 1.0 && mod(floor(mask / 8.0), 2.0) >= 1.0) reach = min(reach, north + 1.0);
+    if(mask >= 16.0) reach = min(reach, max(east, north + 1.0));
+    return reach;
+}
+
+vec4 facade(vec2 p){
     float rotation = mod(floor(v_edge.z + 0.5), 4.0);
-    float edgeY = v_edge.y + rise * u_tileScale;
-    float travel = west ? -v_edge.x / slope : -edgeY;
-    float along = west ? edgeY + travel : v_edge.x + travel * slope;
-    depth = travel / min(1.95, 1.54 * v_edge.w);
-    if(along < 0.0 || along >= 1.0 || depth < 0.0 || depth >= 1.0) discard;
-    // Expose more of the lower facade in ice, without reflecting the roof.
-    float inset = v_edge.z > 7.5 ? 0.012 + 0.32 * depth : 0.04 + 0.12 * depth;
-    vec2 uv = west ? vec2(inset, along) : vec2(along, inset);
-    if(rotation >= 2.0) uv = 1.0 - uv;
-    if(mod(rotation, 2.0) > 0.5) uv = vec2(uv.y, 1.0 - uv.x);
-    vec4 edge = texture2D(u_texture, v_region.xy + v_region.zw * vec2(uv.x, -uv.y));
-    edge.rgb *= west ? 0.68 : 0.92;
+    if(rotation >= 2.0) p = v_bank.x - p;
+    if(mod(rotation, 2.0) > 0.5) p = vec2(p.y, v_bank.x - p.x);
+    p = clamp(p, vec2(0.015625), vec2(v_bank.x - 0.015625));
+    return texture2D(u_texture, v_region.xy + v_region.zw * vec2(p.x, -p.y));
+}
+
+// Lift runs on top of the building, while neighbouring reflections can
+// enter through an exposed corner. In both cases preserve the solid roof.
+float roof(vec2 world){
+    vec2 p = (world - u_cover.xy) * u_cover.z;
+    if(u_cover.w >= 2.0) p = -p;
+    if(mod(u_cover.w, 2.0) > 0.5) p = vec2(p.y, -p.x);
+    vec2 uv = 0.5 + vec2(p.x, -p.y);
+    return texture2D(u_lamp, u_cellRect.xy + uv * u_cellRect.zw).a;
+}
+
+vec4 bank(float bend, float rise, out float depth){
+    // One world-space ray for the whole sprite, including bevels and slots
+    // that cross tile boundaries. The square only bounds the search.
+    float slope = clamp(0.12 + 0.36 * bend, 0.032, 0.48);
+    vec2 ray = vec2(slope, 1.0);
+    vec2 cell = fract(v_point.xy * u_tileScale + 0.5);
+    vec2 p = v_edge.xy + cell;
+    float reach = min(1.95, 1.54 * v_edge.w);
+    vec2 entry = -p / ray, exitAt = (v_bank.x - p) / ray;
+    float start = max(0.0, max(entry.x, entry.y));
+    float end = min(bankLimit(cell, slope, reach), min(exitAt.x, exitAt.y));
+    if(start >= end) discard;
+    if(u_cover.z > 0.0){
+        vec2 rel = (v_point.xy - u_cover.xy) * u_tileScale;
+        float halfSize = 0.5 * u_tileScale / u_cover.z;
+        vec2 enter = (-halfSize - rel) / ray, leave = (halfSize - rel) / ray;
+        float t0 = max(0.0, max(enter.x, enter.y));
+        float t1 = min(start, min(leave.x, leave.y));
+        for(int k = 0; k < 63; k++){
+            float t = t0 + float(k) / 32.0;
+            if(t >= t1) break;
+            if(roof(v_point.xy + ray * (t / u_tileScale)) >= 0.5) discard;
+        }
+    }
+
+    float travel = start;
+    vec4 edge = facade(p + ray * travel);
+    // Only transparent texels need a search. Anchor samples to the sprite
+    // rows so a thin door frame cannot flicker or leave steps across the water.
+    if(edge.a < 0.5){
+        float row = floor((p.y + start) * 32.0 + 0.5) + 0.5;
+        for(int k = 0; k < 63; k++){
+            travel = (row + float(k)) / 32.0 - p.y;
+            if(travel >= end) discard;
+            edge = facade(p + ray * travel);
+            if(edge.a >= 0.5) break;
+        }
+        if(edge.a < 0.5) discard;
+    }
+    depth = clamp((travel - rise * u_tileScale) / reach, 0.0, 1.0);
+    if(v_edge.z < 3.5){
+        // Sample just inside the actual waterline. Keep the first visible
+        // texel if the inset would jump over a thin lip or enter a cutout.
+        float inset = 0.04 + 0.12 * depth;
+        vec2 hit = p + ray * travel;
+        bool west = hit.x < 0.015625;
+        vec2 inner = hit + (west ? vec2(inset, 0.0) : vec2(0.0, inset));
+        // Never sample across the last visible cell into fog.
+        if(v_bank.y < 0.5 || all(equal(floor(hit), floor(inner)))){
+            vec4 pigment = facade(inner);
+            if(pigment.a >= 0.5) edge = pigment;
+        }
+        edge.rgb *= west ? 0.68 : 0.92;
+    }
     return edge;
 }
 
@@ -146,12 +217,29 @@ float shifted(vec2 offset){
     return iconAlpha(v_region.xy + d * u_invSize * (4.0 * v_edge.r));
 }
 
+// Weapons, mounted parts and flashes were composed before fading. Filter
+// their premultiplied pixels together, then return straight alpha to Arc.
+vec4 armament(vec2 offset, float fade, float spread){
+    vec2 uv = v_region.xy + offset * u_invSize;
+    vec2 d = vec2(0.0, spread) * u_invSize;
+    vec4 color = texture2D(u_texture, uv);
+    if(spread > 0.) color = 0.5 * color + 0.25 * (texture2D(u_texture, uv - d) + texture2D(u_texture, uv + d));
+    return vec4(color.rgb / max(0.001, color.a), color.a * fade * v_point.w * reflectionStrength);
+}
+
 void reflectSurface(){
+    // Most of a multi-tile building is opaque. Reject it before evaluating
+    // the wave field. Unit mirrors sit below the rendered roof.
+    if(u_pass == 0 && min(v_edge.x, v_edge.y) > -0.5){
+        vec2 p = v_edge.xy + fract(v_point.xy * u_tileScale + 0.5);
+        if(facade(p).a >= 0.5) discard;
+    }
     float wet = waterWeight();
     if(u_pass == 1){
         // Undo the stock projection in place. Fade its removal at the actual
         // shoreline, independently of the vertical reflection's coordinates.
         // A faint directional shadow under aircraft still indicates altitude.
+        if(u_cover.z > 0.0) wet *= 1.0 - roof(v_point.xy);
         float mask = iconAlpha(v_region.xy) * v_point.w;
         float target = mask;
         if(u_shares.y > 0.0 || u_shares.x < 1.0){
@@ -164,17 +252,23 @@ void reflectSurface(){
         gl_FragColor = vec4(vec3(max(0.0, change)), max(0.0, -change));
         return;
     }
+    if(u_pass == 6){
+        gl_FragColor = armament(vec2(0.), wet, 0.);
+        return;
+    }
     if(u_pass == 3){
         // A single sprite texel of antialiasing, no wave displacement on ice.
         float mask = softMask(v_region.xy, 0.25, 0.45);
         gl_FragColor = underside(v_region.xy, mask, wet * v_point.w, vec2(0.));
         return;
     }
-    if(u_pass == 0 && v_edge.z > 7.5){
+    if(u_pass == 0 && v_edge.z > 3.5){
         float distance;
-        vec4 face = bank(0.0, 0.0, distance);
-        float gloss = v_edge.z > 15.5 ? 0.38 : 0.54;
-        gl_FragColor = vec4(u_outline, reflectionStrength * face.a * gloss * wet * (1.0 - smoothstep(0.69, 1.0, distance)));
+        // The hit test already resolved coverage. Stretching the alpha of
+        // the first filtered texel down the mirror would stripe the bevel.
+        bank(0.0, 0.0, distance);
+        float gloss = v_edge.z > 7.5 ? 0.38 : 0.54;
+        gl_FragColor = vec4(u_outline, reflectionStrength * gloss * wet * (1.0 - smoothstep(0.69, 1.0, distance)));
         return;
     }
 
@@ -182,7 +276,7 @@ void reflectSurface(){
     // separately so they can arrive, change sign and fade with the visible ripple.
     float swell = sin(u_time / 15.0 + v_point.y / 0.75) * u_motion;
     float phase = u_time * 0.047 * u_motion;
-    float y = floor(v_point.y * 0.8);
+    float y = u_pass == 0 ? v_point.y * 0.8 : floor(v_point.y * 0.8);
     float wave = sin(y * 0.82 + phase) + 0.55 * sin(y * 2.11 - phase * 1.13 + v_point.x * 0.028);
     float wash;
     vec4 field = waveField(v_point.xy, vec3(0.0), wash);
@@ -195,10 +289,14 @@ void reflectSurface(){
     float rough = smoothstep(0.055, 1.10, length(tilt) + 7.0 * field.w * wet);
     float broken = smoothstep(0.012, 0.114, field.w * wet);
     float visibility = 1.0 + rough * (1.65 * fresnel - 0.34) - 0.22 * broken - 0.70 * wash;
-    if(u_pass == 2 || u_pass == 4){
+    if(u_pass == 2 || u_pass == 4 || u_pass == 5){
         vec2 drift = vec2(0.20 * swell + 0.06 * wave * u_motion, 0.0) * wet
             + vec2(1.34, 1.76) * tilt;
         vec2 streak = vec2(0.48 * tilt.x, 0.76 + 0.86 * abs(tilt.y)) * rough;
+        if(u_pass == 5){
+            gl_FragColor = armament(drift, wet * visibility, 0.23 + 0.55 * rough);
+            return;
+        }
         if(u_pass == 4){
             // Both layers of the engine use the same displaced surface as the hull.
             vec2 p = .5 + (v_region.xy + drift) * v_region.z;
