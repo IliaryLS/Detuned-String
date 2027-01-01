@@ -9,6 +9,7 @@ import arc.scene.ui.layout.Table;
 import arc.util.Time;
 import detunedstring.entities.abilities.DiveAbility;
 import detunedstring.graphics.SubmergedHull;
+import detunedstring.graphics.WaterInteraction;
 import detunedstring.world.water.WaterSurface;
 import mindustry.Vars;
 import mindustry.ai.UnitStance;
@@ -90,13 +91,17 @@ public class SubmarineUnitType extends UnitType {
     }
 
     /** Same save/sync layout as UnitWaterMove. The ability carries the state. */
-    public static class Submarine extends UnitWaterMove {
+    public static class Submarine extends UnitWaterMove implements WaterInteraction.Source {
         // Local presentation only. Save/load and remote arrivals start at their confirmed depth.
         private transient float depth;
         private transient boolean bowDown;
 
         public float diveDepth() { return depth; }
         public boolean bowDown() { return bowDown; }
+
+        @Override public void contact(WaterInteraction water) {
+            SubmergedHull.contact(this, water);
+        }
 
         @Override public void add() {
             if (!isAdded()) {

@@ -42,7 +42,8 @@ public class LightingUiTest extends ClientLauncher {
     private float stockTrail;
     private boolean hiddenTrail;
     private Unit probe;
-    private byte[] baseline, black;
+    private byte[] baseline, black, deck;
+    private boolean coverNose;
     private Color outline, matte;
     private TextureRegion originalMask, originalBody, originalCell;
     private boolean originalDrawCell;
@@ -180,15 +181,20 @@ public class LightingUiTest extends ClientLauncher {
         check(fixed > 30 && moving == 0, "waves on still ice");
     }
 
-    // Place a matte between the stock diagonal shadow and our reflection.
-    // This isolates the latter even when the original shadow region changes.
+    // The matte goes underneath the reflection. The opaque test deck goes
+    // above it, at the same depth as the ship in the scene.
     private void drawMatte() {
-        if (matte == null) return;
+        if (matte == null && !coverNose) return;
         float z = Draw.z();
-        float layer = probe.elevation > 0.5f ? probe.type.flyingLayer : probe.type.groundLayer;
-        Draw.z(Math.min(Layer.darkness, layer - 1f) + 0.005f);
-        Draw.color(matte);
-        Fill.rect(probe.x, probe.y - drop(), 20f, 20f);
+        if (coverNose) {
+            Draw.z(ship.type.groundLayer);
+            Draw.color(Color.green);
+            Fill.rect(plane.x, plane.y - 0.47f * plane.hitSize - 9f * plane.elevation, 28f, 28f);
+        } else {
+            Draw.z(Layer.debris - 0.71f);
+            Draw.color(matte);
+            Fill.rect(probe.x, probe.y - drop(), 20f, 20f);
+        }
         Draw.reset();
         Draw.z(z);
     }
@@ -218,6 +224,9 @@ public class LightingUiTest extends ClientLauncher {
         pixels.dispose();
         u.type.region = new TextureRegion(marker, 0, 0, 40, 40);
         u.type.cellRegion = new TextureRegion(marker, 84, 10, 64, 20);
+        // Keep the native diagonal shadow outside the colour sample. Its
+        // residual shading is intentionally separate from the reflection.
+        if (u.type.flying) u.type.shadowRegion = new TextureRegion(marker, 12, 12, 16, 16);
         u.type.drawCell = false;
         matte = Color.black;
     }
@@ -363,12 +372,13 @@ public class LightingUiTest extends ClientLauncher {
         originalMask = plane.type.shadowRegion;
         originalDrawCell = plane.type.drawCell;
         plane.type.drawCell = false;
-        plane.type.shadowRegion = Core.atlas.white();
         Pixmap pixels = new Pixmap(128, 128);
         pixels.fillRect(56, 16, 16, 16, Color.white.rgba());
         marker = new Texture(pixels);
         pixels.dispose();
         plane.type.region = new TextureRegion(marker);
+        // Transparent corner of the marker so only the reflection can tint the deck.
+        plane.type.shadowRegion = new TextureRegion(marker, 0, 0, 8, 8);
     }
 
     private void checkNose() {
@@ -379,11 +389,13 @@ public class LightingUiTest extends ClientLauncher {
         plane.type.drawCell = originalDrawCell;
         marker.dispose();
         double x = 0, y = 0;
-        int n = 0;
+        int n = 0, overdraw = 0;
         for (int i = 0; i < pixels.length; i += 4) {
             if (Math.abs((pixels[i] & 255) - (baseline[i] & 255)) < 8) continue;
             var p = Core.camera.unproject(i / 4 % width + 0.5f, i / 4 / width + 0.5f);
             if (!p.within(plane.x, plane.y, 40f)) continue;
+            // Check only pixels known to contain the reflected nose when uncovered.
+            if ((deck[i] & 255) > 2 || (deck[i+1] & 255) < 253 || (deck[i+2] & 255) > 2) overdraw++;
             x += p.x - plane.x;
             y += p.y - plane.y;
             n++;
@@ -392,6 +404,9 @@ public class LightingUiTest extends ClientLauncher {
         System.out.printf("Nose angle=%.1f dx=%.2f dy=%.2f pixels=%d%n", plane.rotation, dx, dy, n);
         check(n > 50 && Math.abs(dx - reach * Mathf.cosDeg(plane.rotation)) < 1.5 &&
             Math.abs(dy - reach * Mathf.sinDeg(plane.rotation)) < 1.5, "mirrored aircraft heading");
+        System.out.printf("[DECK] reflected=%d overdraw=%d%n", n, overdraw);
+        check(overdraw == 0, "aircraft reflection drawn over ship deck");
+        deck = null;
     }
 
     private void wreckPixels() {
@@ -532,7 +547,14 @@ public class LightingUiTest extends ClientLauncher {
                     // Spawn before pausing so the spatial index includes the ship.
                     ship = unit(UnitTypes.sei, 54, 23, 0);
                 }
-                case 373 -> state.set(State.paused);
+                case 373 -> {
+                    state.set(State.paused);
+                    coverNose = true;
+                }
+                case 374 -> {
+                    deck = ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
+                    coverNose = false;
+                }
                 case 375 -> {
                     baseline = ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
                     Core.settings.put("detuned-string-reflections", false);

@@ -11,12 +11,11 @@ import mindustry.gen.Unit;
 import static mindustry.Vars.world;
 
 /** Client-side snapshot. The wreck keeps its heading and loses momentum in the water. */
-final class WaterImpact {
+final class WaterImpact implements WaterInteraction.Source {
     final float x, y, start, life, size;
     private final float angle, axisX, axisY, beam, length, coastTime, driftX, driftY;
     private final boolean aircraft;
     private final int seed;
-    boolean displaced;
     private final TextureRegion hull, slice = new TextureRegion();
     private final Color tint = new Color();
 
@@ -56,6 +55,21 @@ final class WaterImpact {
         return y + driftY * coast(now);
     }
 
+    // Follow the moving waterline used by the hull slices below. The nose
+    // of a falling aircraft goes under first, a ship settles stern first.
+    @Override public void contact(WaterInteraction water) {
+        float ticks = water.time() - start;
+        float age = Mathf.clamp(ticks / life);
+        // Midpoint of the currently submerging bands (see draw).
+        float first = Mathf.clamp((age - 0.57f) / 0.43f), last = Mathf.clamp(age / 0.43f);
+        float along = (aircraft ? 1f : -1f) * length * 0.5f * (1f - first - last);
+        float x = sinkX(water.time()) + axisX * along;
+        float y = sinkY(water.time()) + axisY * along;
+        float load = 0.42f + 0.12f * Mathf.cos(ticks * 0.23f) + 0.32f * (1f - age);
+        float fade = Interp.smooth.apply(Mathf.clamp((1f - age) * 3f));
+        water.pressure(x, y, Math.max(size * 0.46f, 5f), load * fade);
+    }
+
     void draw(WaterProjection water, float now) {
         float age = (now - start) / life;
         if (age < 0f || age >= 1f || hull == null || !hull.found()) return;
@@ -81,7 +95,7 @@ final class WaterImpact {
         Draw.reset();
 
         // Replay native particles at game time so pause, fog and map changes also
-        // apply to the whole effect. The original explosion is left to the engine.
+        // apply to the whole effect. The aircraft splash replaces the explosion.
         float ticks = now - start;
         if (!Fx.ripple.shouldCreate()) return;
         float z = Draw.z();

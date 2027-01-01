@@ -72,6 +72,17 @@ public final class SubmergedHull {
         return (0.5f - unit.diveDepth()) * (hull.height * hull.scl() + 4f);
     }
 
+    /** Use the same cut plane as the underwater and exposed sprites, even on reversal. */
+    public static void contact(Submarine unit, WaterInteraction water) {
+        float depth = unit.diveDepth();
+        if (depth <= 0f || depth >= 1f) return;
+        float along = unit.bowDown() ? line(unit) : -line(unit);
+        float x = unit.x + Mathf.cosDeg(unit.rotation) * along;
+        float y = unit.y + Mathf.sinDeg(unit.rotation) * along;
+        float load = Mathf.sin(depth * Mathf.pi) * (DiveAbility.submerged(unit) ? 0.68f : -0.84f);
+        water.pressure(x, y, unit.hitSize * 0.62f, load);
+    }
+
     private static void exposed(Submarine unit) {
         if (player == null || !unit.isValid() || DiveAbility.hidden(unit, player.team())) return;
         surface.view(player.team());

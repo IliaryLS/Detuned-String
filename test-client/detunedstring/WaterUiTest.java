@@ -662,6 +662,32 @@ public class WaterUiTest extends ClientLauncher {
 
     private float previousDepth;
 
+    private arc.struct.FloatSeq waterContacts;
+
+    // The mod lives in the client's classloader. Observe its public frame
+    // callback after unit contacts have been submitted, before the GPU pass.
+    private void observeWater() {
+        try {
+            Class<?> api = sub.getClass().getClassLoader().loadClass("detunedstring.graphics.WaterInteraction");
+            Events.on(api, water -> waterContacts = Reflect.get(water, "sources"));
+        } catch (ClassNotFoundException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private void checkContact(float depth, int sign) {
+        check(waterContacts != null && waterContacts.size == (sign == 0 ? 0 : 4), "water contact count");
+        if (sign == 0) return;
+        float along = (waterContacts.get(0) - sub.x) * Mathf.cosDeg(sub.rotation)
+            + (waterContacts.get(1) - sub.y) * Mathf.sinDeg(sub.rotation);
+        var hull = sub.type.fullIcon;
+        float cut = (0.5f - depth) * (hull.height * hull.scl() + 4f);
+        float pressure = waterContacts.get(3);
+        check(Math.abs(along - (Reflect.<Boolean>invoke(sub, "bowDown") ? cut : -cut)) < 0.1f,
+            "pressure detached from submarine waterline");
+        check(pressure * sign > 0f, "pressure direction at depth " + depth);
+    }
+
     private void diveShot(String name) {
         ScreenUtils.saveScreenshot(dir.child(name + ".png"), (Core.graphics.getWidth() - 960) / 2,
             (Core.graphics.getHeight() - 540) / 2, 960, 540);
@@ -698,6 +724,7 @@ public class WaterUiTest extends ClientLauncher {
             renderer.setScale(20f);
             renderer.camerascale = renderer.getScale();
             sub = spawn("cyanonorm", own, cx, 38 * 8, 32);
+            observeWater();
             previousDepth = 0f;
         }
         Core.camera.position.set(cx, 38 * 8);
@@ -705,6 +732,12 @@ public class WaterUiTest extends ClientLauncher {
         check(depth >= 0f && depth <= 1f && Math.abs(depth - previousDepth) <= 0.026f,
             "dive depth jumped from " + previousDepth + " to " + depth);
         if (state.isPaused()) check(depth == previousDepth, "dive advanced while paused");
+        if (tick >= 76 && tick < 400) {
+            if (depth == 1f || depth == 0f) checkContact(depth, 0);
+            else if (depth > 0.02f && depth < 0.98f) {
+                checkContact(depth, tick < 210 || tick >= 328 && tick <= 358 ? 1 : -1);
+            }
+        }
         if (Boolean.getBoolean("detuned.recordWater") && tick >= 20 && tick < 320 && tick % 2 == 0) {
             diveShot("dive-animation-%03d".formatted((tick - 20) / 2));
         }
@@ -1043,7 +1076,7 @@ public class WaterUiTest extends ClientLauncher {
             case 1060 -> {
                 check(!ship.isAdded() && escort.isValid(), "tainted-water wreck");
                 shot("tainted-calm");
-                System.out.println("[PASS] Tainted water, native trails and wave cleanup");
+                System.out.println("[PASS] Tainted water, curved wakes and wave cleanup");
             }
         }
         if (t >= 600 && t < 740) {

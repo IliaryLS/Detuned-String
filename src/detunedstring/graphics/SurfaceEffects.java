@@ -20,7 +20,8 @@ public final class SurfaceEffects {
     }
 
     public static boolean impact(Unit unit) {
+        Tile tile = unit.tileOn();
         return (unit.type.naval || unit.type.flying) && !unit.isMissile()
-            && (unit.type.drawBody || unit.type.drawCell) && water(unit.tileOn());
+            && (unit.type.drawBody || unit.type.drawCell) && water(tile) && tile.block() == Blocks.air;
     }
 }

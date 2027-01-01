@@ -20,9 +20,17 @@ float filteredRim(float x, float width){
 // R/G drive the bow and stern. B records a one-tick impact. In the
 // unanimated fallback, draw this same ribbon directly in the liquid colour.
 void main(){
-    if(u_mode == 2){
+    if(u_mode == 2 || u_mode == 4){
         float edge = max(0.0, 1.0 - dot(v_uv, v_uv));
-        gl_FragColor = vec4(0.0, 0.0, edge * edge * v_wake.r, 0.0);
+        float force = edge * edge * v_wake.r;
+        if(u_mode == 2){
+            gl_FragColor = vec4(0.0, 0.0, force, 0.0);
+            return;
+        }
+        // Balance the depressed centre with a raised rim. The radial profile
+        // integrates to zero. The solver reads red - 0.58 * green.
+        float pressure = force * (4.0 * edge - 3.0) * (1.0 - 2.0 * v_wake.g);
+        gl_FragColor = vec4(0.58 * max(-pressure, 0.0), max(pressure, 0.0), 0.0, 0.0);
         return;
     }
     float bank = (v_wake.g * 2.0 - 1.0) * clamp(3.0 * v_uv.x, -1.0, 1.0);

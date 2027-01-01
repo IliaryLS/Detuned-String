@@ -43,6 +43,7 @@ final class WaterReflection extends Shader {
     private static final Blending unshadow = new Blending(Gl.dstColor, Gl.one, Gl.zero, Gl.one);
     private static final int bank = 0, lift = 1, silhouette = 2, mirror = 3;
     private boolean water, ice;
+    private final Seq<Unit> images = new Seq<>();
     private final Seq<ShadowLayer> layers = new Seq<>();
     private final Seq<WaterRipple> waves = new Seq<>();
     private final FloatSeq gains = new FloatSeq();
@@ -67,6 +68,7 @@ final class WaterReflection extends Shader {
     }
 
     void clear() {
+        images.clear();
         for (var layer : layers) layer.members.clear();
         waves.clear();
         gains.clear();
@@ -85,6 +87,8 @@ final class WaterReflection extends Shader {
 
     void add(Unit u) {
         if (u.type.region == null || !u.type.region.found()) return;
+        images.add(u);
+        if (!water || (!u.isFlying() && u.type.shadowElevation <= 0f)) return;
         // Match UnitType.draw. Queue one correction per native layer after all of that
         // layer's stock shadows, but before its units, weapons and cell lights.
         float z = Math.min(Layer.darkness, (u.elevation > 0.5f ? u.type.flyingLayer : u.type.groundLayer) - 1f);
@@ -111,7 +115,10 @@ final class WaterReflection extends Shader {
         clear();
         viewer = team;
         float z = Draw.z();
-        Draw.draw(Layer.block - 0.94f, this::drawBanks);
+        // Every reflected image belongs to the surface, below ships and wrecks.
+        // Only stock shadow compensation follows its caster's drawing layer.
+        Draw.draw(Layer.debris - 0.72f, this::drawBanks);
+        Draw.draw(Layer.debris - 0.70f, () -> drawImages(images, false));
         Draw.z(z);
     }
 
@@ -157,34 +164,33 @@ final class WaterReflection extends Shader {
         }
 
         @Override public void run() {
-            Blending original = Draw.getBlend();
-            Draw.shader(WaterReflection.this);
-            try {
-                if (water) {
-                    pass = lift;
-                    Draw.blend(unshadow);
-                    for (Unit u : members) project(u);
-                    Draw.flush();
-                    pass = silhouette;
-                    Draw.blend(Blending.normal);
-                    for (Unit u : members) project(u);
-                    Draw.flush();
-                }
-                if (ice) {
-                    // Ice reflects the image separately from the directional shadow.
-                    pass = mirror;
-                    Draw.blend(Blending.normal);
-                    for (Unit u : members) project(u);
-                    Draw.flush();
-                }
-            } finally {
-                Draw.shader();
-                sprite = cellSprite = null;
-                Draw.blend(original);
-                original.apply();
-                Draw.reset();
-                members.clear();
+            drawImages(members, true);
+        }
+    }
+
+    private void drawImages(Seq<Unit> units, boolean restoreShadow) {
+        if (units.isEmpty()) return;
+        Blending original = Draw.getBlend();
+        Draw.shader(this);
+        try {
+            Draw.blend(restoreShadow ? unshadow : Blending.normal);
+            if (water) {
+                pass = restoreShadow ? lift : silhouette;
+                for (Unit u : units) project(u);
+                Draw.flush();
             }
+            if (ice && !restoreShadow) {
+                pass = mirror;
+                for (Unit u : units) project(u);
+                Draw.flush();
+            }
+        } finally {
+            Draw.shader();
+            sprite = cellSprite = null;
+            Draw.blend(original);
+            original.apply();
+            Draw.reset();
+            units.clear();
         }
     }
 

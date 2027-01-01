@@ -28,6 +28,7 @@ final class WaterWaves {
     private static final Color zero = new Color(0x80008000);
     private static final Blending add = new Blending(Gl.one, Gl.one, Gl.zero, Gl.one);
     private final WaterProjection surface;
+    private final WaterContacts contacts;
     private final Mat saved = new Mat();
     private final Seq<Pass> passes = new Seq<>();
     private final float[] quad = new float[24];
@@ -41,7 +42,8 @@ final class WaterWaves {
     private boolean active, firstStep, fresh = true;
     int mode;
 
-    WaterWaves(WaterProjection surface) {
+    WaterWaves(WaterProjection surface, WaterContacts contacts) {
+        this.contacts = contacts;
         this.surface = surface;
     }
 
@@ -142,6 +144,7 @@ final class WaterWaves {
         active = false;
         fresh = true;
         until = 0;
+        contacts.steps.clear();
         hitCount = 0;
         freeBuffers();
         width = height = 0;
@@ -187,11 +190,20 @@ final class WaterWaves {
 
     boolean schedule(float time, boolean sailing) {
         restore();
-        if (sailing || hitCount > 0) until = time + 125f;
+        // Keep the existing world-space field when the camera zoom changes
+        // during pause. Do not consume any pending impulses before resuming.
+        if (state.isPaused()) {
+            active = available() && !fresh && current != null && time < until;
+            steps = 0;
+            if (active) queue();
+            return active;
+        }
+        if (sailing || hitCount > 0 || contacts.sources.size > 0 || contacts.steps.size > 0) until = time + 125f;
         active = available() && time < until;
         if (!active) {
             fresh = true;
             hitCount = 0;
+            contacts.steps.clear();
             return false;
         }
         // Snap to whole tiles. Scrolling copies the overlapping world area,
@@ -221,11 +233,15 @@ final class WaterWaves {
         if (fresh) last = time - 1f;
         steps = Mathf.clamp(Mathf.floor(time - last), 0, 5);
         if (steps > 0) last = time - (time - last) % 1f;
+        queue();
+        return true;
+    }
+
+    private void queue() {
         float z = Draw.z();
         Draw.draw(Layer.floor - 0.05f, this::render);
         Draw.draw(Layer.floor + 0.002f, this::restore);
         Draw.z(z);
-        return true;
     }
 
     private void render() {
@@ -269,6 +285,54 @@ final class WaterWaves {
         return 2 + 2 * Math.round(126f * Mathf.clamp(tile.floor().liquidDrop.viscosity));
     }
 
+    // Impulses (blue) act once. Pressure (red/green) acts through both
+    // simulation half-steps for as long as the source stays in contact.
+    private void discs(float[] data, int count, int kind) {
+        mode = kind;
+        Draw.shader(wake);
+        for (int i = 0; i < count; i += 4) {
+            float strength = data[i + 3];
+            float color = Color.toFloatBits(Math.abs(strength), strength < 0f ? 1f : 0f, 0f, 1f);
+            float x = data[i], y = data[i + 1], radius = data[i + 2];
+            if (surface.clear(x, y, radius)) {
+                patch(x, y, radius, color, x - radius, y - radius, x + radius, y + radius);
+            } else {
+                // Walk out from the centre. A disc wider than a one-tile
+                // breakwater must not excite the disconnected water behind it.
+                for (int dir : Mathf.signs) {
+                    int cx = World.toTile(x), cy = World.toTile(y);
+                    int min = World.toTile(x - radius), max = World.toTile(x + radius);
+                    int end = World.toTile(y + dir * radius);
+                    for (int row = cy; dir * (row - end) <= 0; row += dir) {
+                        if (!surface.water(cx, row)) break;
+                        int left = cx, right = cx;
+                        while (left > min && surface.water(left - 1, row)) left--;
+                        while (right < max && surface.water(right + 1, row)) right++;
+                        min = left;
+                        max = right;
+                        if (dir > 0 && row == cy) continue;
+                        patch(x, y, radius, color, (left - 0.5f) * tilesize, (row - 0.5f) * tilesize,
+                            (right + 0.5f) * tilesize, (row + 0.5f) * tilesize);
+                    }
+                }
+            }
+        }
+        Draw.shader();
+    }
+
+    private void patch(float cx, float cy, float radius, float color, float left, float bottom, float right, float top) {
+        for (int k = 0; k < 4; k++) {
+            float x = k < 2 ? left : right, y = k == 1 || k == 2 ? top : bottom;
+            int p = k * 6;
+            quad[p] = x;
+            quad[p + 1] = y;
+            quad[p + 2] = color;
+            quad[p + 3] = (x - cx) / radius;
+            quad[p + 4] = (y - cy) / radius;
+        }
+        Draw.vert(Core.atlas.white().texture, quad, 0, 24);
+    }
+
     private void sources() {
         saved.set(Draw.proj());
         Blending blend = Draw.getBlend();
@@ -297,23 +361,14 @@ final class WaterWaves {
             Draw.blend(add);
             mode = 1;
             ribbons.run();
-            if (hitCount > 0) {
-                mode = 2;
-                Draw.shader(wake);
-                for (int i = 0; i < hitCount; i += 4) {
-                    for (int k = 0; k < 4; k++) {
-                        float x = k < 2 ? -1 : 1, y = k == 1 || k == 2 ? 1 : -1;
-                        int p = k * 6;
-                        quad[p] = hits[i] + x * hits[i + 2];
-                        quad[p + 1] = hits[i + 1] + y * hits[i + 2];
-                        quad[p + 2] = Color.toFloatBits(hits[i + 3], 0f, 0f, 1f);
-                        quad[p + 3] = x;
-                        quad[p + 4] = y;
-                    }
-                    Draw.vert(Core.atlas.white().texture, quad, 0, 24);
-                }
-                Draw.shader();
+            if (contacts.sources.size > 0) discs(contacts.sources.items, contacts.sources.size, 4);
+            // Footfalls have a separate queue so even a large walker cannot
+            // consume the ordnance budget. The native walk effect is the fallback.
+            if (contacts.steps.size > 0) {
+                discs(contacts.steps.items, contacts.steps.size, 2);
+                contacts.steps.clear();
             }
+            if (hitCount > 0) discs(hits, hitCount, 2);
             Draw.flush();
         } finally {
             mode = 0;

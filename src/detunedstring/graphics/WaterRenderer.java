@@ -21,6 +21,7 @@ import mindustry.game.EventType;
 import mindustry.game.Team;
 import mindustry.gen.Groups;
 import mindustry.gen.Icon;
+import mindustry.gen.Legsc;
 import mindustry.gen.Unit;
 import mindustry.gen.WaterMovec;
 import mindustry.graphics.Layer;
@@ -40,7 +41,9 @@ public final class WaterRenderer {
     private WaterReflection reflection;
     private final Rect view = new Rect();
     private final WaterProjection surface = new WaterProjection();
-    private final WaterWaves waves = new WaterWaves(surface);
+    private final WaterContacts contacts = new WaterContacts(surface, view);
+    private final WaterWaves waves = new WaterWaves(surface, contacts);
+    private final WaterCrash crash = new WaterCrash();
     private final WaterOrdnance ordnance = new WaterOrdnance();
     private final Seq<Pulse> pulses = new Seq<>();
     private final IntMap<Track> tracks = new IntMap<>();
@@ -70,6 +73,7 @@ public final class WaterRenderer {
             } catch (RuntimeException ex) {
                 Log.warn("[detuned-string] Using simple wakes: @", ex.getMessage());
             }
+            crash.load();
             sunlight.load();
             try {
                 reflection = new WaterReflection(surface, waves);
@@ -91,6 +95,7 @@ public final class WaterRenderer {
         Events.on(EventType.DisposeEvent.class, e -> {
             restoreTrails();
             clear();
+            crash.dispose();
             sunlight.dispose();
             waves.dispose();
             if (reflection != null) reflection.dispose();
@@ -127,6 +132,8 @@ public final class WaterRenderer {
     }
 
     private void clear() {
+        restoreTrails();
+        contacts.clear();
         sunlight.clear();
         waves.clear();
         ordnance.clear();
@@ -139,6 +146,7 @@ public final class WaterRenderer {
     }
 
     private void impact(Unit u) {
+        crash.impact(u);
         if (player == null || !SurfaceEffects.impact(u) || (!submerged.get(u) && u.inFogTo(player.team()))
             || !Core.camera.bounds(view).grow(u.hitSize * 3f).contains(u.x, u.y)) return;
         if (state.rules.fog && !fogControl.isVisible(player.team(), u.x, u.y)) return;
@@ -153,11 +161,7 @@ public final class WaterRenderer {
         WaterImpact wreck = new WaterImpact(u, now);
         wrecks.add(wreck);
         ordnance.claim(u.x, u.y);
-        pulse(wreck, 1f);
-    }
-
-    private void pulse(WaterImpact wreck, float strength) {
-        emit(wreck.sinkX(now), wreck.sinkY(now), wreck.size, strength, WaterRipple.hullRadius(wreck.size), -1f);
+        emit(wreck.x, wreck.y, wreck.size, 1f, WaterRipple.hullRadius(wreck.size), -1f);
     }
 
     void emit(float x, float y, float size, float strength, float radius, float spray) {
@@ -227,7 +231,9 @@ public final class WaterRenderer {
         Draw.z(Layer.debris - 1.2f);
         sunlight.schedule(viewer, reflect ? reflection::replaces : null);
         if (reflect || ice) reflection.schedule(viewer, reflect, ice);
+        contacts.begin(now);
         Groups.unit.intersect(view.x, view.y, view.width, view.height, this::unit);
+        contacts.end();
         Draw.z(Layer.debris + 0.2f);
         boolean sailing = false, aerated = false;
         var it = tracks.entries();
@@ -253,19 +259,18 @@ public final class WaterRenderer {
         for (int i = wrecks.size - 1; i >= 0; i--) {
             WaterImpact w = wrecks.get(i);
             if (now - w.start >= w.life || !surface.visible(w.x, w.y)) wrecks.remove(i);
-            else {
-                if (!w.displaced && now - w.start >= w.life * 0.69f) {
-                    w.displaced = true;
-                    if (view.contains(w.x, w.y)) pulse(w, 0.68f);
-                }
-                if (view.contains(w.x, w.y)) w.draw(surface, now);
+            else if (view.contains(w.x, w.y)) {
+                if (Fx.ripple.shouldCreate()) w.contact(contacts);
+                w.draw(surface, now);
             }
         }
+        if (Fx.ripple.shouldCreate()) Events.fire(WaterInteraction.class, contacts);
         ordnance.flush(this);
         boolean gpu = waves.schedule(now, sailing);
         if (!gpu && sailing && wake != null) Draw.draw(Layer.debris - 0.65f, this::drawWakes);
         if (aerated && wake != null) Draw.draw(Layer.debris - 0.66f, this::drawWash);
         Draw.z(Layer.debris - 0.54f);
+        if (!gpu) contacts.fallback();
         for (int i = pulses.size - 1; i >= 0; i--) {
             if (!pulses.get(i).draw(gpu)) pulses.remove(i);
         }
@@ -300,13 +305,17 @@ public final class WaterRenderer {
     private void unit(Unit u) {
         if (!u.isValid() || u.isMissile() || !u.type.drawBody || !surface.visible(u.x, u.y)) return;
         boolean dived = submerged.get(u);
-        if (!dived && u.inFogTo(viewer)) return;
+        boolean hidden = u.inFogTo(viewer);
+        if (!dived && hidden) return;
+        boolean visible = !hidden && !concealed.get(u, viewer);
+        if (visible && Fx.ripple.shouldCreate()) {
+            if (u instanceof WaterInteraction.Source source) source.contact(contacts);
+            else if (u instanceof Legsc walker) contacts.walk(u, walker);
+            else if (u.type.hovering) contacts.hover(u);
+        }
         if (u.type.naval && (SurfaceEffects.water(u.tileOn()) || waves.available() && waves.supports(u.tileOn()))) {
             Track track = tracks.get(u.id);
             if (track == null || track.lost >= 0f || track.unit != u || track.dived != dived) {
-                if (track != null && track.unit == u && track.dived != dived && !u.inFogTo(viewer)) {
-                    emit(u.x, u.y, u.hitSize, dived ? 0.32f : 0.5f, WaterRipple.hullRadius(u.hitSize), -1f);
-                }
                 tracks.put(u.id, track = new Track(u, dived));
             }
             // The stock centred footstep rings overlap at sailing speed. Leave
@@ -314,7 +323,7 @@ public final class WaterRenderer {
             if (!u.type.emitWalkSound && u.floorOn().walkEffect == Fx.ripple && !state.isPaused()) u.splashTimer = 0f;
             track.sample();
         }
-        if (dived || u.inFogTo(viewer) || concealed.get(u, viewer)) return;
+        if (dived || !visible) return;
         sunlight.unit(u);
         if (reflect || ice) reflection.add(u);
     }
@@ -410,8 +419,9 @@ public final class WaterRenderer {
         void breakers() {
             boolean detach = release > 0f && waves.mode == 1;
             boolean wash = waves.mode == 3;
-            float strength = wash ? wash() : detach ? release : moving < 0.035f ? 0f : Mathf.sqrt(moving);
-            if (samples == 0 || strength <= 0f) return;
+            if (samples == 0 || (!wash && !detach && moving < 0.035f)) return;
+            float strength = wash ? wash() : detach ? release : Mathf.sqrt(moving);
+            if (strength <= 0f) return;
             float fade = lost < 0f ? 1f : Mathf.clamp(1f - (now - lost) / 66f);
             float rot = lost < 0f && !detach ? unit.rotation : heading;
             float px = lost < 0f && !detach ? unit.x : bowX, py = lost < 0f && !detach ? unit.y : bowY;

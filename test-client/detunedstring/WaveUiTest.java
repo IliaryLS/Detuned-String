@@ -7,6 +7,7 @@ import arc.files.Fi;
 import arc.graphics.Gl;
 import arc.graphics.gl.FrameBuffer;
 import arc.graphics.gl.Shader;
+import arc.math.geom.Vec2;
 import arc.struct.StringMap;
 import arc.util.Buffers;
 import arc.util.Reflect;
@@ -25,9 +26,11 @@ import mindustry.entities.bullet.ExplosionBulletType;
 import mindustry.game.Team;
 import mindustry.gen.Bullet;
 import mindustry.gen.Groups;
+import mindustry.gen.Legsc;
 import mindustry.gen.Unit;
 import mindustry.graphics.CacheLayer;
 import mindustry.type.Liquid;
+import mindustry.type.UnitType;
 import mindustry.world.Tile;
 
 import java.nio.ByteBuffer;
@@ -132,10 +135,14 @@ public class WaveUiTest extends ClientLauncher {
         ui.hudfrag.shown = false;
         renderer.setScale(5f);
         renderer.camerascale = renderer.getScale();
-        if (range) return;
-        ship = UnitTypes.risso.spawn(Team.sharded, cx - (moving ? 8 * tilesize : 0), cy);
-        ship.rotation = 0f;
-        ship.command().setStance(UnitStance.holdFire);
+        if (moving) ship = spawn(UnitTypes.risso, -8);
+    }
+
+    private Unit spawn(UnitType type, int dx) {
+        Unit u = type.spawn(Team.sharded, cx + dx * tilesize, cy);
+        u.rotation = 0f;
+        if (u.isCommandable()) u.command().setStance(UnitStance.holdFire);
+        return u;
     }
 
     // Read a fixed world rectangle, irrespective of the viewport padding of the FBO.
@@ -251,20 +258,186 @@ public class WaveUiTest extends ClientLauncher {
             water.viscosity = viscosity;
             map(false, bank);
         }
-        if (tick == -1) {
-            check(ship.within(cx, cy, 0.1f), "impact moved");
-            ship.kill();
-        }
+        // Use a single impulse. A sinking hull continues pressing on the water.
+        if (tick == -1) Damage.dynamicExplosion(cx, cy, 0f, 0f, 0f, 48f, false);
         if (tick < 0 || tick >= duration) return;
-        if (tick == 12) {
+        if (tick == 0 || tick == 12) {
             read("input");
             check(((pixels.get(index(4 * density, 0) + 3) & 255) == 0) == bank, "coast mask");
+            check(source(0, 1) == 0 && (source(0, 2) > 0) == (tick == 0), "isolated blast pulse");
         }
         if (tick == 32) shot(bank ? "wave-shore" : viscosity == 0.5f ? "wave-open" : "wave-viscous");
         if (bank && tick == duration - 1) shot("wave-tail");
         read("current");
         if (near != null) near[tick] = height(2 * density, 0);
         far[tick] = height(6 * density, 0);
+    }
+
+    private int source(int dx, int channel) {
+        int peak = 0;
+        for (int y = -2 * density; y < 2 * density; y++) {
+            for (int x = (dx - 2) * density; x < (dx + 2) * density; x++) {
+                peak = Math.max(peak, pixels.get(index(x, y) + channel) & 255);
+            }
+        }
+        return peak;
+    }
+
+    private Unit hover, walker, dry;
+    private float minHeight = 1f, maxHeight = -1f;
+
+    private void hovering(int t) {
+        if (t == 0) {
+            map(false, false, true);
+            world.tile(55, 52).setFloor(Blocks.sand.asFloor());
+            dry = spawn(UnitTypes.elude, -9);
+            hover = spawn(UnitTypes.elude, -3);
+            walker = spawn(UnitTypes.atrax, 9);
+            check(walker instanceof Legsc && !(hover instanceof Legsc), "wrong hover controls");
+        }
+        if (t < 12) return;
+        check(dry.isValid() && !dry.floorOn().isLiquid && walker.isValid() && walker.floorOn().isLiquid,
+            "hover controls left the test surfaces");
+        read("input");
+        check(source(-9, 1) == 0 && source(9, 1) == 0, "pressure on land or under a legged unit");
+        int total = 0;
+        float weightedX = 0f;
+        for (int y = -3 * density; y < 3 * density; y++) for (int x = -6 * density; x < 6 * density; x++) {
+            int g = pixels.get(index(x, y) + 1) & 255;
+            total += g;
+            weightedX += (x + 0.5f) * spacing * g;
+        }
+        check(total > 0 && Math.abs(cx + weightedX / total - hover.x) < tilesize / 2f, "hover pressure lost the hull");
+        check(source(Math.round((hover.x - cx) / tilesize), 2) == 0, "hovering injected an impact");
+        if (t <= 100) {
+            check(hover.within(cx - 3 * tilesize, cy, 0.1f), "stationary hover moved");
+            if (t >= 45) {
+                read("current");
+                float h = height(-3 * density, 0);
+                minHeight = Math.min(minHeight, h);
+                maxHeight = Math.max(maxHeight, h);
+                if (t == 72) {
+                    check(maxHeight - minHeight > 0.0005f, "stationary hover produced a flat surface");
+                    minHeight = maxHeight = h;
+                }
+            }
+        }
+        if (t >= 100) hover.vel.set(1.2f, 0f);
+        if (t == 92) shot("wave-hover");
+        if (t == 140) {
+            System.out.printf("[GPU] hover height=%.6f..%.6f moving x=%.2f pressure x=%.2f%n",
+                minHeight, maxHeight, hover.x - cx, weightedX / total);
+            check(maxHeight - minHeight > 0.0005f && hover.x > cx + tilesize, "hover must oscillate and travel");
+            shot("wave-hover-moving");
+        }
+    }
+
+    // Exercise UnitComp.destroy directly after kill so both aircraft touch
+    // down on the same tick. A coincident explosion must retain its own ID.
+    private void destroy(Unit u, boolean crash) {
+        int original = -1;
+        if (crash) {
+            int count = Groups.effect.size();
+            Fx.dynamicExplosion.at(u.x, u.y, (u.bounds() + u.type.legLength / 1.7f) / 16f);
+            check(Groups.effect.size() == count + 1, "missing coincident explosion control");
+            original = Groups.effect.index(Groups.effect.size() - 1).id;
+        }
+        u.kill();
+        if (u.isAdded()) u.destroy();
+        int flashes = 0;
+        for (var e : Groups.effect) {
+            if (e.effect == Fx.dynamicExplosion && e.x == u.x && e.y == u.y) {
+                flashes++;
+                check(!crash || e.id == original, "wrong explosion removed at sea");
+            }
+        }
+        check(!u.isAdded() && flashes == 1, "death explosion filtering for " + u.type.name);
+    }
+
+    private void sinking(int t) {
+        if (t == 0) {
+            map(false, false, true);
+            world.tile(71, 52).setFloor(Blocks.sand.asFloor());
+        }
+        if (t == 8) {
+            destroy(spawn(UnitTypes.risso, -7), false);
+            destroy(spawn(UnitTypes.zenith, 0), true);
+            destroy(spawn(UnitTypes.zenith, 7), false);
+        }
+        if (t < 9) return;
+        read("input");
+        check(source(7, 1) == 0 && source(7, 2) == 0, "land crash reached the water");
+        if (t <= 100) {
+            check(source(-7, 1) > 0 && source(0, 1) > 0, "missing continuous ship or aircraft pressure");
+        }
+        if (t == 64) shot("wave-wrecks");
+        if (t == 224) {
+            check(source(-7, 1) == 0 && source(0, 1) == 0, "pressure outlived the wrecks");
+            System.out.println("[PASS] Continuous sinking, sea crash, land and coincident explosion controls");
+        }
+    }
+
+    private boolean[] raised;
+    private int wetSteps, drySteps;
+
+    // Atrax walks parallel to the shore. Each diagonal pair lands one foot
+    // on sand and one in water. Observe the real gait without setting leg state.
+    private void footsteps(int t) {
+        if (t == 0) {
+            map(false, false);
+            for (int x = 44; x <= 84; x++) for (int y = 53; y <= 65; y++) {
+                world.tile(x, y).setFloor(Blocks.sand.asFloor());
+            }
+            walker = spawn(UnitTypes.atrax, -3);
+            raised = new boolean[((Legsc)walker).legs().length];
+        }
+        // Start off camera. A distant pulse keeps the input buffer fresh even
+        // before the first footfall, outside the rectangle sampled by read().
+        if (t < 6) {
+            Core.camera.position.set(cx, cy - 36 * tilesize);
+            if (t == 4) Damage.dynamicExplosion(cx, cy - 36 * tilesize, 0f, 0f, 0f, 8f, false);
+            return;
+        }
+        if (t == 6) return;
+        read("input");
+        check((pixels.get(index(0, -density) + 3) & 255) > 0 && pixels.get(index(0, density) + 3) == 0,
+            "missing shoreline in footfall probe");
+        Vec2 splash = null;
+        var legs = ((Legsc)walker).legs();
+        for (int i = 0; i < legs.length; i++) {
+            var foot = legs[i].base;
+            if (raised[i] && !legs[i].moving) {
+                if (world.tileWorld(foot.x, foot.y).floor().isLiquid) {
+                    check(splash == null, "expected one water foot per stride");
+                    splash = foot;
+                    wetSteps++;
+                } else {
+                    drySteps++;
+                }
+            }
+            raised[i] = legs[i].moving;
+        }
+        int sum = 0;
+        float mx = 0f, my = 0f;
+        for (int y = -3 * density; y < 3 * density; y++) for (int x = -half; x < half; x++) {
+            int blue = pixels.get(index(x, y) + 2) & 255;
+            if (blue == 0) continue;
+            float wx = (x + 0.5f) * spacing, wy = (y + 0.5f) * spacing;
+            check(splash != null && splash.within(cx + wx, cy + wy, tilesize), "unexpected or repeated footfall");
+            sum += blue;
+            mx += wx * blue;
+            my += wy * blue;
+        }
+        if (t <= 18 || t >= 100) check(sum == 0, "footfall on first sight or at rest");
+        if (splash != null) {
+            check(sum > 0 && splash.within(cx + mx / sum, cy + my / sum, spacing), "missing or misplaced footfall");
+            if (wetSteps == 4) shot("wave-footsteps");
+        }
+        walker.vel.set(t >= 18 && t < 96 ? walker.type.speed : 0f, 0f);
+        if (t == 120) {
+            check(wetSteps >= 4 && wetSteps == drySteps && !walker.moving(), "incomplete Atrax walk and stop");
+            System.out.printf("[GPU] Atrax water=%d sand=%d, one pulse per wet foot only%n", wetSteps, drySteps);
+        }
     }
 
     // Compare arrival as a fraction of each signal's own peak so attenuation
@@ -547,8 +720,7 @@ public class WaveUiTest extends ClientLauncher {
                 wake();
             }
             if (frame >= 72 && frame < 72 + duration) stopping(frame - 72);
-            // The first and third maps differ only in the viscosity of the same
-            // deepwater floor's liquid. Stop before the secondary sinking pulse.
+            // The first and third maps differ only in the viscosity of the same liquid.
             int tick = frame - 90 - duration, interval = duration + 20;
             impact(tick, false, 0.5f, open, through);
             impact(tick - interval, true, 0.5f, coast, blocked);
@@ -558,7 +730,11 @@ public class WaveUiTest extends ClientLauncher {
                 restore();
                 verify();
             }
-            if (extra >= scenes.length * 40) salvo(extra - scenes.length * 40);
+            int pressure = extra - scenes.length * 40;
+            if (pressure >= 487) salvo(pressure - 487);
+            else if (pressure >= 366) footsteps(pressure - 366);
+            else if (pressure >= 141) sinking(pressure - 141);
+            else if (pressure >= 0) hovering(pressure);
             else if (extra >= 0) ordnance(extra);
         } catch (Throwable t) {
             restore();
