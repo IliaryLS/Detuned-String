@@ -7,6 +7,10 @@ varying lowp vec4 v_mix_color;
 varying vec2 v_uv;
 varying vec2 v_local;
 varying vec2 v_tile;
+varying float v_height;
+varying vec2 v_screen;
+uniform sampler2D u_air;
+uniform float u_airborne;
 
 vec4 blocker(vec2 p){
     vec2 uv = p * u_grid.w;
@@ -23,11 +27,20 @@ float exitDistance(vec2 source, vec2 ray){
     // A lamp outside the team's vision must not project new clues into it.
     if(box.z > 254.5) return 10000.0;
     if(box.z < 0.5) return 0.0;
+    if(box.z <= 16.0) box.x = mod(box.x, 16.0);
     vec2 corner = cell - box.xy;
     vec2 inside = source - corner;
     vec2 edge = mix(inside, box.z - inside, step(vec2(0.0), ray));
     vec2 t = edge / max(abs(ray), vec2(0.00001));
     return min(t.x, t.y) + 0.15;
+}
+
+// Height in tile units. Fetch the code at the cell centre, independently
+// of the bilinearly filtered coverage on cut-outs and corners.
+float roof(vec2 pos){
+    vec3 info = floor(blocker(floor(pos) + 0.5).rgb * 255.0 + 0.5);
+    if(info.z > 254.5 || info.z < 0.5) return 0.0;
+    return info.z > 16.0 ? 2.0 : floor(info.x / 16.0) * 0.16;
 }
 
 // Anchor the sampling lattice to the lamp, not the receiving pixel.
@@ -37,13 +50,27 @@ float shadow(vec2 delta, float dist){
     float stride = max(0.22, dist / 96.0);
     vec2 ray = -delta / dist;
     float start = exitDistance(source, ray);
+    float receiver = 0.0;
+    if(v_height > 0.0){
+        receiver = roof(v_tile) * blocker(v_tile).a * smoothstep(0.0, 0.8, v_height);
+        // A light clear of the roof can cast past the footprint beneath it.
+        if(start < 1000.0 && v_height > roof(source)) start = 0.0;
+    }
+    if(u_airborne > 0.5) receiver = max(receiver, 4.0 * texture2D(u_air, v_screen).a);
     float blocked = 0.0;
     for(int i = 0; i < 96; i++){
         float t = start + (float(i) + 0.5) * stride;
         if(t >= dist - 0.28) break;
-        vec4 tile = blocker(source + ray * t);
+        vec2 pos = source + ray * t;
+        vec4 tile = blocker(pos);
         if(tile.a < 0.01) continue;
         float coverage = smoothstep(0.0, 1.0, tile.a) * smoothstep(0.28, 1.12, dist - t);
+        if(v_height > 0.0 || receiver > 0.0){
+            float z = mix(v_height, receiver, t / dist);
+            float top = roof(pos);
+            // A finite light radius softens grazing hits close to the roof.
+            coverage *= smoothstep(-0.09, 0.09, top - z);
+        }
         blocked = max(blocked, coverage);
         if(blocked >= 0.999) break;
     }

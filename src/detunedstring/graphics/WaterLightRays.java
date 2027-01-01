@@ -17,6 +17,7 @@ import arc.util.Log;
 import mindustry.core.World;
 import mindustry.game.Team;
 import mindustry.gen.Building;
+import mindustry.gen.Unit;
 import mindustry.graphics.Layer;
 import mindustry.world.Tile;
 
@@ -29,6 +30,8 @@ final class WaterLightRays {
     // view to chunks so a small camera pan can reuse the same texture.
     private static final int margin = 88, chunk = 16, limit = 1024;
     private static final Color unseen = new Color(0f, 0f, 1f, 0f);
+    private final WaterFlightLights flights = new WaterFlightLights();
+    private boolean collect;
     private final Seq<Building> dynamic = new Seq<>();
     private final IntSeq states = new IntSeq();
     private final Mat saved = new Mat();
@@ -42,7 +45,13 @@ final class WaterLightRays {
     private int x0, y0, x1, y1, density, revision;
     private boolean failed, cached, occupied;
 
+    void unit(Unit unit) {
+        if (collect) flights.add(unit);
+    }
+
     void schedule(Team team) {
+        collect = false;
+        flights.clear();
         if (failed) return;
         if (!Core.settings.getBool(setting, false)) {
             if (mask != null) dispose();
@@ -50,6 +59,7 @@ final class WaterLightRays {
         }
         if (!enableLight || !renderer.lights.enabled()) return;
         if (legacyES() && !Core.graphics.supportsExtension("GL_OES_standard_derivatives")) return;
+        collect = true;
         viewer = team;
         normal = Draw.getShader();
         float z = Draw.z();
@@ -83,10 +93,7 @@ final class WaterLightRays {
         int right = Math.min(world.width(), ((World.toTile(bounds.x + bounds.width) + margin) / chunk + 1) * chunk);
         int top = Math.min(world.height(), ((World.toTile(bounds.y + bounds.height) + margin) / chunk + 1) * chunk);
         if (left >= right || bottom >= top || Math.max(right - left, top - bottom) > limit / 2) return;
-        if (left == x0 && bottom == y0 && right == x1 && top == y1 && valid()) {
-            if (occupied) renderer.lights.add(circles);
-            return;
-        }
+        boolean reuse = left == x0 && bottom == y0 && right == x1 && top == y1 && valid();
         x0 = left;
         y0 = bottom;
         x1 = right;
@@ -103,6 +110,7 @@ final class WaterLightRays {
                     }
 
                     @Override public void apply() {
+                        flights.uniforms(this);
                         mask.getTexture().bind(1);
                         Gl.activeTexture(Gl.texture0);
                         setUniformi("u_mask", 1);
@@ -113,10 +121,16 @@ final class WaterLightRays {
                 mask = new FrameBuffer(limit, limit);
                 mask.getTexture().setFilter(TextureFilter.linear);
             }
-            occupied = renderMask();
-            revision = world.tileChanges;
-            cached = !state.rules.fog;
-            if (occupied) renderer.lights.add(circles);
+            if (!reuse) {
+                occupied = renderMask();
+                revision = world.tileChanges;
+                cached = !state.rules.fog;
+            }
+            // Aircraft move independently of the cached building silhouettes.
+            if (occupied) {
+                flights.receivers();
+                renderer.lights.add(circles);
+            }
         } catch (RuntimeException ex) {
             failed = true;
             dispose();
@@ -153,11 +167,14 @@ final class WaterLightRays {
                     continue;
                 }
                 if (fog && t.build != null && (t.build.inFogTo(viewer) || !fogControl.isVisible(viewer, t.build.x, t.build.y))) continue;
-                // RGB encodes the tile offset within the footprint and its size.
-                // Alpha comes from the same silhouette used for solar shadows.
+                // R packs the local X and caster height in two nibbles.
+                // Very large mod buildings use the full byte and maximum height.
+                // G/B store local Y and size. A retains unmodified sprite coverage.
                 int size = t.build == null ? 1 : block.size, offset = (size - 1) / 2;
                 Tile origin = t.build == null ? t : t.build.tile;
-                float key = Color.toFloatBits(x - origin.x + offset, y - origin.y + offset, size, 254);
+                int height = Math.max(80, Sunlight.height(t, viewer));
+                int packedX = x - origin.x + offset + (size <= 16 ? ((height + 8) & 0xf0) : 0);
+                float key = Color.toFloatBits(packedX, y - origin.y + offset, size, 254);
                 TextureRegion r = Sunlight.shaped(t) ? Sunlight.profile(t) : null;
                 if (r != null) {
                     Sunlight.drawProfile(t, r, key, quad);
@@ -181,15 +198,21 @@ final class WaterLightRays {
     // v160.8 draws queued lines and textured lights first, then batches the
     // discs. Switching here flushes all earlier lights with their own shader.
     private void beginCircles() {
-        if (viewer != null && Draw.getShader() == normal) Draw.shader(trace);
+        if (viewer != null && Draw.getShader() == normal) {
+            Draw.shader(trace);
+            flights.begin(disc);
+        }
     }
 
     void restore() {
+        flights.restore();
         if (trace != null && Draw.getShader() == trace) Draw.shader();
     }
 
     void dispose() {
         restore();
+        flights.dispose();
+        collect = false;
         cached = false;
         dynamic.clear();
         states.clear();

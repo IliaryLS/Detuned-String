@@ -382,8 +382,10 @@ public final class WaterRenderer {
         if (u.isMissile() || !u.type.drawBody || !surface.visible(u.x, u.y)) return;
         if (!u.isValid()) {
             // Native aircraft remain drawable from death until ground contact.
-            if (reflection != null && (reflect || ice || sunlight.binary())
-                && !u.inFogTo(viewer) && !concealed.get(u, viewer)) reflection.falling(u);
+            if (!u.inFogTo(viewer) && !concealed.get(u, viewer)) {
+                if (u.dead && u.type.flying) rays.unit(u);
+                if (reflection != null && (reflect || ice || sunlight.binary())) reflection.falling(u);
+            }
             return;
         }
         boolean dived = submerged.get(u);
@@ -406,6 +408,7 @@ public final class WaterRenderer {
             track.sample();
         }
         if (dived || !visible) return;
+        rays.unit(u);
         sunlight.unit(u);
         if (reflection != null && (reflect || ice || sunlight.binary())) reflection.add(u);
     }

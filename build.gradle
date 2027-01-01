@@ -154,6 +154,7 @@ tasks.register('verifyLighting') {
             assert files.containsAll(['detunedstring/lighting/graphics/WaterBounce.class',
                 lightingShaders + '/detuned-string-bounce.vert', lightingShaders + '/detuned-string-bounce.frag'])
             assert files.containsAll(['detunedstring/lighting/graphics/WaterLightRays.class',
+                'detunedstring/lighting/graphics/WaterFlightLights.class',
                 lightingShaders + '/detuned-string-rays.vert', lightingShaders + '/detuned-string-rays.frag'])
             assert files.contains(lightingShaders + '/detuned-string-turret.vert')
             assert files.contains(lightingShaders + '/detuned-string-wreck.frag')
@@ -426,6 +427,14 @@ if (project.hasProperty('mindustryClientJar')) {
         'Checks water caustics and indirect light at the shoreline', [lightingJar])
     registerUi('testLightBounceBoth', 'light-bounce-both', 'detunedstring.LightBounceUiTest',
         'Checks indirect light with both mods installed', [lightingJar, fullJar])
+    registerUi('testLightBoostUi', 'light-boost-ui', 'detunedstring.LightBoostUiTest',
+        'Checks light height during ground support mech boost and landing', [lightingJar])
+    registerUi('testLightBoostBoth', 'light-boost-both', 'detunedstring.LightBoostUiTest',
+        'Checks support mech boost lights with both mods installed', [lightingJar, fullJar])
+    registerUi('testLightHeightUi', 'light-height-ui', 'detunedstring.LightHeightUiTest',
+        'Checks aircraft elevation, flight layers and clearance over a wall', [lightingJar])
+    registerUi('testLightHeightBoth', 'light-height-both', 'detunedstring.LightHeightUiTest',
+        'Checks light height with both mods installed', [lightingJar, fullJar])
     registerUi('testLightRayUi', 'light-ray-ui', 'detunedstring.LightRayUiTest',
         'Checks point light occlusion and moving emitters on vanilla Mindustry', [lightingJar])
     registerUi('testLightRayBoth', 'light-ray-both', 'detunedstring.LightRayUiTest',
