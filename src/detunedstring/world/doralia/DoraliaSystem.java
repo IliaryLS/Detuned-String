@@ -5,6 +5,7 @@ import arc.math.Mathf;
 import arc.struct.Seq;
 import arc.util.Time;
 import detunedstring.DetunedStringMod;
+import detunedstring.content.ChordaSea;
 import detunedstring.entities.abilities.DoraliaDissolveAbility;
 import detunedstring.graphics.DoraliaFx;
 import mindustry.Vars;
@@ -245,7 +246,7 @@ public final class DoraliaSystem {
                 if (t == null) continue;
                 Block flr = t.floor();
                 if (flr == Blocks.empty || flr == Blocks.space
-                    || flr == Blocks.deepwater || flr == Blocks.deepTaintedWater) {
+                    || flr == Blocks.deepwater || flr == ChordaSea.deep || flr == Blocks.deepTaintedWater) {
                     continue;
                 }
 
@@ -450,7 +451,7 @@ public final class DoraliaSystem {
         if (target.block() == Blocks.air) {
             Block flr = target.floor();
             if (flr == Blocks.empty || flr == Blocks.space
-                || flr == Blocks.deepwater || flr == Blocks.deepTaintedWater) {
+                || flr == Blocks.deepwater || flr == ChordaSea.deep || flr == Blocks.deepTaintedWater) {
                 return;
             }
             boolean tgtOnOre = isDoraliaOre(target.overlay());
@@ -562,7 +563,7 @@ public final class DoraliaSystem {
         DoraliaFx.recordBeam(source.x, source.y, t.worldx(), t.worldy(), DoraliaFx.COLOR_LEAP);
         if (t.block() == Blocks.air) {
             Block flr = t.floor();
-            if (flr != Blocks.empty && flr != Blocks.space && flr != Blocks.deepwater && flr != Blocks.deepTaintedWater) {
+            if (flr != Blocks.empty && flr != Blocks.space && flr != Blocks.deepwater && flr != ChordaSea.deep && flr != Blocks.deepTaintedWater) {
                 setBlockSynced(t, activatedDoralia, doraliaTeam);
             }
         } else if (t.build != null && t.build.team != doraliaTeam) {
