@@ -7,7 +7,9 @@ import arc.graphics.g2d.Draw;
 import arc.graphics.g2d.Fill;
 import arc.graphics.g2d.Lines;
 import arc.math.Mathf;
+import arc.scene.ui.layout.Table;
 import arc.struct.ObjectIntMap;
+import arc.util.Scaling;
 import arc.util.Time;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
@@ -26,10 +28,13 @@ import mindustry.logic.LReadable;
 import mindustry.logic.LVar;
 import mindustry.logic.LWritable;
 import mindustry.type.Item;
+import mindustry.ui.Styles;
 import mindustry.world.Block;
 import mindustry.world.blocks.logic.MemoryBlock;
 import mindustry.world.blocks.production.GenericCrafter;
 import mindustry.world.meta.Stat;
+
+import java.util.Locale;
 
 /**
  * Native Java implementation of the Operator Synthesizer (entangle-operator-wp.mlog v1.3).
@@ -83,21 +88,52 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
     public void setStats() {
         super.setStats();
         Item opItem = EntangleNetwork.getOperatorItem();
-        if (opItem != null) {
-            stats.add(Stat.output, table -> {
-                table.left();
-                table.image(opItem.uiIcon).size(Vars.iconMed).padRight(5f);
-                table.add(Core.bundle.get("stat.detuned-string-operator-rate", "ln(1 + ipt)/s")).left().row();
-                table.image(opItem.uiIcon).size(Vars.iconMed).padRight(5f).padTop(3f);
-                table.add(Core.bundle.format("stat.detuned-string-operator-pow-reward", BLOCK_REWARD)).left().padTop(3f);
-            });
-            stats.add(DetunedStats.powChallenge, table -> {
-                table.left();
-                table.add("[accent]slot[3 + ((k + seed) × k) % 61] == target[]").left().row();
-                table.add(Core.bundle.get("stat.detuned-string-pow-ports", "0: target | 1: seed | 2: k | 3..63: slot")).left().padTop(2f).row();
-                table.add(Core.bundle.get("stat.detuned-string-pow-ipt", "ipt: Micro=2  Logic=8  Hyper=25  Quantum=60")).left().padTop(2f);
-            });
+        if (opItem == null) return;
+
+        stats.add(Stat.output, table -> {
+            table.table(header -> {
+                header.image(opItem.uiIcon).size(Vars.iconMed).padRight(5f);
+                header.add(opItem.localizedName);
+                header.add(Core.bundle.get("stat.detuned-string-operator-single")).color(Color.lightGray).right().expandX().padLeft(10f);
+            }).growX().row();
+            table.table(this::displayProcessors).growX().colspan(table.getColumns()).row();
+        });
+        stats.add(DetunedStats.powChallenge, table -> {
+            table.add(Core.bundle.format("stat.detuned-string-operator-pow-reward", BLOCK_REWARD)).left().expandX().row();
+            table.table(Styles.grayPanel, info -> {
+                info.margin(10f).left().defaults().left();
+                info.add("[accent]slot[[3 + ((k + seed) × k) % 61] == target[]").row();
+                info.add(Core.bundle.get("stat.detuned-string-pow-ports")).color(Color.lightGray).padTop(5f);
+            }).growX().colspan(table.getColumns()).pad(5f).row();
+        });
+    }
+
+    private void displayProcessors(Table list) {
+        ensureProcessorWeights();
+        var processors = Vars.content.blocks().select(processorWeights::containsKey);
+        processors.sort(b -> processorWeights.get(b, 0));
+        for (Block processor : processors) {
+            int weight = processorWeights.get(processor, 0);
+            int ips = Math.round(weight * Time.toSeconds);
+            float rate = effectiveCompute(weight, 1f) * Time.toSeconds / (RATE_DIV * CYCLE_TICKS);
+            list.table(Styles.grayPanel, row -> {
+                row.image(processor.uiIcon).size(40f).scaling(Scaling.fit).pad(10f);
+                row.table(info -> {
+                    info.add(processor.localizedName).left().row();
+                    info.add(ips + " IPS").color(Color.lightGray).left();
+                }).left();
+                row.add(Core.bundle.format("stat.detuned-string-operator-rate", String.format(Locale.ROOT, "%.2f", rate)))
+                    .expandX().right().pad(10f).padRight(15f);
+            }).growX().pad(5f).row();
         }
+        list.add(Core.bundle.get("stat.detuned-string-operator-total")).left().color(Color.lightGray).padLeft(5f).padTop(3f).row();
+        list.add(Core.bundle.get("stat.detuned-string-operator-formula")).left().color(Color.lightGray)
+            .fontScale(0.85f).padLeft(5f).padTop(3f).padBottom(6f);
+    }
+
+    // The original world processor sums per-tick weights before rounding once per scan.
+    private static int effectiveCompute(int rawCompute, float speed) {
+        return (int)Math.floor(Math.log(rawCompute + 1.0) * LOG_SCALE * speed);
     }
 
     public class OperatorSynthesizerBuild extends GenericCrafterBuild implements LReadable, LWritable {
@@ -127,11 +163,12 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
                 dump(opItem);
             }
 
-            scanTimer += delta();
-            if (scanTimer < CYCLE_TICKS) return;
-            scanTimer -= CYCLE_TICKS;
-
-            runCycle();
+            // entangle-operator-wp runs at 20 Hz. Only the passive grant scales with overdrive.
+            scanTimer += Time.delta;
+            while (scanTimer >= CYCLE_TICKS) {
+                scanTimer -= CYCLE_TICKS;
+                runCycle();
+            }
         }
 
         @Override
@@ -191,7 +228,7 @@ public class OperatorSynthesizerBlock extends GenericCrafter {
             if (enabled && efficiency > 0f && items.get(Items.phaseFabric) > 0 && rawCompute > 0) {
                 int curOps = items.get(opItem);
                 if (curOps < block.itemCapacity) {
-                    float effCompute = Mathf.floor((float)(Math.log(rawCompute + 1.0) * LOG_SCALE * timeScale()));
+                    int effCompute = effectiveCompute(rawCompute, timeScale());
                     if (effCompute > 0f) {
                         passiveAccum += effCompute / RATE_DIV;
                         int grant = (int) passiveAccum;

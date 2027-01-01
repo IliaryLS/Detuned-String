@@ -5,6 +5,8 @@ plugins {
 group = 'detunedstring'
 version = property('modVersion')
 
+apply from: 'gradle/atomic-sprites.gradle'
+
 def mindustryVersion = property('mindustryVersion')
 def arcVersion = property('arcVersion')
 
@@ -155,6 +157,13 @@ tasks.register('verifyMod', JavaExec) {
     group = 'verification'
     description = 'Runs headless Mindustry v160.8 mod loader verification against DetunedString.jar'
     classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
+    // Optionally run against the exact logicids.dat shipped with a local v160.8 client.
+    if (project.hasProperty('mindustryClientJar')) {
+        def clientJar = file(project.property('mindustryClientJar'))
+        if (!clientJar.isFile()) throw new GradleException("Missing Mindustry client JAR: $clientJar")
+        classpath += files(clientJar)
+        systemProperty 'detuned.requireLogicIds', 'true'
+    }
     mainClass = 'detunedstring.HeadlessModVerify'
     args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
 }
@@ -228,7 +237,9 @@ tasks.register('migrateCampaignMaps', JavaExec) {
     description = 'Migrates the 4 AtomicStates campaign maps into clean assets/maps/*.msav files'
     classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
     mainClass = 'detunedstring.CampaignMapMigrator'
-    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath, file('assets/maps').absolutePath]
+    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath,
+            file(project.findProperty('campaignOutputDir') ?: 'assets/maps').absolutePath,
+            file(project.findProperty('campaignInputDir') ?: 'assets/maps').absolutePath]
 }
 
 tasks.register('testCampaignSectors', JavaExec) {
@@ -258,6 +269,15 @@ tasks.register('testBuildingCommand', JavaExec) {
     args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
 }
 
+tasks.register('testNativeIntegration', JavaExec) {
+    dependsOn tasks.named('jar'), tasks.named('compileTestJava')
+    group = 'verification'
+    description = 'Exercises native engine entry points, state transitions and save/load invariants'
+    classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
+    mainClass = 'detunedstring.NativeIntegrationTest'
+    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
+}
+
 tasks.register('testWater', JavaExec) {
     dependsOn tasks.named('jar'), tasks.named('compileTestJava')
     group = 'verification'
@@ -268,11 +288,21 @@ tasks.register('testWater', JavaExec) {
     args file(project.findProperty('waterLegacySave') ?: 'test/fixtures/water-before-4.msav').absolutePath
 }
 
+tasks.register('testEmbrittlement', JavaExec) {
+    dependsOn tasks.named('jar'), tasks.named('compileTestJava')
+    group = 'verification'
+    description = 'Exercises ordered annealing and freezing reactions through native unit and weapon paths'
+    classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
+    mainClass = 'detunedstring.EmbrittlementTest'
+    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
+}
+
 tasks.register('checkMod') {
+    dependsOn 'testEmbrittlement'
     dependsOn 'testWater'
     group = 'verification'
     description = 'Runs mod verification and all headless behavioral test suites'
-    dependsOn 'verifyMod', 'verifyLighting', 'testEntangle', 'testMcv', 'testDoralia', 'testAntiMissile', 'testNeutralDamage', 'testMissileFuse', 'testTidalSystem', 'testCampaignSectors', 'testHeatOverheat', 'testBuildingCommand'
+    dependsOn 'verifyMod', 'verifyLighting', 'testEntangle', 'testMcv', 'testDoralia', 'testAntiMissile', 'testNeutralDamage', 'testMissileFuse', 'testTidalSystem', 'testCampaignSectors', 'testHeatOverheat', 'testBuildingCommand', 'testNativeIntegration'
 }
 
 // SDL needs the complete desktop JAR and a graphical session. Keep checkMod headless.
@@ -341,8 +371,47 @@ if (project.hasProperty('mindustryClientJar')) {
         'Checks lighting with both mods installed', [lightingJar, fullJar]).configure {
         systemProperty 'lighting.both', 'true'
     }
-    tasks.register('testClientUi') {
+    tasks.register('testHeatUi', JavaExec) {
         group = 'verification'
+        description = 'Exercises both heat exchangers in the desktop renderer, from rated heat to meltdown'
+        dependsOn tasks.named('jar'), uiClasses
+        classpath = files(uiClasses, desktopJar)
+        mainClass = 'detunedstring.HeatUiTest'
+        def profile = layout.buildDirectory.dir('heat-ui').get().asFile
+        workingDir profile
+        systemProperty 'user.home', new File(profile, 'game').absolutePath
+        systemProperty 'user.language', 'zh'
+        systemProperty 'user.country', 'CN'
+        systemProperty 'detuned.recordHeat', project.hasProperty('recordHeat')
+        args = [profile.absolutePath]
+        timeout = java.time.Duration.ofMinutes(2)
+        doFirst {
+            copy {
+                from tasks.named('jar').get().archiveFile
+                into new File(profile, 'game/mods')
+            }
+        }
+    }
+    tasks.register('testClientUi', JavaExec) {
         dependsOn waterUi
+        group = 'verification'
+        description = 'Renders the command panel and operator stats in an isolated Mindustry v160.8 desktop client'
+        dependsOn tasks.named('jar'), uiClasses
+        classpath = files(uiClasses, desktopJar)
+        mainClass = 'detunedstring.CommandUiTest'
+        def profile = layout.buildDirectory.dir('client-ui').get().asFile
+        workingDir profile
+        systemProperty 'user.home', new File(profile, 'game').absolutePath
+        systemProperty 'user.language', 'zh'
+        systemProperty 'user.country', 'CN'
+        systemProperty 'detuned.record', project.hasProperty('recordMcv')
+        args = [profile.absolutePath]
+        timeout = java.time.Duration.ofMinutes(2)
+        doFirst {
+            copy {
+                from tasks.named('jar').get().archiveFile
+                into new File(profile, 'game/mods')
+            }
+        }
     }
 }

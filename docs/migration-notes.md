@@ -1,12 +1,16 @@
 # DataPatcher → 原生 Mod 迁移说明（失准弦 · Detuned String）
 
+迁移依据见 [Mod 化契约](modding-contract.md) 和 [Issue #5](https://github.com/IliaryLS/Detuned-String/issues/5)。
+
+[水域交互与空中雷达 #4](issue-4/README.md) 记录舰船与落水飞机沉没、波纹传播、航迹、岸边倒影、黑藻潜航和掠影分队探测的实现、旧档处理与实测范围。
+
 ## 命名空间与基线变化
 
 - 项目由 `AtomicStatesMod`（`atomic-states`）重命名升级为 **失准弦 · Detuned String**（目录 `D:\Develop\DetunedString`，Mod ID `detuned-string`，主类 `detunedstring.DetunedStringMod`，输出产物 `build/libs/DetunedString.jar`）。
 - 内容基线同步至原仓库 `AtomicStates` 的 `origin/main`（`148a853`，V3.31+ / PR #296）：
-  - 141 个内容 JSON：74 方块（已移除旧 DP 占位提示块 `AtomicStates`）、5 物品、2 液体、15 状态、44 单位、1 天气。
+  - 现有 144 个内容 JSON，含 75 方块、5 物品、2 液体、17 状态、44 单位、1 天气。
   - 6 份原版扩展补丁（`assets/patches/*.json`）。
-  - 681 张非缓存贴图（覆盖根目录、`blocks/environment/`、`blocks/props/`），彻底排除 `sprites/generated/` 与旧 `AtomicStates.png`。
+  - 684 张非缓存贴图，排除 `sprites/generated/`。其中 `sprites/ui/mcv-deploy.png` 和 `sprites/ui/mcv-pack.png` 分别用于展开和收起核心。战役装饰 `campaign-emblem.png` 沿用原子物态 `148a853` 的徽标原图。
   - 16 条音效（15 `.ogg` + `sonar.mp3`，保留原 `as-*` 与 `sonar` 文件名及引用）。
   - 2 份中英文双语包（`assets/bundles/*.properties`）。
   - 83 份旧版世处脚本（归档于 `docs/legacy-wp-scripts/`）。
@@ -14,6 +18,24 @@
 - 已移除所有内容 JSON 顶层冗余的旧 DataPatcher `"credit"` 字段（共 114 个文件），由 Mindustry 原生 Mod 归属显示替代。
 - 已移除旧 DP 的 `AtomicStates` 占位块与双语文案，并清理双语包中残留的“世处依赖 / 世处可选 / DP”提示语。
 - `assets/patches/*.json` 由 `VanillaPatchLoader` 在 `EventType.ContentInitEvent` 触发时通过 `DataPatcher` 自动应用。
+
+## 原生机制回归与战役地图
+
+四图以失准弦 `8e336b7` 中的地图为输入，保留了 137 个处理器。迁移器在载入世界之前转换规则与内容表中的名称，保留原有槽位，跳过旧 DP 资源区。原子物态 #14 合并的两种旧铜管对应 `copper-junction`，南堤桥头的实体徽标及恒存城标题引用对应编辑器装饰 `campaign-emblem`。该装饰保留原来 2×2 的占地和脚本链接。
+
+重跑迁移时可以指定输入和输出目录。输入接受目前的四个英文文件名或迁移器中列出的旧文件名。默认在 `assets/maps` 读写。下面的命令把结果放入独立目录。
+
+```powershell
+.\gradlew.bat migrateCampaignMaps -PcampaignInputDir=assets/maps -PcampaignOutputDir=build/migrated --offline
+```
+
+- 战役测试逐图验证资源、初始物资、波次、天气、剧情符号与处理器数量，走默认 `World.loadSector`、`Sector.saveInfo` 和游戏存读档流程。
+- 建造菜单及快捷键仅调整界面列表。原版内容 ID 保持注册顺序。未提供游戏数据的离线构建用原版方块名构造逻辑编号测试表，可通过 `-PmindustryClientJar` 指定 v160.8 客户端。
+- 基地车按 `mcv-core-wp.mlog` 的顺序先取出共享库存，再拆核心，按新容量回填。溢出物资仍由车携带，展开后剩余的队伍暂存物资按物品名写入 `detuned-string-mcv-reserves` 存档区。切换展开指令需要新的蓝图坐标。
+- 四张战役图将规则标签 `detuned-string-doralia-team` 设为 `4`，沿用原脚本的生态专用队。其他地图可填入预留的 1 到 255 号阵营。无标签时若绿队已被玩家或规则占用，系统从 6 号起寻找空闲阵营。矿层变化仅更新露天矿点索引。
+- 算子发生器按 `entangle-operator-wp.mlog` 每 3 刻结算一次，倍率只影响单次产额。详情页按处理器的 IPS 展示常速单台产量。多台先合计 IPS，再除以 60 代入原公式。原生制导引信仅在同一目标上比较最近距离。
+- `testNativeIntegration` 覆盖原版指令入口、敌方指令拒绝、蓝图确认、仓库分离与存读档、晶种重复落点、阵营隔离、产量倍率和目标切换。
+- `testClientUi` 使用 v160.8 桌面客户端检查混选分行、炮台模式切换与撤销、两种收起方式的进度条与移动时序、基地车到位与展开动画、指挥面板重建及算子详情。仅选中核心时才允许点地收起并移动。混选时可主动点击收起按钮，点地仍会向单位和其他建筑下令。停火会清除原集火目标并持续阻止自动射击，玩家手动接管时保留操作权。重新读图会清空停火状态。移动端、多人联机和完整战役通关仍需实机验收。
 
 ## 阶段二规划（世处原生 Java 化）
 
@@ -34,21 +56,49 @@
 
 - **替换脚本**：`entangle-logistics-wp.mlog`（v0.17）与 `entangle-operator-wp.mlog`（v1.3）。
 - **核心类**：
-  - `EntangleAnchorBlock` / `EntangleVaultBlock`（继承 `StorageBlock`）：通过 `add()`/`remove()` 与 `changeTeam(Team)` 钩子实时维护队伍索引，支持核心合并判断（`linkedCore != null`）及状态菱形绘制。
-  - `EntangleVaultBlock` 跨 Mod 与存档安全：使用 `ObjectSet<Item>`（`sampledItems` / `activeItems`）替代 `long` 64 位位掩码，避免与大型 Mod 同装时总物品数超过 64 导致失效；存档序列化（`version = 1`）按物品 `name` 读写，免疫 Mod 加载顺序或 `item.id` 漂移。
-  - `EntangleNetwork`：全 256 队伍 20 Hz 调度，无世界单元及 96/208 建筑上限；完整保留 Pass 1（普通锚点 >30 → 普通仓库 100→200 / 通配符采样→消耗→激活批量→禁用重置 → 兜底核心回收并保留 30 算子与开关阻断）、Pass 2（核心锚点 → 普通仓库双倍算子消耗）、Pass 3 状态指示与 `Call.setItem` 联机同步；使用 `ObjectSet<Item>` 存储卸载器过滤集。
+  - `EntangleNodeBlock` 共用配置和工作状态。发送节点只设置自动匹配与直连，接收仓可以多选物品。两端均可增删直连，不限制数量。旋转矩形显示工作状态，只有直连传输成功时才闪现橙紫双色细线。
+  - `EntangleNetwork` 改为逐游戏刻结算，有一件货物或仅余一个空位也能传输。保留核心的 30 算子储备、开关阻断、从核心取货的双倍费用以及核心间禁运。自动调度保留卸载器需求与通配采样。明确筛选优先于采样。
+  - 第 3 版节点数据按名称保存物品。旧发送端筛选字段只读取，原直连继续有效。读档后按最终队伍重建节点及反向链接索引。
   - `OperatorSynthesizerBlock`（继承 `GenericCrafter`）：保留 Track A 对数被动算力（禁用紧邻同阵营处理器）与 Track B 61 槽迷你区块链 PoW（紧邻 `MemoryCell`，正确解奖励 `+8` 算子）双轨逻辑与 `MessageBlock` 指南文本填充。
-- **验证覆盖**：`EntangleBehaviorTest`（`./gradlew.bat testEntangle`）覆盖全部 6 项无头行为测试（普通定向传输与 30/31 阈值、通配符采样/批量/重置、核心回收与 30 算子保留/开关阻断、核心锚点双倍算子消耗与禁止核心↔核心、算子合成器双轨独立验证、仓库按物品名存档读档），并通过 `verifyMod` 全量校验（141 项内容、6 份补丁 0 错误、681 张贴图）。无头测试不等同于桌面客户端渲染与实机联机验收。
+- `EntangleBehaviorTest` 和 `NativeIntegrationTest` 验证调度、物品守恒、连接与真实存读档。`testClientUi` 验证多选筛选、切回自动和实机效果。
+
+### 用热建筑与熔毁
+
+- `DetunedHeatReleaserBlock` 允许手动输入小数，滑块刷新不覆盖输入精度。自动模式最多追踪四段热传导器，失去下游目标时归零。
+- `DetunedHeatExchanger` 沿用原子物态两种换热器的水汽配比和热量接口。原满效点 32 和 400 改作熔毁热值 T，也是自动释热的目标值。输入 H 在阈值内按 H/20 每刻产汽，超过后按 `T × (1 + ln(H/T)) / 20` 产汽。水量和蒸汽仓剩余空间限制实际转化量。逻辑读取原始热量。
+- 7 种模组建筑在方块 JSON 中声明独立属性 `attributes.detuned-string-meltdown-heat`，8 种原版用热建筑在 [原版补丁](../assets/patches/patch-meltdown-heat.json) 中声明。数据库、自动供热和熔毁判定共用这一热值。其他用热建筑保留各自的效率上限。纯热源和传导器不参与熔毁。
+- 输入 H 严格超过熔毁热值 T 时，基础每秒损伤为 `max(4, 最大生命值 × 0.03) × clamp((H − T) / T, 0.05, 4)`，由单机或服务端按游戏时间结算。缺水或出口堵塞不会阻止损伤。取消旧的 2% 容差和额外降速。反应堆的冷却和失稳机制保持原样。
+- 熔毁损伤乘以 `max(0.1, 1 + 天气热量)`。天气热量取原版按各天气透明度加权叠加的 `heat`，扣除地图规则的固定值。熔毁判定不改变热网供热、熔毁热值和效率上限。
+- [原版天气补丁](../assets/patches/patch-meltdown-heat.json) 只修改 `attrs.heat`。降雨为 −0.25，降雪为 −0.5，沙尘暴为 +0.25。[核冬天](../assets/content/weather/nuclear-winter.json) 保留 +0.5。
+- 热能发电机、热能坩埚、[地热采集器](../assets/content/blocks/thermal-steamgenerator.json)和[地幔钻机](../assets/content/blocks/mantle-drill.json)各自使用 `attributes.detuned-string-min-production-multiplier` 设置最低生产倍率。前两种在[原版补丁](../assets/patches/patch-meltdown-heat.json)中配置。默认值为 0，负值按 0 处理。
+- 地热采集器沿用热能蒸汽机的 ID、占地、造价和科技树位置。需要覆盖至少一格有地热的地块。输出热量为 `10 × max(最低生产倍率, min(地块热量之和, 3) + 环境热量)`。朝前方按接触宽度传热。停用即断热，逻辑可用 `@heat` 读取输出。读取旧存档时清除旧配方的进度、预热值和机内的水与临界蒸汽。
+- 出热口只复用燃烧锅炉贴图边缘的接口和发光层。中间两道缝隙随产热量由原底色渐变为矿渣色，达到 30 热量时完全显色。停产即恢复底色，出热口熄灭。地图上的建造预览按地形与环境估算颜色，静态图标使用原底色。
+- `HeatProduction` 先按原版合计基础倍率、地块加成和环境热量，再应用下限。默认配置下，倍率小于等于零就停产，保留进度与库存，回暖后恢复。设为 `0.25` 可让生产倍率至少达到 25%，原料、电力和出口限制仍然生效。该属性不改变天气或熔毁速度。
+- 过热时仅原版裂纹发光。裂纹与夜间光照共用同一张纹理和朝向，降温后恢复普通裂纹。熔毁破裂由服务端触发。沿用原版存档格式，读档时重建用热建筑索引。回归见 `testHeatOverheat`、`testHeatUi`。
+
+### 跃迁门
+
+- `WarpGateBlock` 继承 `PayloadBlock`，保留原贴图。双向配对不需要引导线、炮口、后坐或飞行载荷。建筑 RTS 负责配对、换目标和清除，普通点击不打开配置面板。旧驱动器存档读取旧链接和暂存载荷，读图后校正配对。
+- 预览维持优先使用电网供给，余量为折跃储能。双方门完全展开后，出发门按载荷边长向上取整后的面积扣费。空地只接收单位，普通门蓄力 180 刻，重型门 300 刻。刻度表示算子数，外侧弧线表示蓄力。镜头仅随本人折跃切换。
+- 载荷传送带和装卸器从后方或两侧送入，载荷沿原版 `payVector` 移向门心。正面只出料，方向匹配时才使用已有进出口贴图。门未就绪时载荷留在上游，进料后断电则保留门内载荷，出口堵塞时不回传。存档保留进度与出料状态。移动、结算和联网快照均由服务端驱动。
+- `WarpGroundGuide` 在指挥选中、悬停或蓄力时为己方空地目标绘制引导线和落点，移开入口视角仍可观察。
+- 只在单位成功落到空地后清空随身物品，施加折跃损伤和 90 刻迷乱。`WarpDamageStatus` 按门心到指定落点的直线距离计算，同批共享 `min(720, 120 + round(格数 × 2))` 刻。生命倍率为 0.3，装填倍率为 0，启用原版缴械，落地时中断持续光束。状态自身不扣血。橙色断环随剩余时间淡出。回归见 `testNativeIntegration`、`testClientUi`。
+- `WarpNavigation` 在单机或服务端为普通移动命令比较直达和经过一对门的预计耗时。飞行按距离，地面考虑通行性、地板速度和障碍绕行。入圈时复核两端与费用，沿用原实体和命令队列。出门后重新选路。临时入口只在本刻单位更新时使用，读档按原命令重新计算。攻击、巡逻、手动入仓和空地折跃保持原操作。
+- `GroundJump` 只用于空地目标。实际进入的载荷占据中心，其他友军按距离和单位编号排序。建筑指令和主动入仓共享筛选与计价。没有选择进入载荷、改令离场、费用不足或落点不通的单位不计费。
+- `WarpMissiles` 在服务端核对导弹飞行轨迹与有效敌方锁定。通过配对门时保留原实体、目标、剩余寿命与逻辑标志，重置引信的最近距离，用隐藏状态 `warp-spent` 记录本枚导弹已折跃。该标记随存档保存。
+- `WarpPortal` 限定同队和迷雾视野，在独立帧缓冲中绘制目标地形、建筑与单位。出口门只绘制本体，防止循环渲染。
 
 ### 已完成：MCV 基地车变形核心原生 Java 化
 
 - **替换脚本**：`mcv-core-wp.mlog` 与 `mcv-display-wp.mlog`（不再依赖世界单元、爆炸碾压与私有用例标记）。
 - **核心类与指令**：
-  - `detunedstring.ai.McvDeployCommand` / `McvDeployAI`：注册专用 RTS 指令 `detuned-string-mcv-deploy`（展开核心 / Deploy Core），挂接至 `aleph`、`bet`、`gimel`；支持原地展开或驶入目标点 3 格范围内蓄力展开。
-  - `detunedstring.world.mcv.McvSystem`：全 256 队伍支持；使用 `ObjectIntMap<Item>` 保存打包核心时的溢出物资（不受 64 物品限制），并在重新展开核心或定时回收时自动补回；默认 `keepLastCores = 1` 防止打包最后一座核心；保留手控接管蓄力收起（0.5s）/展开（1.0s）及地形/建筑/敌方非实心建筑/地面单位占位检测（允许浅水与友方非实心传送带）。
-  - `detunedstring.graphics.McvFx`：提供原生 `packEffect` / `deployEffect`（无头服务端通过 `Call.effect` 广播）、展开占地预览框与蓄力进度环。
+  - `detunedstring.ai.McvDeployCommand` / `McvDeployAI` 为 `aleph`、`bet`、`gimel` 注册 RTS 指令 `detuned-string-mcv-deploy`。基地车驶到蓝图中心并停稳后才开始蓄力，偶数边长的核心计入半格偏移。改变落点、离开中心或占地受阻会重置进度。手动驾驶保留原有的 3 格瞄准范围。
+  - `detunedstring.world.mcv.McvSystem`：全 256 队伍支持；使用 `ObjectIntMap<Item>` 保存打包核心时的溢出物资（不受 64 物品限制），并在重新展开核心或定时回收时自动补回；允许收起最后一座核心；保留手控接管蓄力收起（0.5s）/展开（1.0s）及地形/建筑/敌方非实心建筑/地面单位占位检测（允许浅水与友方非实心传送带）。
+  - `McvSystem.commandPack` 为每座核心记录一条收起命令。收起按钮和纯核心选中时的点地命令都蓄力 30 个游戏刻。重复点地只更新目的地。完成前保留建筑，完成时核对原建筑、队伍与解锁状态，再按当时的血量与库存收起。只有点地命令会给新车下达移动指令。读图后清空未完成的命令。
+  - `McvRespawn` 为玩家建造对应核心机，耗时 180 刻。车辆不提供物品接口。`McvVictory` 在原版胜负检查与 PvP 败方清理时计入存活基地车，保留地图主动关闭结算的设置。
+  - `detunedstring.graphics.McvFx` 提供原生 `packEffect` / `deployEffect`。命令展开时，蓝图逐渐显现，方框向外扩大，底部进度条同步填充。命令收起时，方框向内收缩，进度条同步缩短。联机客户端按转发的建筑命令显示收起动画，根据同步的目标和位置估算展开进度。服务端决定实际收放时机。手动驾驶保留蓄力进度环。
 - **单位配置调整**：`aleph.json`、`bet.json`、`gimel.json` 加入 `"detuned-string-mcv-deploy"` 指令、原生 `crushDamage`（2.5 / 4.0 / 6.0），并设置 `"useUnitCap": false` 防止满人口打包核心时 MCV 被单位上限直接销毁。
-- **验证覆盖**：`McvBehaviorTest`（`./gradlew.bat testMcv`）覆盖全部 6 项无头行为测试（指令注册、保底核心保护与血量/溢出物资守恒、原地 CommandAI 展开与库存恢复、地形/障碍/敌方建筑/单位占位检测、远距 6 格移动展开、三阶核心双向往返），并同步通过 `verifyMod` 与 `testEntangle`。无头测试不等同于桌面客户端渲染与实机联机验收。
+- `McvBehaviorTest` 的 12 项无头测试覆盖三阶核心往返、末核收放、库存与血量、地形和占位、解锁、存档、人口上限、战争迷雾、碾压、中心对齐及中断后重新蓄力。桌面客户端另行检查点击与画面中的进度条。
 
 ### 已完成：多诺莉安泰伯利亚生态与采矿原生 Java 化
 
@@ -83,6 +133,10 @@
 - **游隼反导参数 JSON 化**：`PeregrineTurretBlock` 新增可配置字段 `interceptAmmo`、`interceptScanInterval`、`interceptTargetNames`（默认 7 种导弹仅作为未配置时的兜底），由 `peregrine.json` 驱动。
 - **MCV 与算子合成器注册表化**：`McvSystem` 提供 `registerPair(core, unit)` 映射表；`OperatorSynthesizerBlock` 提供 `registerProcessorWeight(block, weight)` 权重表，便于后续扩展新核心或新处理器。
 - **测试基础设施**：新增共享 `HeadlessTestEnv`（统一无头启动与世界重置）与聚合任务 `./gradlew.bat checkMod`（一键跑通 `verifyMod` + `testEntangle` + `testMcv` + `testDoralia` + `testAntiMissile` + `testNeutralDamage`）。
+
+### 脆变
+
+沿用原子物态 v3.31 的状态与互斥关系，补上[先退火再冻结的反应](https://github.com/IliaryLS/AtomicStates/issues/290)。`Embrittlement` 在内容加载完成后注册单向状态转换。退火尚未结束时受到冻结，原状态转为脆变，持续时间取本次冻结时长，生命倍率为 0.6。反向施加和免疫脆变的单位保留原版时长抵消。状态随单位存档和同步，沿用原有裂纹与碎片特效。回归见 `testEmbrittlement`。
 
 ### 已完成：武器伤害中立化属性（`DetunedWeapon.neutralDamage`）
 
@@ -128,7 +182,3 @@
   - `peregrine.json`：钛弹（已有）、銰（光解）、多诺晶簇（分形）及晶体钍 `spawnBullets[0]`（镇魂曲）。
   - `meridian.json`：晶体钍（寂灭）。
 - **验证覆盖**：`MissileFuseBehaviorTest` 新增 Test 6 校验全部 5 枚导弹加载后均挂载 `DetunedMissileAI` 与 `guided` 模式 `MissileFuseAbility`（共 35 项行为测试）。
-
-## 水域交互与空中雷达
-
-[水域交互与空中雷达 #4](issue-4/README.md) 记录舰船与落水飞机沉没、波纹传播、航迹、岸边倒影、黑藻潜航和掠影分队探测的实现、旧档处理与实测范围。

@@ -27,6 +27,9 @@
   "maxAmmo": 225.0,
   "ammoPerShot": 75.0,
   "heatRequirement": 12.0,
+  "attributes": {
+    "detuned-string-meltdown-heat": 28.8
+  },
   "shootCone": 180.0,
   "category": "turret",
   "databaseTag": "turret",

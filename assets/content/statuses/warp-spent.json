@@ -1,0 +1,8 @@
+{
+  "show": false,
+  "hideDatabase": true,
+  "permanent": true,
+  "effectChance": 0,
+  "generateIcons": false,
+  "fullOverride": "detuned-string-warp-gate-top"
+}

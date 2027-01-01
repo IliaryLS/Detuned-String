@@ -2,13 +2,17 @@ package detunedstring.world.doralia;
 
 import arc.Events;
 import arc.math.Mathf;
+import arc.struct.IntSeq;
+import arc.struct.ObjectIntMap;
 import arc.struct.Seq;
+import arc.util.Reflect;
 import arc.util.Time;
 import detunedstring.DetunedStringMod;
 import detunedstring.content.ChordaSea;
 import detunedstring.entities.abilities.DoraliaDissolveAbility;
 import detunedstring.graphics.DoraliaFx;
 import mindustry.Vars;
+import mindustry.ai.BlockIndexer;
 import mindustry.content.Blocks;
 import mindustry.content.StatusEffects;
 import mindustry.entities.abilities.Ability;
@@ -19,6 +23,7 @@ import mindustry.gen.Building;
 import mindustry.gen.Call;
 import mindustry.gen.Groups;
 import mindustry.gen.Unit;
+import mindustry.type.Item;
 import mindustry.type.StatusEffect;
 import mindustry.type.UnitType;
 import mindustry.world.Block;
@@ -30,6 +35,9 @@ import mindustry.world.blocks.storage.CoreBlock;
  * (replacing doralia-ecology-wp.mlog v2.4). Supports all teams with no 1..6 team cap.
  */
 public final class DoraliaSystem {
+    public static final String TEAM_TAG = "detuned-string-doralia-team";
+    private static final String AUTO_TEAM_TAG = TEAM_TAG + "-auto";
+    private static boolean mapReserved;
     public static Team doraliaTeam = Team.green;
 
     public static final float P_DIFFUSION = 0.88f;
@@ -87,6 +95,8 @@ public final class DoraliaSystem {
 
         Events.on(EventType.ContentInitEvent.class, e -> resolveContent());
         Events.on(EventType.ResetEvent.class, e -> clearAll());
+        Events.on(EventType.WorldLoadEvent.class, e -> selectTeam());
+        Events.on(EventType.TileOverlayChangeEvent.class, DoraliaSystem::refreshOreIndex);
         Events.run(EventType.Trigger.update, () -> {
             if (Vars.state == null || !Vars.state.isPlaying() || Vars.state.isPaused()) return;
             if (Vars.net.client()) return;
@@ -118,11 +128,41 @@ public final class DoraliaSystem {
     }
 
     public static void clearAll() {
+        doraliaTeam = Team.green;
+        mapReserved = false;
         scanIndex = 0;
         workAccum = 0f;
         beatAccum = 0f;
         DoraliaMiningSystem.clearAll();
         DoraliaFx.clearBeams();
+    }
+
+    // The WP reserves a team per map. Untagged maps can already have green players.
+    private static void selectTeam() {
+        var tags = Vars.state.rules.tags;
+        int configured = tags.getInt(TEAM_TAG, -1);
+        mapReserved = configured > 0 && configured < Team.all.length;
+        int saved = tags.getInt(AUTO_TEAM_TAG, -1);
+        doraliaTeam = mapReserved ? Team.get(configured)
+            : saved >= 6 && saved < Team.all.length ? Team.get(saved) : Team.green;
+    }
+
+    private static boolean selectUnusedTeam() {
+        for (int id = 6; id < Team.all.length; id++) {
+            Team candidate = Team.get(id);
+            if (!occupied(candidate) && candidate.data().buildings.isEmpty() && candidate.data().units.isEmpty()) {
+                doraliaTeam = candidate;
+                // An automatically chosen team can still be claimed by a later player.
+                Vars.state.rules.tags.put(AUTO_TEAM_TAG, Integer.toString(id));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean occupied(Team team) {
+        return team == Vars.state.rules.defaultTeam || team == Vars.state.rules.waveTeam
+            || team.data().hasCore() || team.data().players.any();
     }
 
     public static boolean isReady() {
@@ -178,19 +218,41 @@ public final class DoraliaSystem {
         return findDissolveAbility(u) != null;
     }
 
+    private static void refreshOreIndex(EventType.TileOverlayChangeEvent event) {
+        Tile tile = event.tile;
+        // addIndex also registers buildings. The normal tile-change event will
+        // discover covered deposits when the occupying structure is removed.
+        if (Vars.indexer == null || tile.block() != Blocks.air
+            || !(isDoraliaOre(event.previous) || isDoraliaOre(event.overlay))) return;
+        Item previous = event.previous.itemDrop == null ? tile.floor().itemDrop : event.previous.itemDrop;
+        Item current = tile.drop();
+        if (previous == current) return; // all four Doralia grades drop the same item
+        if (previous != null && Vars.indexer.hasOre(previous)) removeOldDrop(tile, previous);
+        if (current != null) Vars.indexer.addIndex(tile);
+    }
+
+    // v160.8 removeIndex only unregisters buildings. Its ore removal pass runs
+    // on block placement and reads the *new* drop, so it cannot remove the old
+    // entry on an overlay-only change. Mirror just that pass for the affected tile.
+    private static void removeOldDrop(Tile tile, Item item) {
+        BlockIndexer index = Vars.indexer;
+        IntSeq[][][] ores = Reflect.get(BlockIndexer.class, index, "ores");
+        int size = Reflect.get(BlockIndexer.class, "quadrantSize");
+        if (ores == null || item.id >= ores.length || ores[item.id] == null) return;
+        IntSeq bucket = ores[item.id][tile.x / size][tile.y / size];
+        if (bucket == null || !bucket.removeValue(tile.pos())) return;
+        ObjectIntMap<Item> counts = Reflect.get(BlockIndexer.class, index, "allOres");
+        if (counts.increment(item, -1) == 1 && !index.hasWallOre(item)) {
+            index.getAllPresentOres().remove(item, true);
+        }
+    }
+
     public static void setOreSynced(Tile tile, Block ore) {
-        if (tile == null || ore == null) return;
+        if (tile == null || ore == null || tile.overlay() == ore) return;
         if (Vars.net.server()) {
             tile.setOverlayNet(ore);
         } else {
             tile.setOverlay(ore);
-        }
-        if (Vars.indexer != null) {
-            try {
-                Vars.indexer.addIndex(tile);
-            } catch (NullPointerException ignored) {
-                // BlockIndexer.ores may be uninitialized in editor/headless contexts before WorldLoadEvent.
-            }
         }
     }
 
@@ -205,6 +267,7 @@ public final class DoraliaSystem {
 
     public static void stepTick(float delta) {
         if (!isReady() || Vars.world == null || Vars.world.tiles == null) return;
+        if (!mapReserved && occupied(doraliaTeam) && !selectUnusedTeam()) return;
         harvestSeeds();
         stepGlobalUnitAssimilation();
         stepEcology(delta);
@@ -341,6 +404,10 @@ public final class DoraliaSystem {
         boolean isNode = (curBuild.block == activatedDoralia);
         Tile curTile = curBuild.tile;
         boolean onOre = isDoraliaOre(curTile.overlay());
+        // An ordinary green building in an unrelated map must not seed an outbreak.
+        // Explicit WP-style reservations retain the original all-buildings behavior.
+        if (!isNode && !onOre && !mapReserved
+            && doraliaTeam.data().getCount(activatedDoralia) == 0) return;
         boolean onOtherOre = (curTile.overlay() != Blocks.air && !onOre);
 
         int cx = curBuild.tileX();

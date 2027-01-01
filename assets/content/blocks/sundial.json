@@ -17,6 +17,9 @@
   "minRange": 35.0,
   "reload": 585.0,
   "heatRequirement": 35.0,
+  "attributes": {
+    "detuned-string-meltdown-heat": 105
+  },
   "maxHeatEfficiency": 3.0,
   "unitSort": "mostArmor",
   "rotate": false,

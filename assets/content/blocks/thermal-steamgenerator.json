@@ -1,39 +1,12 @@
 {
-  "type": "AttributeCrafter",
-  "fullOverride": "detuned-string-thermal-steamgenerator-full",
-  "size": "2",
-  "consumes": {
-    "liquid": {
-      "amount": 0.5,
-      "liquid": "water",
-      "booster": true
-    }
+  "type": "DetunedGeothermalCollector",
+  "attribute": "heat",
+  "attributes": {
+    "detuned-string-min-production-multiplier": 0
   },
-  "outputLiquid": {
-    "liquid": "detuned-string-steam-water",
-    "amount": 0.5
-  },
-  "drawer": {
-    "type": "DrawMulti",
-    "iconOverride": ["-full"],
-    "drawers": [
-      {
-        "type": "DrawRegion",
-        "region": "detuned-string-thermal-steamgenerator-bottom",
-        "name": "detuned-string-thermal-steamgenerator-bottom"
-      },
-      {
-        "type": "DrawLiquidTile",
-        "drawLiquid": "water",
-        "padding": 3.0
-      },
-      {
-        "type": "DrawRegion",
-        "name": "detuned-string-thermal-steamgenerator-top",
-        "region": "detuned-string-thermal-steamgenerator-top"
-      }
-    ]
-  },
+  "size": 2,
+  "heatOutput": 10,
+  "maxBoost": 3,
   "requirements": [
     {
       "item": "copper",
@@ -57,18 +30,9 @@
   "databaseCategory": "block",
   "alwaysUnlocked": true,
   "hideDetails": false,
-  "outputLiquids": [
-    {
-      "liquid": "detuned-string-steam-water",
-      "amount": 0.5
-    }
-  ],
   "canPickup": false,
   "shownPlanets": [
     "serpulo"
   ],
-  "buildVisibility": "shown",
-  "scaleLiquidConsumption": true,
-  "maxBoost": 3.0,
-  "baseEfficiency": 0.05
+  "buildVisibility": "shown"
 }

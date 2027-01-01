@@ -1,0 +1,20 @@
+{
+  "name": "熔毁热值与天气",
+  "weather": {
+    "rain": { "attrs.heat": -0.25 },
+    "snowing": { "attrs.heat": -0.5 },
+    "sandstorm": { "attrs.heat": 0.25 }
+  },
+  "block": {
+    "thermal-generator": { "attributes.detuned-string-min-production-multiplier": 0 },
+    "silicon-crucible": { "attributes.detuned-string-min-production-multiplier": 0 },
+    "atmospheric-concentrator": { "attributes.detuned-string-meltdown-heat": 24 },
+    "carbide-crucible": { "attributes.detuned-string-meltdown-heat": 40 },
+    "surge-crucible": { "attributes.detuned-string-meltdown-heat": 40 },
+    "cyanogen-synthesizer": { "attributes.detuned-string-meltdown-heat": 20 },
+    "phase-synthesizer": { "attributes.detuned-string-meltdown-heat": 32 },
+    "flux-reactor": { "attributes.detuned-string-meltdown-heat": 150 },
+    "afflict": { "attributes.detuned-string-meltdown-heat": 20 },
+    "malign": { "attributes.detuned-string-meltdown-heat": 144 }
+  }
+}

@@ -260,7 +260,8 @@ public final class McvDeployPlacement {
                     int ax = McvSystem.anchorTileX(cmd.targetPos.x, coreBlock.size);
                     int ay = McvSystem.anchorTileY(cmd.targetPos.y, coreBlock.size);
                     boolean valid = McvSystem.canDeployAt(u.team, coreBlock, ax, ay, u);
-                    McvFx.drawDeployGhost(coreBlock, ax, ay, valid, false, u.x, u.y);
+                    float progress = valid ? McvSystem.deployProgress(u, ax, ay) : 0f;
+                    McvFx.drawDeployGhost(coreBlock, ax, ay, valid, false, u.x, u.y, progress);
                 }
             }
         }
@@ -278,6 +279,6 @@ public final class McvDeployPlacement {
         int ax = McvSystem.anchorTileX(mx, coreBlock.size);
         int ay = McvSystem.anchorTileY(my, coreBlock.size);
         boolean valid = McvSystem.canDeployAt(mcv.team, coreBlock, ax, ay, mcv);
-        McvFx.drawDeployGhost(coreBlock, ax, ay, valid, true, mcv.x, mcv.y);
+        McvFx.drawDeployGhost(coreBlock, ax, ay, valid, true, mcv.x, mcv.y, 0f);
     }
 }

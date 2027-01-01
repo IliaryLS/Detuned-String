@@ -1,0 +1,11 @@
+{
+  "type": "StaticProp",
+  "size": 2,
+  "update": true,
+  "selectionSize": 48,
+  "unitMoveBreakable": false,
+  "targetable": false,
+  "drawTeamOverlay": false,
+  "buildVisibility": "editorOnly",
+  "shownPlanets": ["serpulo", "detuned-string-chorda"]
+}
