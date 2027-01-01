@@ -1,0 +1,141 @@
+setrate 1000
+set blockty @pyrolysis-generator
+set replacety @dp-plastanium-wall-huge
+set applycounter @counter
+jump 130 always 0 false
+set blockty @electric-heater
+set replacety @dp-thermal-steamgenerator
+set applycounter @counter
+jump 130 always 0 false
+set blockty @scrap-wall-huge
+set replacety @dp-ESalloy-wall-Iliary
+set applycounter @counter
+jump 130 always 0 false
+set blockty @plasma-bore
+set replacety @dp-payload-forward-conveyor
+set applycounter @counter
+jump 130 always 0 false
+set blockty @phase-heater
+set replacety @dp-annealing
+set applycounter @counter
+jump 130 always 0 false
+set blockty @basic-assembler-module
+set replacety @dp-meridian
+set applycounter @counter
+jump 130 always 0 false
+set blockty @memory-bank
+set replacety @dp-stirling-generator
+set applycounter @counter
+jump 130 always 0 false
+set blockty @radar
+set replacety @dp-overdrive-compacted
+set applycounter @counter
+jump 130 always 0 false
+set blockty @scrap-wall-gigantic
+set replacety @dp-spc-thorium-reactor
+set applycounter @counter
+jump 130 always 0 false
+set blockty @canvas
+set replacety @dp-resonance
+set applycounter @counter
+jump 130 always 0 false
+set blockty @shockwave-tower
+set replacety @dp-starweave
+set applycounter @counter
+jump 130 always 0 false
+set blockty @tungsten-wall
+set replacety @dp-lead-wall
+set applycounter @counter
+jump 130 always 0 false
+set blockty @reinforced-container
+set replacety @dp-doralian-melter
+set applycounter @counter
+jump 130 always 0 false
+set blockty @scrap-wall-gigantic
+set replacety @dp-spc-thorium-reactor
+set applycounter @counter
+jump 130 always 0 false
+set blockty @carbide-wall
+set replacety @dp-neat-crystal-thorium-wall
+set applycounter @counter
+jump 130 always 0 false
+set blockty @illuminator
+set replacety @dp-current-generator
+set applycounter @counter
+jump 130 always 0 false
+set blockty @heat-reactor
+set replacety @dp-emagnetic-concentrator
+set applycounter @counter
+jump 130 always 0 false
+set blockty @slag-centrifuge
+set replacety @dp-atomic-transmutator
+set applycounter @counter
+jump 130 always 0 false
+set blockty @titan
+set replacety @dp-cutstream
+set applycounter @counter
+jump 130 always 0 false
+set blockty @small-heat-redirector
+set replacety @dp-spcific-reconstructor
+set applycounter @counter
+jump 130 always 0 false
+set blockty @landing-pad
+set replacety @dp-solar-collector
+set applycounter @counter
+jump 130 always 0 false
+set blockty @unit-repair-tower
+set replacety @dp-heat-exchanger
+set applycounter @counter
+jump 130 always 0 false
+set blockty @reinforced-liquid-container
+set replacety @dp-highpress-tank
+set applycounter @counter
+jump 130 always 0 false
+set blockty @reinforced-bridge-conduit
+set replacety @dp-radioactive-bore
+set applycounter @counter
+jump 130 always 0 false
+set blockty @armored-duct
+set replacety @dp-phonon-waveguide
+set applycounter @counter
+jump 130 always 0 false
+set blockty @reinforced-liquid-router
+set replacety @dp-steam-router
+set applycounter @counter
+jump 130 always 0 false
+set blockty @overflow-duct
+set replacety @dp-copper-conduit
+set applycounter @counter
+jump 130 always 0 false
+set blockty @underflow-duct
+set replacety @dp-inverted-copper-conduit
+set applycounter @counter
+jump 130 always 0 false
+set blockty @lustre
+set replacety @dp-sundial
+set applycounter @counter
+jump 130 always 0 false
+wait 15
+set sx 0
+set lx 17
+set sy 2
+set ly 16
+set y sy
+set x sx
+op add x x 1
+setblock block @air x y @derelict 0
+jump 124 lessThan x lx
+op add y y 1
+jump 123 lessThan y ly
+stop
+fetch buildCount bc 2 0 blockty
+op sub bi bc 1
+fetch build b 2 bi blockty
+sensor bx b @x
+op floor bx bx bx
+sensor by b @y
+op floor by by bx
+sensor r b @rotation
+setblock block replacety bx by 2 r
+jump 130 greaterThan bi 0
+op add @counter applycounter 1

@@ -25,7 +25,7 @@ public class DetunedSectors {
 
         brokenMoonIslands = new SectorPreset("broken-moon-islands", DetunedPlanets.chorda, 41) {{
             alwaysUnlocked = false;
-            captureWave = 30;
+            captureWave = 0; // Attack sector. Only destroying the last enemy core ends the battle.
             difficulty = 2;
             // PlanetDialog rejects fixed loadouts for accelerator launches. Keep the core's cargo.
             addStartingItems = false;

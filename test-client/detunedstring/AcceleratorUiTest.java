@@ -5,6 +5,9 @@ import arc.Events;
 import arc.backend.sdl.SdlApplication;
 import arc.backend.sdl.SdlConfig;
 import arc.files.Fi;
+import arc.math.geom.Vec2;
+import arc.scene.ui.Button;
+import arc.scene.ui.ScrollPane;
 import arc.scene.ui.TextButton;
 import arc.struct.StringMap;
 import arc.util.ScreenUtils;
@@ -16,6 +19,7 @@ import mindustry.content.Planets;
 import mindustry.game.EventType.Trigger;
 import mindustry.game.Rules;
 import mindustry.game.Team;
+import mindustry.gen.Groups;
 import mindustry.type.Planet;
 import mindustry.type.Sector;
 import mindustry.ui.dialogs.PlanetDialog;
@@ -74,6 +78,9 @@ public class AcceleratorUiTest extends ClientLauncher {
             sector.clearInfo();
         }
         first.preset.clearUnlock();
+        for (var b : content.blocks()) if (b.name.startsWith("detuned-string-")) b.clearUnlock();
+        content.unit("detuned-string-frontier").clearUnlock();
+        content.sector("detuned-string-after-the-ebb").clearUnlock();
         block.unlock();
         Core.settings.put("lastplanet", origin.planet.name);
         state.map = new mindustry.maps.Map(StringMap.of("name", "Accelerator UI"));
@@ -168,6 +175,31 @@ public class AcceleratorUiTest extends ClientLauncher {
         var items = Team.sharded.core().items;
         check(items.get(Items.silicon) == 137 && items.get(Items.thorium) == 29,
             "landing lost or duplicated accelerator freight: " + items);
+        check(first.preset.unlocked() && state.rules.attackMode && state.rules.winWave == 0
+            && Team.crux.cores().size == 15, "island attack");
+        check(content.block("detuned-string-current-generator").unlockedNowHost() &&
+            !content.block("detuned-string-current-generator").isBanned(), "landing generator");
+    }
+
+    private static void press(String name) {
+        var el = Core.scene.find(name);
+        check(el instanceof Button && el.visible, "button missing: " + name);
+        var pt = el.localToStageCoordinates(new Vec2(el.getWidth() / 2f, el.getHeight() / 2f));
+        var hit = Core.scene.hit(pt.x, pt.y, true);
+        check(hit != null && hit.isDescendantOf(el), name + " obscured at " + pt + " by " + hit);
+        ((Button)el).fireClick();
+    }
+
+    private static void checkTargets() {
+        for (int i = 1; i <= 15; i++) {
+            Button row = (Button)Core.scene.find("moon-target-" + i);
+            check(row != null, "missing target " + i);
+            row.validate();
+            for (var part : row.getChildren()) {
+                check(part.x >= -1f && part.x + part.getWidth() <= row.getWidth() + 1f,
+                    "clipped target " + i + " at " + part.x + " + " + part.getWidth() + " of " + row.getWidth());
+            }
+        }
     }
 
     @Override public void update() {
@@ -235,6 +267,80 @@ public class AcceleratorUiTest extends ClientLauncher {
                     check(dialog.mode == PlanetDialog.Mode.look, "no-route dialog still active");
                     System.out.println("[PASS] Serpulo to Chorda, cargo preserved and both sector saves reloaded");
                     System.out.println("[PASS] Occupied target and empty outbound route");
+                    dialog.hide();
+                    ui.hudfrag.shown = true;
+                    state.set(mindustry.core.GameState.State.playing);
+                    Core.camera.position.set(Team.sharded.core());
+                }
+                case 10 -> {
+                    if (frame < 45) return;
+                    ScreenUtils.saveScreenshot(dir.child("island-hud.png"));
+                    press("moon-targets");
+                }
+                case 11 -> {
+                    if (frame < 30) return;
+                    checkTargets();
+                    ScreenUtils.saveScreenshot(dir.child("island-list.png"));
+                    press("moon-target-1");
+                }
+                case 12 -> {
+                    if (frame < 30) return;
+                    check(Core.camera.position.within(363 * tilesize, 48 * tilesize, 4), "target location " + Core.camera.position);
+                    ScreenUtils.saveScreenshot(dir.child("island-target.png"));
+                    for (int i = 0; i < 8; i++) Team.crux.cores().first().kill();
+                    check(content.unit("detuned-string-frontier").unlockedNowHost(), "missing carrier reward");
+                    press("moon-targets");
+                }
+                case 13 -> {
+                    if (frame < 30) return;
+                    ScreenUtils.saveScreenshot(dir.child("island-progress.png"));
+                    Core.scene.getDialog().hide();
+                    while (Team.crux.cores().any()) Team.crux.cores().first().kill();
+                }
+                case 14 -> {
+                    if (frame < 35) return;
+                    check(first.isCaptured() && first.info.wasCaptured && !state.rules.waves && !state.gameOver,
+                        "last core did not secure a playable sector");
+                    check(content.sector("detuned-string-after-the-ebb").unlocked(), "next sector unavailable");
+                    first.save.save();
+                    first.save.load();
+                    check(first.isCaptured() && !state.rules.attackMode && !state.rules.waves, "peace lost after reload");
+                    System.out.println("[PASS] Broken Moon target controls, camera, carrier, capture and return");
+                    // Simulate a pre-migration cleared sector with no carrier in its research.
+                    content.unit("detuned-string-frontier").clearUnlock();
+                    ui.hudfrag.shown = true;
+                    state.set(mindustry.core.GameState.State.playing);
+                    opened = Time.millis();
+                }
+                case 15 -> {
+                    if (Time.timeSinceMillis(opened) < 4000L) return;
+                    press("moon-targets");
+                }
+                case 16 -> {
+                    if (frame < 30) return;
+                    checkTargets();
+                    ScrollPane list = (ScrollPane)Core.scene.find("moon-list");
+                    list.setScrollPercentY(1f);
+                    list.updateVisualScroll();
+                }
+                case 17 -> {
+                    if (frame < 20) return;
+                    ScreenUtils.saveScreenshot(dir.child("island-trial.png"));
+                    var ship = content.unit("detuned-string-frontier");
+                    int before = Groups.unit.count(u -> u.team == Team.crux && u.type == ship);
+                    press("moon-trial");
+                    check(first.isCaptured() && !state.rules.waves && ship.unlocked() && Core.scene.find("moon-trial") == null
+                        && Groups.unit.count(u -> u.team == Team.crux && u.type == ship) == before,
+                        "trial did not withdraw peacefully");
+                    System.out.println("[PASS] Host sea trial button, immediate withdrawal and preserved peace");
+                    Core.scene.getDialog().hide();
+                    origin.save.load();
+                    for (String name : new String[]{"emagnetic-concentrator", "combustion-boiler", "lead-wall"}) {
+                        var reward = content.block("detuned-string-" + name);
+                        check(reward.unlockedNowHost() && mindustry.world.Build.validPlace(reward, Team.sharded, 12, 12, 0),
+                            "unusable Serpulo reward " + name);
+                    }
+                    System.out.println("[PASS] Captured blueprints can be placed back on Serpulo");
                     System.exit(0);
                 }
             }

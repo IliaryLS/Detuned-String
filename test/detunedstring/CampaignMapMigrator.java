@@ -6,6 +6,7 @@ import arc.struct.Seq;
 import arc.struct.StringMap;
 import arc.util.io.CounterInputStream;
 import detunedstring.world.doralia.DoraliaSystem;
+import detunedstring.world.campaign.BrokenMoonMap;
 import mindustry.Vars;
 import mindustry.content.Blocks;
 import mindustry.game.Rules;
@@ -60,7 +61,7 @@ public class CampaignMapMigrator {
         new MapSpec(
             "broken-moon-islands",
             "碎月群岛",
-            "克罗多南缘浅海群岛，初始登陆与占领战区。",
+            "摧毁敌方核心，夺取科技。摧毁全部 15 座敌方核心后占领群岛。",
             "A-[sky]Broken Moon [green]Islands [sky]碎月[green]群岛.msav",
             // Tech-unlock/ban WP, legacy scathe anti-missile, assimilation WP, legacy DP block-replace WP
             new int[]{376, 364}, new int[]{374, 364}, new int[]{377, 363}, new int[]{375, 364}
@@ -171,7 +172,9 @@ public class CampaignMapMigrator {
         Vars.state.rules = new Rules();
         loadNative(src);
 
-        int removedWps = 0;
+        // Convert before counting retained processors. The campaign conversion also removes
+        // the five obsolete event scripts left by the earlier native migration.
+        int removedWps = spec.outName.equals("broken-moon-islands") ? BrokenMoonMap.convert(Vars.state.rules) : 0;
         int remappedWps = 0;
         int keptWps = 0;
 
