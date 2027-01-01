@@ -233,7 +233,7 @@ public class AcceleratorUiTest extends ClientLauncher {
         Vec2 center = clock.localToStageCoordinates(new Vec2(clock.getWidth() / 2f, clock.getHeight() / 2f));
         var hit = Core.scene.hit(center.x, center.y, true);
         check(clock.touchable == Touchable.enabled && hit != null && hit.isDescendantOf(clock),
-            "clock face is not clickable");
+            "clock face is not clickable at " + center + ", hit " + hit);
     }
 
     private void checkClockSelection() throws Exception {
@@ -514,6 +514,12 @@ public class AcceleratorUiTest extends ClientLauncher {
                 }
                 case 18 -> {
                     if (frame < 40 || Time.timeSinceMillis(opened) < 3500L) return;
+                    // The capture and unlock toasts queue up on a fresh profile. They still cover
+                    // the clock for a second after hasToast() clears, while sliding off the map.
+                    if (Time.timeSinceMillis(opened) < 30_000L && (ui.hudfrag.hasToast() ||
+                        Core.scene.find(e -> e instanceof Label label &&
+                            (Core.bundle.get("unlocked").contentEquals(label.getText()) ||
+                             Core.bundle.get("detuned-string.moon.victory").contentEquals(label.getText()))) != null)) return;
                     check(dialog.mode == PlanetDialog.Mode.look && dialog.state.planet == chorda, "wrong campaign view");
                     checkClockSelection();
                     checkAchievements(0);
