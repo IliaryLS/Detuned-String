@@ -151,6 +151,7 @@ footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color
       <span>半速</span>
       <button aria-pressed="true" data-video="wave-stop.mp4">停船余波</button>
       <button aria-pressed="false" data-video="wave-salvo.mp4">炮击</button>
+      <button aria-pressed="false" data-video="footsteps.mp4">多足踩水 · 上旧下新</button>
     </div>
     <footer>
       <button data-value="100">关闭</button>
@@ -209,9 +210,9 @@ function select(group, button) {
 }
 shadowOptions.querySelectorAll("button").forEach((button, i) => button.onclick = () => {
   select(shadowOptions, button);
-  document.querySelector("h1").textContent = i === 0 ? "克罗多 · 光影对照" : "原版 · 建筑轮廓";
+  document.querySelector("h1").textContent = i === 0 ? "克罗多 · 光影对照" : "原版 · 建筑分层投影";
   if (i === 0) compare("chorda-light", "chorda-stock", "侧影关", "侧影开");
-  else compare("shadow-contours", "shadow-boxes", "旧版占地", "贴图轮廓", true);
+  else compare("shadow-contours", "shadow-boxes", "旧版占地", "分层投影", true);
 });
 iceOptions.querySelectorAll("button").forEach(button => button.onclick = () => {
   select(iceOptions, button);

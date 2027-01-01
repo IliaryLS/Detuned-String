@@ -1,6 +1,7 @@
 package detunedstring;
 
 import arc.Core;
+import arc.Events;
 import arc.backend.sdl.SdlApplication;
 import arc.backend.sdl.SdlConfig;
 import arc.files.Fi;
@@ -23,8 +24,10 @@ import mindustry.entities.Damage;
 import mindustry.entities.bullet.ArtilleryBulletType;
 import mindustry.entities.bullet.BasicBulletType;
 import mindustry.entities.bullet.ExplosionBulletType;
+import mindustry.game.EventType;
 import mindustry.game.Team;
 import mindustry.gen.Bullet;
+import mindustry.gen.EffectState;
 import mindustry.gen.Groups;
 import mindustry.gen.Legsc;
 import mindustry.gen.Unit;
@@ -47,7 +50,7 @@ public class WaveUiTest extends ClientLauncher {
     private Liquid water;
     private float originalViscosity;
     private int frame, density, half, spacing;
-    private Object waves;
+    private Object effects, waves;
     private Shader original;
     private Unit ship;
     private ByteBuffer pixels;
@@ -78,7 +81,7 @@ public class WaveUiTest extends ClientLauncher {
         var mod = mods.locateMod("detuned-string-lighting");
         check(mod != null && mod.meta.hidden && !mod.hasContentErrors()
             && mods.locateMod("detuned-string") == null, "expected standalone lighting");
-        Object effects = Reflect.get(mod.main, "renderer");
+        effects = Reflect.get(mod.main, "renderer");
         waves = Reflect.get(effects, "waves");
         density = Reflect.get(waves, "density");
         check(density > 0 && tilesize % density == 0, "invalid grid density");
@@ -378,7 +381,24 @@ public class WaveUiTest extends ClientLauncher {
     }
 
     private boolean[] raised;
-    private int wetSteps, drySteps;
+    private int wetSteps, drySteps, independentId = -1;
+    private EffectState ring, dust;
+
+    // Observe the engine's own effects before the renderer replaces the ripple.
+    private void captureFootEffects() {
+        if (raised == null) return;
+        ring = Groups.effect.find(e -> e.effect == Fx.ripple && e.time == 0f && e.within(walker, 24f));
+        dust = Groups.effect.find(e -> e.effect == Fx.unitLandSmall && e.time == 0f && e.within(walker, 24f));
+    }
+
+    private void independentRipple() {
+        if (raised == null || wetSteps != 0 || ring == null || dust == null) return;
+        // Same frame, position, scale and colour, but created after game update.
+        int count = Groups.effect.size();
+        Fx.ripple.at(ring.x, ring.y, ring.rotation, ring.color);
+        check(Groups.effect.size() == count + 1, "missing independent ripple control");
+        independentId = Groups.effect.index(count).id;
+    }
 
     // Atrax walks parallel to the shore. Each diagonal pair lands one foot
     // on sand and one in water. Observe the real gait without setting leg state.
@@ -398,7 +418,11 @@ public class WaveUiTest extends ClientLauncher {
             if (t == 4) Damage.dynamicExplosion(cx, cy - 36 * tilesize, 0f, 0f, 0f, 8f, false);
             return;
         }
-        if (t == 6) return;
+        if (t == 6) {
+            Events.run(EventType.Trigger.afterGameUpdate, this::captureFootEffects);
+            Events.run(EventType.Trigger.preDraw, this::independentRipple);
+            return;
+        }
         read("input");
         check((pixels.get(index(0, -density) + 3) & 255) > 0 && pixels.get(index(0, density) + 3) == 0,
             "missing shoreline in footfall probe");
@@ -409,34 +433,72 @@ public class WaveUiTest extends ClientLauncher {
             if (raised[i] && !legs[i].moving) {
                 if (world.tileWorld(foot.x, foot.y).floor().isLiquid) {
                     check(splash == null, "expected one water foot per stride");
+                    check(ring != null && ring.within(foot, 0.5f) && !ring.isAdded(), "native water foot ring");
+                    if (wetSteps == 0) check(Groups.effect.contains(e -> e.id == independentId && e.effect == Fx.ripple),
+                        "independent ripple removed");
                     splash = foot;
                     wetSteps++;
                 } else {
+                    check(dust != null && dust.within(foot, 0.5f) && dust.isAdded(), "missing dry foot dust");
                     drySteps++;
                 }
             }
             raised[i] = legs[i].moving;
         }
-        int sum = 0;
+        int sum = 0, peak = 0;
         float mx = 0f, my = 0f;
         for (int y = -3 * density; y < 3 * density; y++) for (int x = -half; x < half; x++) {
             int blue = pixels.get(index(x, y) + 2) & 255;
             if (blue == 0) continue;
             float wx = (x + 0.5f) * spacing, wy = (y + 0.5f) * spacing;
-            check(splash != null && splash.within(cx + wx, cy + wy, tilesize), "unexpected or repeated footfall");
+            check(splash != null && splash.within(cx + wx, cy + wy, 10f), "unexpected or repeated footfall");
             sum += blue;
+            peak = Math.max(peak, blue);
             mx += wx * blue;
             my += wy * blue;
         }
         if (t <= 18 || t >= 100) check(sum == 0, "footfall on first sight or at rest");
         if (splash != null) {
             check(sum > 0 && splash.within(cx + mx / sum, cy + my / sum, spacing), "missing or misplaced footfall");
+            var foot = walker.type.footRegion;
+            float size = foot != null && foot.found() ? foot.width * foot.scl() : walker.hitSize * 0.35f;
+            float previous = (0.12f + size * 0.018f) * walker.type.rippleScale;
+            System.out.printf("[GPU] Atrax foot=(%.3f,%.3f) blue peak=%d sum=%d previous=%.1f%n",
+                splash.x, splash.y, peak, sum, previous * 255f);
+            check(peak >= previous * 255f * 1.2f, "weak footfall impulse");
             if (wetSteps == 4) shot("wave-footsteps");
         }
         walker.vel.set(t >= 18 && t < 96 ? walker.type.speed : 0f, 0f);
         if (t == 120) {
+            Core.settings.put("animatedwater", false);
             check(wetSteps >= 4 && wetSteps == drySteps && !walker.moving(), "incomplete Atrax walk and stop");
             System.out.printf("[GPU] Atrax water=%d sand=%d, one pulse per wet foot only%n", wetSteps, drySteps);
+        }
+    }
+
+    // Continue walking with native animated water disabled. The local solver
+    // must take over without reviving the circle or using the shell queue.
+    private void fallbackSteps(int t) {
+        arc.struct.Seq<?> pulses = Reflect.get(effects, "footfalls");
+        check(!renderer.animateWater, "water animation still active");
+        if (ring != null) {
+            check(!ring.isAdded() && !pulses.isEmpty(), "missing fallback or duplicate circle");
+            Object pulse = pulses.peek();
+            check(ring.within(Reflect.<Float>get(pulse, "x"), Reflect.<Float>get(pulse, "y"), 0.01f)
+                && Reflect.get(pulse, "ripple") != null, "local wave not at foot");
+        }
+        walker.vel.set(t < 40 ? walker.type.speed : 0f, 0f);
+        if (t == 40) {
+            check(pulses.size >= 2 && Reflect.<arc.struct.Seq<?>>get(effects, "pulses").isEmpty(),
+                "footsteps must have a separate queue");
+            shot("wave-footsteps-local");
+        }
+        if (t == 106) {
+            check(pulses.isEmpty(), "lingering local foot waves");
+            raised = null;
+            ring = dust = null;
+            Core.settings.put("animatedwater", true);
+            System.out.println("[PASS] Local foot waves without native rings or lingering pulses");
         }
     }
 
@@ -731,7 +793,8 @@ public class WaveUiTest extends ClientLauncher {
                 verify();
             }
             int pressure = extra - scenes.length * 40;
-            if (pressure >= 487) salvo(pressure - 487);
+            if (pressure >= 594) salvo(pressure - 594);
+            else if (pressure >= 487) fallbackSteps(pressure - 487);
             else if (pressure >= 366) footsteps(pressure - 366);
             else if (pressure >= 141) sinking(pressure - 141);
             else if (pressure >= 0) hovering(pressure);

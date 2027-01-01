@@ -8,6 +8,7 @@ import arc.struct.FloatSeq;
 import arc.struct.IntMap;
 import mindustry.content.Fx;
 import mindustry.entities.Leg;
+import mindustry.gen.Groups;
 import mindustry.gen.Legsc;
 import mindustry.gen.Unit;
 
@@ -21,7 +22,7 @@ final class WaterContacts implements WaterInteraction {
     final FloatSeq sources = new FloatSeq();
     private final IntMap<Stride> walkers = new IntMap<>();
     final FloatSeq steps = new FloatSeq();
-    private int frame;
+    private int frame, effectEnd;
     private float now;
 
     WaterContacts(WaterProjection surface, Rect view) {
@@ -33,6 +34,13 @@ final class WaterContacts implements WaterInteraction {
         sources.clear();
         steps.clear();
         walkers.clear();
+        effectEnd = 0;
+    }
+
+    // LegsComp submits its floor effect during the unit update. Effects
+    // appended later by render callbacks belong to other sources.
+    void afterUpdate() {
+        effectEnd = Groups.effect.size();
     }
 
     void begin(float time) {
@@ -85,15 +93,32 @@ final class WaterContacts implements WaterInteraction {
             if (!landing || (u.type.legContinuousMove && !u.moving())) continue;
             float x = leg.base.x, y = leg.base.y;
             if (!view.contains(x, y) || !surface.waterAt(x, y)) continue;
+            removeStepRing(u, x, y);
             var foot = u.type.footRegion;
             float size = foot != null && foot.found() ? foot.width * foot.scl() : u.hitSize * 0.35f;
-            float radius = Mathf.clamp(2f + size * 0.55f, 3f, 8f);
-            float weight = Mathf.clamp((0.12f + size * 0.018f) * u.type.rippleScale, 0.10f, 0.55f);
+            float radius = Mathf.clamp(2.8f + size * 0.74f, 4f, 10f);
+            float weight = Mathf.clamp((0.29f + size * 0.033f) * u.type.rippleScale, 0.22f, 0.80f);
             steps.add(x, y, radius, weight);
         }
     }
 
+    private void removeStepRing(Unit u, float x, float y) {
+        var tile = world.tileWorld(x, y);
+        if (tile.floor().walkEffect != Fx.ripple) return;
+        // Groups.all updates before Groups.unit, so this foot's ring has
+        // not aged yet. Preserve other ripples, the walk sound and dry dust.
+        for (int i = Math.min(effectEnd, Groups.effect.size()) - 1; i >= 0; i--) {
+            var e = Groups.effect.index(i);
+            if (e.effect == Fx.ripple && e.time == 0f && e.data == null && e.x == x && e.y == y
+                && e.rotation == Fx.ripple.baseRotation + u.type.rippleScale && e.color.equals(tile.getFloorColor())) {
+                e.remove();
+                return;
+            }
+        }
+    }
+
     void end() {
+        effectEnd = 0;
         var it = walkers.entries();
         while (it.hasNext()) if (it.next().value.seen != frame) it.remove();
     }

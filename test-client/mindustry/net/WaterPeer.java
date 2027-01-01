@@ -28,6 +28,7 @@ import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 import static mindustry.Vars.*;
@@ -65,7 +66,9 @@ public class WaterPeer extends ClientLauncher {
     private static int loopbackPort() throws IOException {
         var address = InetAddress.getByName("127.0.0.1");
         for (int i = 0; i < 16; i++) {
-            try (var tcp = new ServerSocket(0, 1, address);
+            // Consecutive TCP ports can all belong to one UDP exclusion range on Windows.
+            int candidate = i == 0 ? 0 : ThreadLocalRandom.current().nextInt(49152, 65536);
+            try (var tcp = new ServerSocket(candidate, 1, address);
                  var udp = new DatagramSocket(tcp.getLocalPort(), address)) {
                 return udp.getLocalPort();
             } catch (BindException occupied) {

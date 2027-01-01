@@ -649,11 +649,13 @@ public class WaterUiTest extends ClientLauncher {
                 shadowLength.setValue(150);
             }
             case 29 -> {
-                // A 5x5 building on stone casts 2.4 tiles south. Both the third
-                // row and the diagonal corner of the extended kernel must survive.
+                // The upper storey is inset from the base. Its long shadow still
+                // reaches the third row, including the south-west corner.
+                shot("shadow-tiered-long");
                 var pixels = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
-                check(darker(pixels, 64.8f, 64.20f, 66f, 64.40f, true) > 0, "long building shadow");
-                check(darker(pixels, 62.41f, 64.18f, 62.49f, 64.30f, true) > 0, "diagonal shadow");
+                check(darker(pixels, 64.8f, 64.56f, 66f, 64.70f, true) > 0, "long building shadow");
+                check(darker(pixels, 62.86f, 64.56f, 62.98f, 64.70f, true) > 0, "diagonal shadow");
+                check(darker(pixels, 64.8f, 64.15f, 66f, 64.29f, false) == 0, "upper storey inset");
                 shadowLength.setValue(100);
                 System.out.println("[PASS] Manual length, campaign sunlight and long building shadows");
             }

@@ -52,27 +52,71 @@ float visibilityLoss(){
     return result;
 }
 
-// Trace toward the light through the actual sprite alpha. A single maximum
-// joins adjacent shapes and walls without darkening intersections twice.
+// The upper storey sits inside the footprint. Sample an eight-point ring
+// so narrow teeth and bevels cast only the short foundation shadow.
+float upperStorey(vec2 uv, float radius){
+    vec2 d = radius * u_map.zw;
+    vec2 x = vec2(d.x, 0.0), y = vec2(0.0, d.y);
+    float a = min(texture2D(u_footprint, uv+x).a, texture2D(u_footprint, uv-x).a);
+    a = min(a, min(texture2D(u_footprint, uv+y).a, texture2D(u_footprint, uv-y).a));
+    if(a <= 0.03) return 0.0;
+    vec2 l = 0.7071 * d, m = vec2(l.x, -l.y);
+    a = min(a, min(texture2D(u_footprint, uv+l).a, texture2D(u_footprint, uv-l).a));
+    a = min(a, min(texture2D(u_footprint, uv+m).a, texture2D(u_footprint, uv-m).a));
+    return smoothstep(0.03, 0.92, a);
+}
+
+// Trace both levels toward the sun. One maximum joins adjacent casters
+// without darkening their shared boundaries twice.
 float buildings(){
     if(v_profile.z <= 0.0) return 0.0;
-    // Suppress subpixel self-shadow on the sunward edge.
     float open = 1.0 - smoothstep(0.10, 0.60, texture2D(u_footprint, v_profile.xy).a);
     if(open <= 0.0) return 0.0;
     vec2 dir = vec2(u_slope, 1.0) * u_map.zw;
     float result = 0.0;
     for(int i = 0; i < 86; i++){
         float t = (float(i) + 0.5) / 32.0;
-        if(t > v_profile.z + v_soft + 0.01) break;
-        vec4 samplePoint = texture2D(u_footprint, v_profile.xy + t * dir);
-        if(samplePoint.a <= 0.35) continue;
+        if(t > v_profile.z + v_soft + 0.02) break;
+        vec2 uv = v_profile.xy + t * dir;
+        vec4 samplePoint = texture2D(u_footprint, uv);
+        if(samplePoint.a < 0.20) continue;
         float h = samplePoint.r * 2.04 * u_length;
-        float blur = 0.006 + v_soft * min(1.0, 1.24 * t);
-        float amount = smoothstep(0.35, 0.82, samplePoint.a) * smoothstep(t - blur, t + blur, h);
-        result = max(result, amount * (0.73 + 0.27 / (1.0 + 4.5 * t)));
-        if(amount > 0.99) break;
+        float base = min(0.55 * h, 0.34 * u_length);
+        float local = 1.0 - smoothstep(0.0, 0.42, t);
+        float edge = smoothstep(0.20, 0.87, samplePoint.a);
+        float blur = 0.024 + v_soft * min(1.0, 1.24 * t);
+        float low = smoothstep(t - blur, t + blur, base) * (0.83 + 0.32 * local);
+        result = max(result, edge * low);
+        // Skip the ring when the lower level already blocks more light.
+        float high = 0.61 + 0.13 * local;
+        if(t <= h + blur && edge * high > result){
+            float top = upperStorey(uv, clamp(0.235 * h, 0.10, 0.32));
+            top *= smoothstep(t - blur - 0.04, t + blur + 0.04, h) * high;
+            result = max(result, edge * top);
+        }
+        if(result > 0.98) break;
     }
     return open * result;
+}
+
+// Extrude the exposed base by up to seven sprite pixels. Its depth stays
+// fixed as daylight changes. The south and west faces use different greys.
+vec4 plinth(float shadow){
+    vec2 d = u_map.zw / 32.0;
+    for(int k = 1; k <= 7; k++){
+        vec2 uv = v_profile.xy + d * vec2(0.44, 1.0) * float(k);
+        vec4 b = texture2D(u_footprint, uv);
+        if(b.a < 0.43) continue;
+        if(float(k) > b.r * 13.0) break;
+        vec2 y = vec2(0.0, 1.4 * d.y), x = vec2(1.4 * d.x, 0.0);
+        float south = texture2D(u_footprint, uv+y).a - texture2D(u_footprint, uv-y).a;
+        float west = texture2D(u_footprint, uv+x).a - texture2D(u_footprint, uv-x).a;
+        float metal = 0.28 + 0.072 * south - 0.054 * west;
+        if(k == 1) metal += 0.068;
+        if(k >= 6) metal -= 0.072;
+        return vec4(metal * 0.92, metal * 0.95, metal + 0.052, 0.98);
+    }
+    return vec4(0.0, 0.0, 0.0, shadow);
 }
 
 float mask(vec2 uv){
@@ -95,5 +139,5 @@ void main(){
     float shade;
     if(u_unit) shade = silhouette() * (v_near.a / 2.04);
     else shade = 0.40 * max(visibilityLoss(), buildings());
-    gl_FragColor = vec4(0.0, 0.0, 0.0, shade);
+    gl_FragColor = v_profile.z > 0.0 ? plinth(shade) : vec4(0.0, 0.0, 0.0, shade);
 }

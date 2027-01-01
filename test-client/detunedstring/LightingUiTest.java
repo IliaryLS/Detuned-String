@@ -435,13 +435,11 @@ public class LightingUiTest extends ClientLauncher {
         Core.settings.put("detuned-string-solar-shadows", false);
     }
 
-    // Sample just inside the far edge of a cast shadow. Offsets are measured
-    // in original sprite pixels from the lower left of the projected icon.
-    private float darkness(byte[] cast, Tile caster, float x, float y) {
-        float reach = Math.min(200, 48 + caster.block().size * 32) / 125f;
+    // Follow the light ray south-west from the centre of the south edge.
+    private float darkness(byte[] cast, Tile caster, float distance) {
         float half = caster.block().size * 0.5f;
-        float wx = caster.drawx() + (x / 32f - half - reach * 12f / 13f) * tilesize;
-        float wy = caster.drawy() + (y / 32f - half - reach) * tilesize;
+        float wx = caster.drawx() - distance * 12f / 13f * tilesize;
+        float wy = caster.drawy() - (half + distance) * tilesize;
         var p = Core.camera.project(wx, wy);
         int px = Math.round(p.x), py = Math.round(p.y);
         check(px >= 2 && px < width - 1 && py >= 2 && py < height - 1, "offscreen contour probe");
@@ -455,18 +453,30 @@ public class LightingUiTest extends ClientLauncher {
         return 1f - (float)after / before;
     }
 
+    // Two source pixels down the metal face, measured from the lower left
+    // of the icon. Its blue-grey is distinct from the neutral floor below.
+    private boolean plinth(byte[] cast, Tile caster, int x) {
+        float half = caster.block().size * 0.5f;
+        var p = Core.camera.project(caster.drawx() + ((x - 2f * 0.44f) / 32f - half) * tilesize,
+            caster.drawy() - (half + 2f / 32f) * tilesize);
+        int i = ((int)p.y * width + (int)p.x) * 4;
+        int r = cast[i] & 255, b = cast[i + 2] & 255;
+        return r >= 80 && r <= 87 && b - r >= 18;
+    }
+
     private void checkContours() {
         byte[] cast = shot("shadow-contours");
         Tile core = world.tile(67, 23), node = world.tile(60, 22);
-        float gaps = 0f, teeth = 1f;
-        for (int x : new int[]{59, 79, 113, 133}) gaps = Math.max(gaps, darkness(cast, core, x, 2.5f));
-        for (int x : new int[]{37, 70, 96, 122, 155}) teeth = Math.min(teeth, darkness(cast, core, x, 2.5f));
-        float bevel = Math.max(darkness(cast, node, 4, 4), darkness(cast, node, 60, 4));
-        float middle = darkness(cast, node, 32, 4);
-        System.out.printf("[CONTOURS] core gaps=%.3f teeth=%.3f node bevel=%.3f middle=%.3f%n",
-            gaps, teeth, bevel, middle);
-        check(gaps < 0.08f && teeth > 0.12f, "Acropolis shadow must keep four recessed slots");
-        check(bevel < 0.08f && middle > 0.12f, "power node shadow must retain bevels");
+        for (int x : new int[]{59, 79, 113, 133}) check(!plinth(cast, core, x), "Acropolis recess at " + x);
+        for (int x : new int[]{37, 70, 96, 122, 155}) check(plinth(cast, core, x), "Acropolis tooth at " + x);
+        check(!plinth(cast, node, 4) && plinth(cast, node, 32) && !plinth(cast, node, 60),
+            "power node must retain both bevels");
+        float low = darkness(cast, core, 0.24f), high = darkness(cast, core, 0.80f);
+        float beyond = darkness(cast, core, 1.54f), middle = darkness(cast, node, 0.49f);
+        System.out.printf("[CONTOURS] foundation=%.3f upper=%.3f beyond=%.3f node=%.3f%n",
+            low, high, beyond, middle);
+        check(low > high + 0.06f && high > 0.15f && beyond < 0.05f, "two shadow levels with inset upper storey");
+        check(middle > 0.12f, "power node must cast a shadow past the base");
     }
 
     @Override

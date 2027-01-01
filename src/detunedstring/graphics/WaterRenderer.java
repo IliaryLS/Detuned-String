@@ -45,7 +45,7 @@ public final class WaterRenderer {
     private final WaterWaves waves = new WaterWaves(surface, contacts);
     private final WaterCrash crash = new WaterCrash();
     private final WaterOrdnance ordnance = new WaterOrdnance();
-    private final Seq<Pulse> pulses = new Seq<>();
+    private final Seq<Pulse> pulses = new Seq<>(), footfalls = new Seq<>();
     private final IntMap<Track> tracks = new IntMap<>();
     private final ObjectFloatMap<UnitType> trailWidths = new ObjectFloatMap<>();
     private final Seq<WaterImpact> wrecks = new Seq<>();
@@ -101,7 +101,10 @@ public final class WaterRenderer {
             if (reflection != null) reflection.dispose();
             if (wake != null) wake.dispose();
         });
-        Events.run(EventType.Trigger.afterGameUpdate, () -> now += Time.delta);
+        Events.run(EventType.Trigger.afterGameUpdate, () -> {
+            now += Time.delta;
+            contacts.afterUpdate();
+        });
         Events.run(EventType.Trigger.draw, this::draw);
         Events.run(EventType.Trigger.drawOver, this::hideTrails);
         Events.run(EventType.Trigger.postDraw, this::restoreTrails);
@@ -141,6 +144,7 @@ public final class WaterRenderer {
         tracks.clear();
         wrecks.clear();
         pulses.clear();
+        footfalls.clear();
         viewer = null;
         now = 0f;
     }
@@ -270,13 +274,32 @@ public final class WaterRenderer {
         if (!gpu && sailing && wake != null) Draw.draw(Layer.debris - 0.65f, this::drawWakes);
         if (aerated && wake != null) Draw.draw(Layer.debris - 0.66f, this::drawWash);
         Draw.z(Layer.debris - 0.54f);
-        if (!gpu) contacts.fallback();
-        for (int i = pulses.size - 1; i >= 0; i--) {
-            if (!pulses.get(i).draw(gpu)) pulses.remove(i);
+        if (!gpu) {
+            contacts.fallback();
+            // No animated water. Use the same local height solver as splashes,
+            // with a separate budget so a stampede cannot evict a shell hit.
+            var steps = contacts.steps;
+            for (int i = Math.max(0, steps.size - 12 * 4); i < steps.size; i += 4) {
+                if (footfalls.size >= 12) footfalls.remove(0);
+                float radius = steps.items[i + 2];
+                footfalls.add(new Pulse(steps.items[i], steps.items[i + 1], radius,
+                    steps.items[i + 3], radius, -1f));
+            }
+            steps.clear();
+            drawPulses(footfalls, false);
+        } else {
+            footfalls.clear();
         }
+        drawPulses(pulses, gpu);
         Lines.stroke(stroke);
         Draw.reset();
         Draw.z(z);
+    }
+
+    private void drawPulses(Seq<Pulse> list, boolean gpu) {
+        for (int i = list.size - 1; i >= 0; i--) {
+            if (!list.get(i).draw(gpu)) list.remove(i);
+        }
     }
 
     private void drawWash() {
