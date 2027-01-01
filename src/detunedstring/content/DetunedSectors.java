@@ -18,6 +18,8 @@ public class DetunedSectors {
     public static SectorPreset everlastingCity;
 
     public static void load() {
+        ChordaSea.load();
+
         brokenMoonIslands = new SectorPreset("broken-moon-islands", DetunedPlanets.chorda, 41) {{
             alwaysUnlocked = false;
             captureWave = 30;
@@ -45,5 +47,9 @@ public class DetunedSectors {
             isLastSector = true;
             showSectorLandInfo = true;
         }};
+
+        for (var preset : new SectorPreset[]{brokenMoonIslands, afterTheEbb, eclipseShoal, everlastingCity}) {
+            ChordaSea.applyOnLanding(preset);
+        }
     }
 }

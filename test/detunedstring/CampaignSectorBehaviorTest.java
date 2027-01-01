@@ -2,15 +2,21 @@ package detunedstring;
 
 import arc.files.Fi;
 import mindustry.Vars;
+import mindustry.content.Blocks;
 import mindustry.content.TechTree;
 import mindustry.io.SaveIO;
-import mindustry.mod.Mods;
+import mindustry.maps.generators.FileMapGenerator;
 import mindustry.type.Planet;
 import mindustry.type.SectorPreset;
+import mindustry.world.Block;
 import mindustry.world.Tile;
+import mindustry.world.WorldParams;
+import mindustry.world.blocks.environment.Floor;
 import mindustry.world.blocks.logic.LogicBlock;
 
 import java.io.File;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -24,7 +30,7 @@ public class CampaignSectorBehaviorTest {
         if (args.length < 1) {
             throw new IllegalArgumentException("Usage: CampaignSectorBehaviorTest <path-to-DetunedString.jar>");
         }
-        Mods.LoadedMod loaded = HeadlessTestEnv.bootstrap(new File(args[0]), "headless-campaign-sector-test-data");
+        HeadlessTestEnv.bootstrap(new File(args[0]), "headless-campaign-sector-test-data");
         Vars.logic = new mindustry.core.Logic();
         Vars.netServer = new mindustry.core.NetServer();
         Vars.maps = new mindustry.maps.Maps();
@@ -44,9 +50,16 @@ public class CampaignSectorBehaviorTest {
 
         test1SectorPresetsAndGeography();
         test2TechTreeUnlockChain();
-        test3MigratedMapsLoadCleanlyWithoutPatchesOrDpRefs();
+        Map<Block, Block> seawater = Map.of(
+            Blocks.deepwater, Vars.content.block("detuned-string-deep-seawater"),
+            Blocks.water, Vars.content.block("detuned-string-seawater"),
+            Blocks.sandWater, Vars.content.block("detuned-string-sand-seawater"),
+            Blocks.darksandWater, Vars.content.block("detuned-string-darksand-seawater")
+        );
+        test3MigratedMapsAndSectorEntry(seawater);
+        test4SeawaterBehaviorAndScope(seawater);
 
-        System.out.println("ALL 3 CAMPAIGN SECTOR BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 4 CAMPAIGN SECTOR BEHAVIORAL TESTS PASSED!");
     }
 
     private static void test1SectorPresetsAndGeography() {
@@ -196,13 +209,15 @@ public class CampaignSectorBehaviorTest {
         return null;
     }
 
-    private static void test3MigratedMapsLoadCleanlyWithoutPatchesOrDpRefs() {
+    private static void test3MigratedMapsAndSectorEntry(Map<Block, Block> seawater) {
         String[] mapFiles = {
             "assets/maps/broken-moon-islands.msav",
             "assets/maps/after-the-ebb.msav",
             "assets/maps/eclipse-shoal.msav",
             "assets/maps/everlasting-city.msav"
         };
+        Pattern floorRef = Pattern.compile("(?m)^((?:jump|set) +.*? )@(deep-water|shallow-water|sand-water|darksand-water)\\b");
+        int tideScripts = 0, floorRefs = 0;
         for (String rel : mapFiles) {
             File f = new File(rel);
             assertTrue(f.isFile(), "T3: migrated map missing: " + f.getAbsolutePath());
@@ -215,20 +230,95 @@ public class CampaignSectorBehaviorTest {
 
             int wpCount = 0;
             int dpRefs = 0;
+            Block[] expected = new Block[Vars.world.width() * Vars.world.height()];
+            Map<Integer, String> scripts = new HashMap<>();
+            int water = 0;
             for (Tile t : Vars.world.tiles) {
+                if (seawater.containsValue(t.floor())) throw new AssertionError("T3: Raw map already converted: " + rel);
+                expected[t.array()] = seawater.getOrDefault(t.floor(), t.floor());
+                if (expected[t.array()] != t.floor()) water++;
                 if (t.build instanceof LogicBlock.LogicBuild lb && t.isCenter()) {
                     wpCount++;
                     String code = lb.code == null ? "" : lb.code;
                     if (DP_PREFIX.matcher(code).find()) {
                         dpRefs++;
                     }
+                    var refs = floorRef.matcher(code);
+                    int count = (int) refs.results().count();
+                    if (count > 0) tideScripts++;
+                    floorRefs += count;
+                    scripts.put(t.pos(), refs.replaceAll(ref -> "$1@" + seawater.get(Vars.content.block(ref.group(2))).name));
                 }
             }
             assertTrue(dpRefs == 0, "T3: " + rel + " still has " + dpRefs + " WP(s) referencing dp-*");
-            System.out.printf("  [OK] %s (%dx%d, patches=0, WPs=%d, dpRefs=0)%n",
-                f.getName(), Vars.world.width(), Vars.world.height(), wpCount);
+            assertTrue(water > 0, "T3: No vanilla water on " + rel);
+
+            HeadlessTestEnv.resetWorld(16, 16);
+            Vars.state.rules = new mindustry.game.Rules();
+            SectorPreset preset = Vars.content.sector("detuned-string-" + new Fi(f).nameWithoutExtension());
+            // Exercise the two landing steps without generating a launch loadout or campaign save.
+            Vars.state.rules.sector = preset.sector;
+            boolean loadout = preset.planet.allowLaunchLoadout;
+            try {
+                preset.planet.allowLaunchLoadout = false;
+                new FileMapGenerator(preset.name, preset).generate(Vars.world.tiles, new WorldParams());
+                preset.rules.get(Vars.state.rules);
+            } finally {
+                preset.planet.allowLaunchLoadout = loadout;
+                Vars.world.setGenerating(false);
+            }
+            assertTrue(Vars.world.width() * Vars.world.height() == expected.length, "T3: Size changed on " + rel);
+            for (Tile t : Vars.world.tiles) {
+                if (t.floor() != expected[t.array()]) {
+                    throw new AssertionError("T3: " + rel + " at " + t.x + "," + t.y
+                        + " expected " + expected[t.array()] + ", got " + t.floor());
+                }
+            }
+            scripts.forEach((pos, script) -> assertTrue(Vars.world.build(pos) instanceof LogicBlock.LogicBuild lb
+                && script.equals(lb.code), "T3: Unexpected processor code at " + pos + " on " + rel));
+            System.out.printf("  [OK] %s (patches=0, WPs=%d, dpRefs=0, seawater=%d)%n", f.getName(), wpCount, water);
         }
-        System.out.println("[PASS] Test 3: All 4 migrated .msav maps load cleanly with 0 DP patches and 0 dp-* WP refs");
+        assertTrue(tideScripts == 4 && floorRefs == 7, "T3: Found " + floorRefs + " floor references in " + tideScripts + " scripts");
+        System.out.println("[PASS] Test 3: All 4 maps load cleanly and convert water and 7 floor operands in 4 scripts");
+    }
+
+    private static void test4SeawaterBehaviorAndScope(Map<Block, Block> seawater) {
+        HeadlessTestEnv.resetWorld(16, 16);
+        Vars.state.rules = new mindustry.game.Rules();
+        SectorPreset preset = Vars.content.sector("detuned-string-broken-moon-islands");
+        Tile tile = Vars.world.tile(8, 8);
+        Tile processor = Vars.world.tile(3, 3);
+        processor.setBlock(Blocks.worldProcessor, mindustry.game.Team.derelict);
+        var logic = (LogicBlock.LogicBuild) processor.build;
+        String unchanged = "set liquid @water\nprint \"@deep-water\"\n";
+        for (var entry : seawater.entrySet()) {
+            Floor from = entry.getKey().asFloor(), to = entry.getValue().asFloor();
+            assertTrue(to.liquidDrop == from.liquidDrop && to.liquidMultiplier == from.liquidMultiplier
+                && to.isLiquid == from.isLiquid && to.shallow == from.shallow && to.drownTime == from.drownTime
+                && to.speedMultiplier == from.speedMultiplier && to.dragMultiplier == from.dragMultiplier
+                && to.status == from.status && to.statusDuration == from.statusDuration,
+                "T4: Water mechanics changed for " + to.name);
+            tile.setFloor(from);
+            tile.setOverlay(Blocks.spawn);
+            String source = unchanged + "set terrain @" + from.name;
+            logic.updateCode(source);
+            Vars.state.rules.sector = preset.sector;
+            preset.rules.get(Vars.state.rules);
+            assertTrue(tile.floor() == from && source.equals(logic.code), "T4: Converted water outside generation");
+            Vars.world.setGenerating(true);
+            try {
+                Vars.state.rules.sector = mindustry.content.Planets.serpulo.sectors.first();
+                preset.rules.get(Vars.state.rules);
+                assertTrue(tile.floor() == from && source.equals(logic.code), "T4: Converted water on Serpulo");
+                Vars.state.rules.sector = preset.sector;
+                preset.rules.get(Vars.state.rules);
+                assertTrue(tile.floor() == to && tile.overlay() == Blocks.spawn, "T4: Lost floor or spawn on " + to.name);
+                assertTrue((unchanged + "set terrain @" + to.name).equals(logic.code), "T4: Incorrect logic on " + to.name);
+            } finally {
+                Vars.world.setGenerating(false);
+            }
+        }
+        System.out.println("[PASS] Test 4: Seawater mechanics, spawn overlays and campaign generation boundary");
     }
 
     private static void assertTrue(boolean cond, String msg) {
