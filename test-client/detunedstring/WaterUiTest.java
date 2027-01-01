@@ -15,6 +15,7 @@ import arc.scene.ui.Image;
 import arc.scene.ui.ImageButton;
 import arc.scene.ui.Label;
 import arc.scene.ui.ScrollPane;
+import arc.scene.ui.Slider;
 import arc.scene.ui.TextButton;
 import arc.scene.ui.layout.Table;
 import arc.struct.ObjectSet;
@@ -37,6 +38,8 @@ import mindustry.gen.*;
 import mindustry.ui.Styles;
 import mindustry.world.Tile;
 import mindustry.world.blocks.defense.Radar.RadarBuild;
+import mindustry.world.blocks.power.SolarGenerator.SolarGeneratorBuild;
+import mindustry.world.meta.Attribute;
 
 import java.util.Arrays;
 
@@ -52,7 +55,8 @@ public class WaterUiTest extends ClientLauncher {
     private long lastFrame;
     private Unit sub, ship, skim, plane, scout, enemySub, escort;
     private UnitStance dive;
-    private Button toggle;
+    private Button toggle, solarToggle;
+    private Slider shadowLength;
     private final double[] off = new double[120], on = new double[120];
     private byte[] withReflections;
     private int fired, hit, contact, surfaced;
@@ -441,6 +445,8 @@ public class WaterUiTest extends ClientLauncher {
     }
 
     private static final String sideKey = "detuned-string-side-shadows";
+    private static final String lengthKey = "detuned-string-shadow-length", solarKey = "detuned-string-solar-shadows";
+    private int shortShadow, normalShadow, longShadow;
     private byte[] bare, cast;
     private Color planeOutline;
     private boolean chorda;
@@ -535,7 +541,36 @@ public class WaterUiTest extends ClientLauncher {
         return Math.round(width / 16f);
     }
 
+    // Count shaded pixels directly below one tile of the titanium wall on metal.
+    private int shadowPixels() {
+        check(state.isPaused(), "shadow probe requires a frozen frame");
+        return darker(ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false), 75f, 75.25f, 76f, 76.5f, false);
+    }
+
+    // Run the actual campaign light update without changing the test map or any saves.
+    private void sectorLight(boolean day) {
+        universe.updateGlobal();
+        var sectors = Planets.serpulo.sectors;
+        var sector = sectors.find(s -> s.preset == null && (day ? s.getLight() > 0.85f : s.getLight() < 0.08f));
+        check(sector != null, "no campaign test sector");
+        state.rules.sector = sector;
+        try {
+            universe.update();
+            var panel = (SolarGeneratorBuild)world.tile(71, 69).build;
+            panel.updateTile();
+            System.out.printf("[SOLAR] sector=%d multiplier=%.2f efficiency=%.3f%n",
+                sector.id, state.rules.solarMultiplier, panel.productionEfficiency);
+            check(day ? panel.productionEfficiency == 1f : panel.productionEfficiency < 0.30f, "sector sunlight");
+        } finally {
+            state.rules.sector = null;
+        }
+    }
+
     private void materials(int tick) {
+        if (tick >= 30) {
+            underwater(tick - 30);
+            return;
+        }
         Core.camera.position.set(cx, 74 * 8);
         switch (tick) {
             case 5 -> {
@@ -557,6 +592,133 @@ public class WaterUiTest extends ClientLauncher {
                 System.out.printf("[MATERIAL] grass=%d sand=%d stone=%d metal=%d%n", grass, sand, rock, metal);
                 check(grass > sand && sand > rock && rock > metal && metal <= 2, "shadow softness order");
                 System.out.println("[PASS] One wall across grass, sand, stone and metal");
+                shot("shadow-normal");
+                normalShadow = shadowPixels();
+                shadowLength.setValue(50);
+            }
+            case 21 -> {
+                shot("shadow-short");
+                shortShadow = shadowPixels();
+                shadowLength.setValue(150);
+            }
+            case 22 -> {
+                shot("shadow-long");
+                longShadow = shadowPixels();
+                System.out.printf("[SHADOW] short=%d normal=%d long=%d%n", shortShadow, normalShadow, longShadow);
+                check(shortShadow > 0 && shortShadow < 0.65f * normalShadow && longShadow > 1.35f * normalShadow,
+                    "manual shadow length");
+                shadowLength.setValue(100);
+                Core.settings.put(solarKey, true);
+                state.rules.solarMultiplier = 0f;
+            }
+            case 23 -> {
+                check(shadowPixels() == longShadow, "zero solar output");
+                state.rules.solarMultiplier = 1f;
+            }
+            case 24 -> {
+                check(shadowPixels() == normalShadow, "standard solar output");
+                state.rules.solarMultiplier = 3f;
+            }
+            case 25 -> {
+                check(shadowPixels() == shortShadow, "bright sun length limit");
+                // Isolate the wall from the night overlay while keeping the solar rules active.
+                Core.settings.put("drawlight", false);
+                state.rules.lighting = true;
+                state.rules.ambientLight.a = 0.75f;
+                state.envAttrs.set(Attribute.light, 0.25f);
+                state.rules.solarMultiplier = 2f;
+            }
+            case 26 -> {
+                check(shadowPixels() == normalShadow, "ambient and environmental light");
+                state.rules.solarMultiplier = 1f;
+                state.envAttrs.set(Attribute.light, 0f);
+                world.tile(71, 69).setBlock(Blocks.solarPanel, own);
+                world.tile(67, 69).setBlock(Blocks.multiplicativeReconstructor, own);
+                sectorLight(true);
+            }
+            case 27 -> {
+                check(shadowPixels() == normalShadow, "daylight shadow");
+                sectorLight(false);
+            }
+            case 28 -> {
+                check(shadowPixels() > normalShadow * 1.25f, "night shadow");
+                Core.settings.put("drawlight", true);
+                Core.settings.put(solarKey, false);
+                state.rules.lighting = false;
+                shadowLength.setValue(150);
+            }
+            case 29 -> {
+                // A 5x5 building on stone casts 2.4 tiles south. Both the third
+                // row and the diagonal corner of the extended kernel must survive.
+                var pixels = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                check(darker(pixels, 64.8f, 64.20f, 66f, 64.40f, true) > 0, "long building shadow");
+                check(darker(pixels, 62.41f, 64.18f, 62.49f, 64.30f, true) > 0, "diagonal shadow");
+                shadowLength.setValue(100);
+                System.out.println("[PASS] Manual length, campaign sunlight and long building shadows");
+            }
+        }
+    }
+
+    private boolean sonarRed(byte[] image, int i) {
+        return (image[i] & 255) > 180 && (image[i+1] & 255) < 115 && (image[i+2] & 255) < 130;
+    }
+
+    // One friendly boat, an unobserved hostile, and a sonar contact. Record
+    // two water phases with the boats frozen, then repeat with no liquid pass.
+    private void underwater(int tick) {
+        Core.camera.position.set(cx, 38 * 8);
+        switch (tick) {
+            case 0 -> {
+                map();
+                ui.hudfrag.shown = false;
+                Core.settings.put("animatedwater", true);
+                renderer.maxZoom = 14f;
+                renderer.maxZoomInGame = 14f;
+                renderer.setScale(14f);
+                renderer.camerascale = renderer.getScale();
+                sub = spawn("cyanonorm", own, cx - 28, 38 * 8, 32);
+                enemySub = spawn("cyanonorm", enemy, cx, 38 * 8, 32);
+                escort = spawn("cyanonorm", enemy, cx + 28, 38 * 8, 32);
+                var other = Player.create();
+                other.team(enemy);
+                Call.setUnitStance(player, new int[]{sub.id}, dive, true);
+                Call.setUnitStance(other, new int[]{enemySub.id, escort.id}, dive, true);
+            }
+            case 8 -> escort.apply(content.statusEffect("detuned-string-echoing"), 150f);
+            case 17 -> {
+                check(!sub.targetable(enemy) && !enemySub.targetable(own) && escort.targetable(own), "sonar states");
+                state.set(State.paused);
+            }
+            case 20 -> {
+                shot("underwater");
+                bare = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                Time.setInternalTime(Time.getInternalTime() + 42);
+            }
+            case 23 -> {
+                shot("underwater-wave");
+                cast = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                Core.settings.put("animatedwater", false);
+            }
+            case 26 -> {
+                shot("underwater-still");
+                var still = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                int outline = 0, outside = 0, moved = 0, fixed = 0;
+                for (int i = 0; i < bare.length; i += 4) {
+                    boolean red = sonarRed(bare, i);
+                    if (red) {
+                        Vec2 p = Core.camera.unproject(i / 4 % 1280 + 0.5f, i / 4 / 1280 + 0.5f);
+                        // The full sprite extends past the collision radius and the
+                        // native water shader can shift its nose by another unit.
+                        if (p.within(escort.x, escort.y, escort.type.fullIcon.height * escort.type.fullIcon.scl() * 0.65f + 1f)) outline++;
+                        else outside++;
+                    }
+                    if (red != sonarRed(cast, i)) moved++;
+                    if (sonarRed(still, i)) fixed++;
+                }
+                System.out.printf("[SONAR] outline=%d outside=%d moved=%d still=%d%n", outline, outside, moved, fixed);
+                check(outline > 100 && outside == 0 && moved > 50 && fixed > 100, "submerged sonar contour and refraction");
+                Core.settings.put("animatedwater", true);
+                System.out.println("[PASS] Submerged hull, red sonar edge and native surface refraction");
                 System.exit(0);
             }
         }
@@ -595,8 +757,8 @@ public class WaterUiTest extends ClientLauncher {
     }
 
     private void lighting(int tick) {
-        if (tick > 75) {
-            materials(tick - 76);
+        if (tick > 77) {
+            materials(tick - 78);
             return;
         }
         if (tick > 0) check(stock == mindustry.graphics.Shaders.darkness, "stock darkness shader not restored");
@@ -676,12 +838,28 @@ public class WaterUiTest extends ClientLauncher {
                 System.out.printf("[SUN] ground=%d ship=%d aircraft=%d%n", ground, hull, air);
                 check(ground > 100 && hull > 100 && air == 0, "wrong unit shadow coverage");
                 System.out.println("[PASS] Directional shadows, native fringe removal, shoreline, inner corners and toggle recovery");
+                // The mirror now falls nearly straight down. Change only the upper
+                // wall's colour to isolate its contribution in the diagonal water tile.
+                world.tile(69, 53).setBlock(Blocks.thoriumWall, own);
+            }
+            case 74 -> {
+                var changed = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                int diagonal = 0;
+                for (int i = 0; i < changed.length; i += 4) {
+                    if (bare[i] == changed[i] && bare[i+1] == changed[i+1] && bare[i+2] == changed[i+2]) continue;
+                    Vec2 p = Core.camera.unproject(i / 4 % 1280 + 0.5f, i / 4 / 1280 + 0.5f);
+                    if (p.x >= 68 * 8 && p.x < 68.5f * 8 && p.y >= 52 * 8 && p.y < 52.5f * 8) diagonal++;
+                }
+                System.out.printf("[DIAGONAL] upper wall=%d%n", diagonal);
+                check(!world.tile(68, 53).floor().isLiquid && world.tile(68, 52).floor().isLiquid && diagonal > 8,
+                    "west face clipped at diagonal shore");
+                world.tile(69, 53).setBlock(Blocks.titaniumWall, own);
                 Core.settings.put(sideKey, true);
                 Core.settings.put(key, false);
             }
-            case 75 -> {
+            case 77 -> {
                 shot(chorda ? "chorda-dry" : "shore-dry");
-                int wall = 0, hull = 0, air = 0, land = 0, diagonal = 0;
+                int wall = 0, hull = 0, air = 0, land = 0;
                 int crossing = 0, naval = 0, mech = 0;
                 byte[] dry = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
                 checkGradient(dry, "Zenith", 50.5f, 51.875f, 49.5f);
@@ -693,16 +871,13 @@ public class WaterUiTest extends ClientLauncher {
                     else if (p.x < 53 * 8 && p.y > 48 * 8) crossing++;
                     else if (p.x >= 53 * 8 && p.x < 56.5f * 8 && p.y < 48 * 8) naval++;
                     else if (p.x >= 56 * 8 && p.x < 58 * 8 && p.y > 50 * 8) mech++;
-                    else if (p.x >= 68.20f * 8 && p.x < 68.32f * 8 && p.y > 52.38f * 8 && p.y < 52.49f * 8) diagonal++;
                     else if (p.y > 51 * 8 && p.x >= 58 * 8 && p.x < 64 * 8) wall++;
                     else if (p.y < 49 * 8 && p.x > 70 * 8) air++;
                     else if (p.y < 49 * 8 && p.x > 60 * 8 && p.x < 69 * 8) hull++;
                 }
-                System.out.printf("[EDGES] wall=%d ship=%d aircraft=%d land=%d diagonal=%d%n", wall, hull, air, land, diagonal);
+                System.out.printf("[EDGES] wall=%d ship=%d aircraft=%d land=%d%n", wall, hull, air, land);
                 System.out.printf("[VANILLA] shore=%d risso=%d dagger=%d%n", crossing, naval, mech);
                 check(crossing > 100 && naval > 50 && mech > 20, "missing vanilla silhouette");
-                check(!world.tile(68, 53).floor().isLiquid && world.tile(68, 52).floor().isLiquid && diagonal > 8,
-                    "west face clipped at diagonal shore");
                 check(wall > 120 && hull > 120 && air > 60 && land == 0, "reflection coverage");
                 System.out.println("[PASS] Shoreline edges and full unit silhouettes clipped to water");
             }
@@ -798,7 +973,16 @@ public class WaterUiTest extends ClientLauncher {
                 case 49 -> {
                     var cat = ui.settings.getCategories().find(c -> c.name.equals("光影"));
                     check(cat != null && cat.table.getSettings().contains(s -> s.name.equals(key))
-                    && cat.table.getSettings().contains(s -> s.name.equals(sideKey)), "settings category");
+                        && cat.table.getSettings().contains(s -> s.name.equals(sideKey))
+                        && cat.table.getSettings().contains(s -> s.name.equals(lengthKey))
+                        && cat.table.getSettings().contains(s -> s.name.equals(solarKey)), "settings category");
+                    shadowLength = cat.table.find(e -> e instanceof Slider);
+                    solarToggle = (Button)cat.table.getChildren().get(cat.table.getSettings().indexOf(s -> s.name.equals(solarKey)));
+                    check(shadowLength != null && shadowLength.getMinValue() == 50 && shadowLength.getMaxValue() == 150
+                        && shadowLength.getStepSize() == 5 && Integer.valueOf(100).equals(Core.settings.getDefault(lengthKey))
+                        && Boolean.FALSE.equals(Core.settings.getDefault(solarKey)), "shadow controls and defaults");
+                    shadowLength.setValue(100);
+                    Core.settings.put(solarKey, false);
                     toggle = (Button)cat.table.getChildren().first();
                     Table menu = Reflect.get(ui.settings, "menu");
                     click(menu.find(e -> e instanceof TextButton b && b.getText().toString().equals("光影")));
@@ -806,6 +990,16 @@ public class WaterUiTest extends ClientLauncher {
                 case 57 -> {
                     shot("lighting");
                     click(toggle);
+                }
+                case 58 -> {
+                    shadowLength.setValue(117);
+                    click(solarToggle);
+                    check(Core.settings.getInt(lengthKey) == 115 && Core.settings.getBool(solarKey), "shadow controls");
+                }
+                case 60 -> {
+                    shadowLength.setValue(100);
+                    click(solarToggle);
+                    check(!Core.settings.getBool(solarKey), "solar toggle off");
                 }
                 case 61 -> {
                     check(!Core.settings.getBool(key), "reflection toggle off");

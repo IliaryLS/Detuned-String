@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<title>失准弦 · 克罗多光影对照</title>
+<title>失准弦 · 原版与克罗多光影对照</title>
 <style>
 *{box-sizing:border-box}
 :root{--gold:#f8cd81;--muted:#a6b6c0;--line:#303c45}
@@ -12,15 +12,15 @@ body{margin:0;background:#0e1317;color:#edf3f6;font:15px/1.5 "Segoe UI","PingFan
 main{width:min(94%,1280px);margin:auto;padding:18px 0}
 @media(min-width:801px){main{width:min(94%,1280px,max(720px,calc(160dvh - 232px)))}}
 header,.brand,nav,footer{display:flex;align-items:center}
-header{justify-content:space-between;gap:12px;margin-bottom:14px}
-.brand{gap:15px}
+header{justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:14px}
+.brand{gap:15px;white-space:nowrap}
 .brand span{color:var(--gold);letter-spacing:.12em;font-weight:600}
 h1{font-size:19px;font-weight:550;line-height:1.2;padding-left:15px;border-left:1px solid var(--line);margin:0}
 button{color:inherit;font:inherit;font-size:14px;border:none;background:none;cursor:pointer;border-radius:5px;touch-action:manipulation}
 button:hover{color:var(--gold)}
 :focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 nav{padding:3px;gap:2px;border:1px solid var(--line);border-radius:8px;background:#11181d;color:var(--muted)}
-nav button{padding:6px 10px}
+nav button{padding:6px 8px;white-space:nowrap}
 nav [aria-pressed=true]{color:#fff;background:#2b3841;box-shadow:0 1px 3px #0005}
 .stage{position:relative;aspect-ratio:8/5;margin:0;overflow:hidden;border-radius:7px;background:#070b0e}
 img,video,.split{position:absolute;inset:0;width:100%;height:100%;user-select:none;-webkit-user-drag:none}
@@ -30,10 +30,17 @@ img,video,.split{position:absolute;inset:0;width:100%;height:100%;user-select:no
 #off{clip-path:inset(0 calc(100% - var(--cut)) 0 0)}
 .line{position:absolute;left:var(--cut);width:2px;top:0;bottom:0;transform:translateX(-50%);background:#fdf7e9;box-shadow:0 0 5px #0008}
 .line svg{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:34px;height:34px;background:#0b141bea;border:2px solid #fff9e9;border-radius:50%;stroke:#fff;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;fill:none}
-.badge,.materials span{background:#081116da;color:#fff;box-shadow:0 0 0 1px #ffffff30;font-size:14px;padding:5px 11px;border-radius:5px}
+.badge,.captions span{background:#081116da;color:#fff;box-shadow:0 0 0 1px #ffffff30;font-size:14px;padding:5px 11px;border-radius:5px}
 .badge{position:absolute;top:14px;left:14px}
 .badge.on{left:auto;right:14px;color:var(--gold)}
-.materials{position:absolute;top:6%;width:100%;display:grid;grid-template-columns:repeat(4,1fr);justify-items:center}
+.captions{position:absolute;top:6%;width:100%;display:grid;grid-template-columns:repeat(4,1fr);justify-items:center}
+#dive .captions{left:4%;width:92%;grid-template-columns:repeat(3,1fr)}
+#dive .captions span:last-child{color:#ff9191}
+.selector{position:absolute;display:flex;align-items:center;gap:5px;bottom:6%;left:50%;transform:translateX(-50%);padding:5px 6px;background:#081116ea;border-radius:6px;white-space:nowrap}
+.selector span{font-size:14px;margin:0 5px 0 7px}
+.selector button{padding:4px 12px}
+.selector [aria-pressed=true]{background:#3f3b32;color:var(--gold)}
+@media(max-width:480px){.selector button{padding:4px 7px;font-size:12px}.selector span{font-size:12px}}
 footer{min-height:34px;gap:16px;justify-content:center;margin-top:11px;color:var(--muted);font-size:13px}
 footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color:#e5edf1}
 #shore{position:absolute;inset:0;display:grid;grid-template-columns:1fr 1fr;gap:4px}
@@ -48,22 +55,27 @@ footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color
 @media(max-width:900px){
  main{width:95%;padding:12px 0}
  header{flex-direction:column;align-items:start;gap:14px;margin-bottom:10px}
- nav{width:100%}
- nav button{flex:1;padding:9px 0;font-size:13px}
+ nav{width:100%;display:grid;grid-template-columns:4fr 3fr 5fr 4fr 4fr 4fr 3fr}
+ nav button{padding:9px 0;font-size:13px}
  h1{font-size:17px}
- .badge,.materials span{padding:3px 7px;font-size:12px}
+ .badge,.captions span{padding:3px 7px;font-size:12px}
  .badge{top:8px;left:8px}
  .badge.on{right:8px}
  .line svg{width:28px;height:28px}
  footer{gap:8px;margin-top:8px;font-size:12px}
  footer button{padding:6px 8px;font-size:12px}
 }
+@media(max-width:560px) and (orientation:portrait){
+ nav{grid-template-columns:repeat(12,1fr)}
+ nav button{grid-column:span 3}
+ nav button:nth-child(n+5){grid-column:span 4}
+}
 @media(max-height:500px) and (orientation:landscape){
  main{padding:6px 0;width:min(96%,max(435px,calc(160dvh - 160px)))}
  header{margin-bottom:5px}
  .brand{display:none}
- nav{width:100%}
- nav button{flex:1;padding:5px 0}
+ nav{display:grid;width:100%;grid-template-columns:4fr 3fr 5fr 4fr 4fr 4fr 3fr}
+ nav button{padding:5px 0;font-size:12px}
  footer{margin-top:5px}
 }
 </style>
@@ -75,26 +87,43 @@ footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color
     <nav aria-label="查看效果">
       <button aria-pressed="true">水面倒影</button>
       <button aria-pressed="false">侧影</button>
-      <button aria-pressed="false">地面材质</button>
+      <button aria-pressed="false">材质与影长</button>
       <button aria-pressed="false">动态实录</button>
       <button aria-pressed="false">岸线渐变</button>
+      <button aria-pressed="false">冰面反射</button>
+      <button aria-pressed="false">潜航</button>
     </nav>
   </header>
   <figure class="stage">
     <div class="split" role="slider" tabindex="0" aria-label="分隔线位置" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
-      <img alt="光影开启" src="chorda-light.png">
+      <img alt="倒影开启" id="on" src="chorda-light.png">
       <img alt="倒影关闭" id="off" src="chorda-dry.png">
       <span class="badge" id="left">倒影关</span>
       <span class="badge on" id="right">倒影开</span>
       <span class="line"><svg aria-hidden="true" viewBox="0 0 28 28"><path d="M10 9 5 14 10 19M18 9 23 14 18 19"/></svg></span>
     </div>
     <img alt="四种地面材质上的侧影" id="ground" src="materials.png" hidden>
-    <div class="materials" hidden><span>草地</span><span>沙地</span><span>石地</span><span>金属</span></div>
+    <div class="captions materials" hidden><span>草地</span><span>沙地</span><span>石地</span><span>金属</span></div>
+    <div id="length" class="selector" role="group" aria-label="同一帧的基础影长" hidden>
+      <span>基础影长</span>
+      <button aria-pressed="false" data-image="shadow-short">50%</button>
+      <button aria-pressed="true" data-image="materials">100%</button>
+      <button aria-pressed="false" data-image="shadow-long">150%</button>
+    </div>
     <section id="shore" aria-label="同一场景的岸线处理" hidden>
       <div><img src="chorda-before.png" alt="调整前的飞机投影"><span class="badge">调整前</span></div>
       <div><img src="chorda-after.png" alt="飞机投影从黑色过渡到描边色"><span class="badge on">描边色渐变</span></div>
       <div class="wall"><img src="chorda-before.png" alt="调整前的岸墙投影"><span class="badge">调整前</span></div>
       <div class="wall"><img src="chorda-after.png" alt="岸墙投影从黑色过渡到边缘色"><span class="badge on">边缘色渐变</span></div>
+    </section>
+    <section id="dive" aria-label="黑藻潜航" hidden>
+      <img id="hulls" src="underwater.png" alt="黑藻潜航。左侧为己方，中间为潜伏的敌艇，右侧敌艇被声呐探测，艇身显示红色轮廓。">
+      <div class="captions"><span>己方</span><span>敌方潜伏</span><span>声呐显形</span></div>
+      <div id="phase" class="selector" role="group" aria-label="水面折射">
+        <button aria-pressed="true" data-image="underwater">原版水面</button>
+        <button aria-pressed="false" data-image="underwater-still">静水</button>
+        <button aria-pressed="false" data-image="underwater-wave">水波经过</button>
+      </div>
     </section>
     <video controls muted playsinline loop preload="none" src="chorda-ac.mp4" aria-label="克罗多光影实录" hidden></video>
   </figure>
@@ -108,7 +137,8 @@ footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color
 <script>
 const split = document.querySelector(".split"), movie = document.querySelector("video");
 const buttons = document.querySelectorAll("nav button");
-const off = document.getElementById("off"), left = document.getElementById("left"), right = document.getElementById("right");
+const on = document.getElementById("on"), off = document.getElementById("off");
+const left = document.getElementById("left"), right = document.getElementById("right");
 let cut = 50;
 function slide(value) {
   cut = Math.max(0, Math.min(100, value));
@@ -136,23 +166,40 @@ split.onkeydown = event => {
 document.querySelectorAll("footer button").forEach(b => b.onclick = () => slide(+b.dataset.value));
 buttons.forEach((button,i) => button.onclick = () => {
   buttons.forEach(b => b.setAttribute("aria-pressed", String(b===button)));
-  split.hidden = i > 1;
-  document.querySelector("#ground").hidden = document.querySelector(".materials").hidden = i !== 2;
-  document.querySelector("footer").hidden = i > 1;
+  document.querySelector("h1").textContent = i === 5 ? "原版 · 光影对照" : i === 6 ? "黑藻 · 潜航" : "克罗多 · 光影对照";
+  split.hidden = document.querySelector("footer").hidden = i > 1 && i !== 5;
+  document.querySelector("#length").hidden = document.querySelector("#ground").hidden = document.querySelector(".materials").hidden = i !== 2;
   document.querySelector("#shore").hidden = i !== 4;
+  document.querySelector("#dive").hidden = i !== 6;
   movie.hidden = i !== 3;
   if (i === 3) movie.play().catch(()=>{});
   else movie.pause();
-  if (i < 2) {
-    const name = i ? "侧影" : "倒影";
-    off.src = "" + (i ? "chorda-stock.png" : "chorda-dry.png");
+  if (!split.hidden) {
+    const name = i === 5 ? "反射" : i === 1 ? "侧影" : "倒影";
+    on.src = i === 5 ? "ice-on.png" : "chorda-light.png";
+    off.src = i === 5 ? "ice-off.png" : i === 1 ? "chorda-stock.png" : "chorda-dry.png";
+    on.alt = name+"开启";
     off.alt = name+"关闭";
     left.textContent = name+"关";
     right.textContent = name+"开";
     slide(50);
   }
 });
-if (location.hash === "#shore") buttons[4].click();
+function imageSelector(group, target) {
+  const options = document.querySelectorAll(group+" button");
+  options.forEach(button => button.onclick = () => {
+    options.forEach(b => b.setAttribute("aria-pressed", String(b===button)));
+    document.querySelector(target).src = button.dataset.image+".png";
+  });
+}
+imageSelector("#length", "#ground");
+imageSelector("#phase", "#hulls");
+function openSection() {
+  const index = ["#water", "#shadow", "#length", "#video", "#shore", "#ice", "#dive"].indexOf(location.hash);
+  if (index >= 0) buttons[index].click();
+}
+window.addEventListener("hashchange", openSection);
+openSection();
 </script>
 </body>
 </html>

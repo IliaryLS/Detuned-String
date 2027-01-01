@@ -5,6 +5,8 @@ uniform sampler2D u_texture;
 uniform vec4 u_region;
 uniform vec2 u_tile;
 varying float v_soft;
+varying vec4 v_outer;
+varying float v_corner;
 varying vec4 v_near;
 varying vec4 v_far;
 varying vec2 v_cell;
@@ -35,7 +37,15 @@ float visibilityLoss(){
     result = max(result, box(p + s + x, s, b.r));
     result = max(result, box(p + y + y, s, b.g));
     result = max(result, box(p + s + y, s, b.b));
-    return max(result, box(p + s + s, s, b.a));
+    result = max(result, box(p + s + s, s, b.a));
+    if(v_corner > 0.0 || any(greaterThan(v_outer, vec4(0.0)))){
+        result = max(result, box(p + s + 2.0*x, s, v_outer.r));
+        result = max(result, box(p + 2.0*s + x, s, v_outer.g));
+        result = max(result, box(p + s + 2.0*y, s, v_outer.b));
+        result = max(result, box(p + 2.0*s + y, s, v_outer.a));
+        result = max(result, box(p + 3.0*s, s, v_corner));
+    }
+    return result;
 }
 
 float mask(vec2 uv){

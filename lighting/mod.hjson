@@ -1,0 +1,9 @@
+name: "detuned-string-lighting"
+displayName: "[#8abcd1]失准[][#ffb6c1]弦[] · 光影"
+author: "IliaryLS"
+description: "显示侧向阴影、水面与冰面倒影、航迹和沉没效果。"
+version: "${modVersion}"
+minGameVersion: 160
+main: "detunedstring.lighting.LightingMod"
+java: true
+hidden: true

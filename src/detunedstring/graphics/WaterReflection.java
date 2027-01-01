@@ -13,7 +13,7 @@ import arc.math.geom.Rect;
 import arc.struct.FloatSeq;
 import arc.struct.Seq;
 import arc.util.Time;
-import detunedstring.world.water.WaterSurface;
+import mindustry.content.Blocks;
 import mindustry.core.World;
 import mindustry.game.Team;
 import mindustry.gen.Unit;
@@ -27,25 +27,28 @@ import mindustry.world.draw.DrawTurret;
 
 import static mindustry.Vars.*;
 
-/** Stretch just the wet edge of a sprite. Both types of receiver use the same world-space wave. */
+/** Water follows local waves. Ice uses an undistorted image and keeps its own cast shadow. */
 final class WaterReflection extends Shader {
     private static final Blending unshadow = new Blending(Gl.dstColor, Gl.one, Gl.zero, Gl.one);
-    private static final int bank = 0, lift = 1, silhouette = 2;
+    private static final int bank = 0, lift = 1, silhouette = 2, mirror = 3;
+    private boolean water, ice;
     private final Seq<ShadowLayer> layers = new Seq<>();
     private final Seq<WaterRipple> waves = new Seq<>();
     private final FloatSeq gains = new FloatSeq();
     private final TextureRegion stencil;
     private TextureRegion sprite;
-    private float landAlpha;
+    private Color iceOutline = Pal.darkerMetal;
     private int pass;
     private final WaterProjection surface;
+    private final WaterWaves field;
     private final Rect bounds = new Rect();
     private final float[] quad = new float[24];
     private Team viewer;
-    private boolean sideShadows;
 
-    WaterReflection(WaterProjection surface) {
-        super(tree.get("shaders/detuned-string-reflection.vert"), tree.get("shaders/detuned-string-reflection.frag"));
+    WaterReflection(WaterProjection surface, WaterWaves field) {
+        super(tree.get("shaders/detuned-string-reflection.vert").readString(),
+            tree.get("shaders/detuned-string-reflection.frag").readString().replace("// WAVE_FIELD", WaterWaves.common()));
+        this.field = field;
         this.surface = surface;
         // Generated floor edges use the same alpha stencil regardless of their colour.
         stencil = Core.atlas.find("edge-stencil", "stone-edge");
@@ -90,8 +93,9 @@ final class WaterReflection extends Shader {
         target.members.add(u);
     }
 
-    void schedule(Team team, boolean sideShadows) {
-        this.sideShadows = sideShadows;
+    void schedule(Team team, boolean water, boolean ice) {
+        this.water = water;
+        this.ice = ice;
         clear();
         viewer = team;
         float z = Draw.z();
@@ -100,19 +104,18 @@ final class WaterReflection extends Shader {
     }
 
     @Override public void apply() {
+        field.uniforms(this);
         setUniformf("u_time", Time.time);
         setUniformf("u_motion", renderer.animateWater ? 1f : 0f);
-        setUniformf("u_slope", Sunlight.sx / Sunlight.sy);
         setUniformi("u_pass", pass);
-        if (pass != lift) {
-            stencil.texture.bind(1);
-            Gl.activeTexture(Gl.texture0);
-            setUniformi("u_stencil", 1);
-            setUniformf("u_edge", stencil.u, stencil.v, (stencil.u2 - stencil.u) / 3f, (stencil.v2 - stencil.v) / 3f);
-            setUniformf("u_tileScale", 1f / tilesize);
-        }
-        if (pass == silhouette && sprite != null) {
-            setUniformf("u_landAlpha", landAlpha);
+        stencil.texture.bind(1);
+        Gl.activeTexture(Gl.texture0);
+        setUniformi("u_stencil", 1);
+        setUniformf("u_edge", stencil.u, stencil.v, (stencil.u2 - stencil.u) / 3f, (stencil.v2 - stencil.v) / 3f);
+        setUniformf("u_tileScale", 1f / tilesize);
+        if (pass == bank) {
+            setUniformf("u_outline", iceOutline.r, iceOutline.g, iceOutline.b);
+        } else if (sprite != null) {
             setUniformf("u_icon", sprite.u, sprite.v, sprite.u2 - sprite.u, sprite.v2 - sprite.v);
             setUniformf("u_invSize", 1f / (sprite.width * sprite.scl()), 1f / (sprite.height * sprite.scl()));
         }
@@ -131,14 +134,23 @@ final class WaterReflection extends Shader {
             Blending original = Draw.getBlend();
             Draw.shader(WaterReflection.this);
             try {
-                pass = lift;
-                Draw.blend(unshadow);
-                for (Unit u : members) project(u);
-                Draw.flush();
-                pass = silhouette;
-                Draw.blend(Blending.normal);
-                for (Unit u : members) project(u);
-                Draw.flush();
+                if (water) {
+                    pass = lift;
+                    Draw.blend(unshadow);
+                    for (Unit u : members) project(u);
+                    Draw.flush();
+                    pass = silhouette;
+                    Draw.blend(Blending.normal);
+                    for (Unit u : members) project(u);
+                    Draw.flush();
+                }
+                if (ice) {
+                    // Ice reflects the image separately from the directional shadow.
+                    pass = mirror;
+                    Draw.blend(Blending.normal);
+                    for (Unit u : members) project(u);
+                    Draw.flush();
+                }
             } finally {
                 Draw.shader();
                 sprite = null;
@@ -157,25 +169,17 @@ final class WaterReflection extends Shader {
         float alpha = stock ? u.shadowAlpha : 1f;
         if (alpha <= 0f) return;
         float elevation = Mathf.clamp(u.elevation, type.shadowElevation, 1f) * type.shadowElevationScl * (1f - u.drownTime);
-        if (pass == silhouette && !u.isFlying()) {
-            elevation = Math.max(elevation, sideShadows ? Sunlight.reach(u) : 0.11f * (1f - u.drownTime));
-        }
-        float x = u.x + UnitType.shadowTX * elevation, y = u.y + UnitType.shadowTY * elevation;
+        // Only the stock shadow follows the light. Both surfaces share the same
+        // vertical offset, even across a water/ice boundary. A ship sits
+        // lower in the surface than an airborne unit of the same size.
+        boolean frozen = pass == mirror, undo = pass == lift;
+        float drop = ((type.naval ? 0.32f : 0.47f) * u.hitSize + 9f * u.elevation) * (1f - u.drownTime);
+        float x = undo ? u.x + UnitType.shadowTX * elevation : u.x;
+        float y = undo ? u.y + UnitType.shadowTY * elevation : u.y - drop;
         TextureRegion r = type.shadowRegion;
         float w = r.width * r.scl(), h = r.height * r.scl();
         if (w <= 0f || h <= 0f) return;
-        if (pass == lift) {
-            // Recover the original water before bending the replacement silhouette.
-            Draw.color(Color.white, Pal.shadow.a * alpha);
-            surface.draw(r, x, y, w, h, u.rotation - 90f);
-            return;
-        }
-
-        // Use the full shadow mask, including weapons. Colour is per unit even
-        // when several types share a region. Leave two world units for refraction.
         Color outline = type.outlineColor;
-        float tint = Color.toFloatBits(outline.r, outline.g, outline.b, alpha);
-        float shade = stock ? Pal.shadow.a : sideShadows ? 0.28f * (1f - u.drownTime) : 0f;
         float c = Mathf.cosDeg(u.rotation - 90f), s = Mathf.sinDeg(u.rotation - 90f);
         int cos = 127 + Math.round(c * 127f), sin = 127 + Math.round(s * 127f);
         float rx = (Math.abs(c) * w + Math.abs(s) * h) / 2f + 2f;
@@ -183,18 +187,22 @@ final class WaterReflection extends Shader {
         int left = World.toTile(x - rx), right = World.toTile(x + rx);
         int bottom = World.toTile(y - ry), top = World.toTile(y + ry);
         for (int j = bottom; j <= top; j++) for (int i = left; i <= right; i++) {
-            if (!surface.water(i, j)) continue;
-            if (sprite != r || landAlpha != shade) {
+            if (frozen ? !surface.ice(i, j) : !surface.water(i, j)) continue;
+            if (sprite != r) {
                 Draw.flush();
                 sprite = r;
-                landAlpha = shade;
             }
-            int n = density(i, j), shore = shore(i, j);
+            int n = frozen || undo ? 1 : density(i, j), shore = shore(i, j, frozen);
+            float gloss = undo ? Pal.shadow.a : !frozen ? 0.44f :
+                world.tile(i, j).floor() == Blocks.iceSnow ? 0.38f : 0.54f;
             for (int cell = 0; cell < n * n; cell++) {
                 grid(i, j, n, cell, cos, sin, shore);
                 for (int q = 0; q < quad.length; q += 6) {
                     float dx = quad[q] - x, dy = quad[q + 1] - y;
-                    quad[q + 2] = tint;
+                    // The reflecting plane reverses altitude, not map Y. Translate
+                    // the footprint without changing its bearing or aspect ratio.
+                    float fade = undo ? 1f : Mathf.clamp(0.87f + 0.24f * dy / ry);
+                    quad[q + 2] = Color.toFloatBits(outline.r, outline.g, outline.b, gloss * fade * alpha);
                     quad[q + 3] = 0.5f + (dx * c + dy * s) / w;
                     quad[q + 4] = 0.5f + (dx * s - dy * c) / h;
                 }
@@ -205,12 +213,12 @@ final class WaterReflection extends Shader {
 
     // Floor.drawNonLayer blends the eight surrounding land edges onto the water
     // tile. Follow the actual floors, so two different water types never make a seam.
-    private int shore(int x, int y) {
+    private int shore(int x, int y, boolean frozen) {
         int mask = 0;
         for (int i = 0; i < Geometry.d8.length; i++) {
             var offset = Geometry.d8[i];
             Tile t = world.tile(x + offset.x, y + offset.y);
-            if (t != null && !WaterSurface.water(t)) mask |= 1 << i;
+            if (t != null && !(frozen ? SurfaceEffects.ice(t) : SurfaceEffects.water(t))) mask |= 1 << i;
         }
         return mask;
     }
@@ -292,19 +300,25 @@ final class WaterReflection extends Shader {
         int spanU = Math.min(255, Math.round(du * 4080)), spanV = Math.min(255, Math.round(dv * 4080));
         // Each fragment traces back to exactly one half-open edge. Adjacent walls share the
         // same displaced boundary, even when the two faces belong to different sprites.
-        int range = height <= 100 ? 1 : 2;
-        for (int i = west ? 1 : 0; i <= range; i++) for (int j = west ? 0 : 1; j <= range; j++) {
+        // The near-vertical image can cross one column and at most two rows.
+        int rows = height * 1.54f > 125f ? 2 : 1;
+        for (int i = west ? 1 : 0; i <= 1; i++) for (int j = west ? 0 : 1; j <= rows; j++) {
             int x = tile.x - i, y = tile.y - j;
-            if (!surface.water(x, y)) continue;
-            if (i == 2 && !open(x + 1, y) && !open(x + 1, y + 1)) continue;
+            boolean frozen = ice && surface.ice(x, y);
+            if (!frozen && !(water && surface.water(x, y))) continue;
             if (j == 2 && !open(x, y + 1) && !open(x + 1, y + 1)) continue;
-            int n = density(x, y), shore = shore(x, y);
+            if (frozen && !iceOutline.equals(block.outlineColor)) {
+                Draw.flush();
+                iceOutline = block.outlineColor;
+            }
+            int n = frozen ? 1 : density(x, y), shore = shore(x, y, frozen);
+            int finish = !frozen ? 0 : world.tile(x, y).floor() == Blocks.iceSnow ? 16 : 8;
             for (int cell = 0; cell < n * n; cell++) {
                 grid(x, y, n, cell, spanU, spanV, shore);
                 for (int q = 0; q < quad.length; q += 6) {
                     int a = Math.round((quad[q] / tilesize - tile.x + 2.5f) * WaterRipple.density);
                     int b = Math.round((quad[q + 1] / tilesize - tile.y + 2.5f) * WaterRipple.density);
-                    quad[q + 2] = Color.toFloatBits(a, b, rot + (west ? 4 : 0), height);
+                    quad[q + 2] = Color.toFloatBits(a, b, finish + rot + (west ? 4 : 0), height);
                     quad[q + 3] = r.u + ox * du;
                     quad[q + 4] = r.v2 - oy * dv;
                 }

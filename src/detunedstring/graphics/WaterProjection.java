@@ -5,7 +5,6 @@ import arc.graphics.Color;
 import arc.graphics.g2d.Draw;
 import arc.graphics.g2d.TextureRegion;
 import arc.math.Mathf;
-import detunedstring.world.water.WaterSurface;
 import mindustry.content.Blocks;
 import mindustry.core.World;
 import mindustry.game.Team;
@@ -18,6 +17,7 @@ import static mindustry.Vars.*;
 final class WaterProjection {
     private final float[] corners = new float[16], a = new float[32], b = new float[32], quad = new float[24];
     private Team viewer;
+    private boolean wakePass;
 
     static Color color(Tile tile) {
         Color base = tile.getFloorColor();
@@ -41,9 +41,26 @@ final class WaterProjection {
         return !state.rules.fog || fogControl.isVisible(viewer, x, y);
     }
 
+    void wakes(boolean enabled) {
+        wakePass = enabled;
+    }
+
+    boolean liquid(int x, int y) {
+        var t = world.tile(x, y);
+        return t != null && t.floor().isLiquid && t.block() == Blocks.air &&
+            (!state.rules.fog || fogControl.isVisibleTile(viewer, x, y));
+    }
+
     boolean water(int x, int y) {
+        if (wakePass) return liquid(x, y);
         var tile = world.tile(x, y);
-        return WaterSurface.water(tile) && tile.block() == Blocks.air &&
+        return SurfaceEffects.water(tile) && tile.block() == Blocks.air &&
+            (!state.rules.fog || fogControl.isVisibleTile(viewer, x, y));
+    }
+
+    boolean ice(int x, int y) {
+        var tile = world.tile(x, y);
+        return SurfaceEffects.ice(tile) && tile.block() == Blocks.air &&
             (!state.rules.fog || fogControl.isVisibleTile(viewer, x, y));
     }
 

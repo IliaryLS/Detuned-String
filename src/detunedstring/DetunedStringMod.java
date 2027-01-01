@@ -17,6 +17,7 @@ import detunedstring.entities.bullet.DetunedExplosionBulletType;
 import detunedstring.entities.bullet.DetunedSpawnBulletType;
 import detunedstring.entities.units.DetunedMcvUnit;
 import detunedstring.graphics.InterplanetaryWarpFx;
+import detunedstring.graphics.SubmergedHull;
 import detunedstring.graphics.WaterRenderer;
 import detunedstring.input.McvDeployPlacement;
 import detunedstring.type.DetunedMcvUnitType;
@@ -61,7 +62,10 @@ public class DetunedStringMod extends Mod {
             DetunedTechTree.attach();
         });
         Events.on(EventType.ClientLoadEvent.class, e -> {
-            if (!Vars.headless) RadarStats.install();
+            if (!Vars.headless) {
+                RadarStats.install();
+                SubmergedHull.load();
+            }
         });
         EntangleNetwork.registerEvents();
         McvSystem.registerEvents();
@@ -69,7 +73,8 @@ public class DetunedStringMod extends Mod {
         CampaignStorySystem.registerEvents();
         InterplanetaryWarpFx.registerEvents();
         WaterSurface.registerEvents();
-        if (!Vars.headless) new WaterRenderer();
+        if (!Vars.headless) new WaterRenderer(DiveAbility::submerged,
+            (u, viewer) -> u.type instanceof StealthAircraftType air && air.concealed(u, viewer));
         OverheatSystem.registerEvents();
         McvDeployPlacement.registerEvents();
         BuildingCommandSystem.registerEvents();

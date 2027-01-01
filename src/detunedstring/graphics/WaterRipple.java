@@ -61,17 +61,20 @@ final class WaterRipple {
         return i < 0 || i >= stride - 2 || j < 0 || j >= stride - 2 ? 0f : current[(j + 1) * stride + i + 1];
     }
 
-    // Fixed one-tick steps. Courant number 0.6, below the 2D stability limit.
+    // Fixed one-tick steps. Courant number at most 0.645, below the 2D stability limit.
     // Only cardinal neighbours exchange displacement. Dry cells stay pinned.
     void step() {
         for (int y = 0; y < width; y++) for (int x = 0; x < width; x++) {
             boolean water = wet(x, y);
+            float viscosity = water ? Mathf.clamp(world.tile(tx + x, ty + y).floor().liquidDrop.viscosity) : 0.5f;
+            float speed = 0.645f - 0.09f * viscosity - 0.13f * Math.max(0f, viscosity - 0.5f);
+            float retention = 0.988f - 0.10f * viscosity * viscosity;
             int row = (y * density + 1) * stride + x * density + 1;
             for (int j = 0; j < density; j++, row += stride) {
                 for (int i = row; i < row + density; i++) {
                     float h = current[i];
                     float laplace = current[i - 1] + current[i + 1] + current[i - stride] + current[i + stride] - 4f * h;
-                    previous[i] = water ? h + 0.963f * (h - previous[i]) + 0.36f * laplace : 0f;
+                    previous[i] = water ? h + retention * (h - previous[i]) + speed * speed * laplace : 0f;
                 }
             }
         }

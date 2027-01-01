@@ -8,7 +8,7 @@ import detunedstring.type.StealthAircraftType.Airframe;
 import detunedstring.type.SubmarineUnitType;
 import detunedstring.type.SubmarineUnitType.Submarine;
 import mindustry.ai.types.CommandAI;
-import mindustry.content.Liquids;
+import detunedstring.graphics.SurfaceEffects;
 import mindustry.game.EventType;
 import mindustry.gen.Groups;
 import mindustry.gen.Payloadc;
@@ -34,7 +34,7 @@ public final class WaterSurface {
     private WaterSurface() {}
 
     public static boolean water(Tile tile) {
-        return tile != null && tile.floor().isLiquid && tile.floor().liquidDrop == Liquids.water;
+        return SurfaceEffects.water(tile);
     }
 
     public static boolean deep(Tile tile) {
@@ -43,8 +43,7 @@ public final class WaterSurface {
 
     // Destruction, not the initial lethal hit, supplies the landing tile of a falling aircraft.
     public static boolean impact(Unit unit) {
-        return (unit.type.naval || unit.type.flying) && !unit.isMissile()
-            && (unit.type.drawBody || unit.type.drawCell) && water(unit.tileOn());
+        return SurfaceEffects.impact(unit);
     }
 
     public static void registerEvents() {

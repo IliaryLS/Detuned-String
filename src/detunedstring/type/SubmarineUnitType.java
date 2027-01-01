@@ -6,8 +6,8 @@ import arc.graphics.g2d.Draw;
 import arc.graphics.g2d.Lines;
 import arc.math.Mathf;
 import arc.scene.ui.layout.Table;
-import arc.util.Time;
 import detunedstring.entities.abilities.DiveAbility;
+import detunedstring.graphics.SubmergedHull;
 import detunedstring.world.water.WaterSurface;
 import mindustry.Vars;
 import mindustry.ai.UnitStance;
@@ -58,7 +58,7 @@ public class SubmarineUnitType extends UnitType {
         table.row();
         table.add(new Bar(() -> Core.bundle.get("ui.detuned-string-" +
             (!DiveAbility.submerged(unit) ? "surfaced" : DiveAbility.detected(unit) ? "detected" : "submerged")),
-            () -> DiveAbility.detected(unit) ? Color.orange : Color.sky, () -> 1f)).growX().height(18f);
+            () -> DiveAbility.detected(unit) ? Color.scarlet : Color.sky, () -> 1f)).growX().height(18f);
     }
 
     @Override
@@ -69,35 +69,18 @@ public class SubmarineUnitType extends UnitType {
         }
         Team viewer = Vars.player.team();
         if (viewer != unit.team && Vars.state.rules.fog && !Vars.fogControl.isVisible(viewer, unit.x, unit.y)) return;
-        boolean covert = DiveAbility.hidden(unit, viewer);
-        float z = Draw.z();
-        Draw.z(Layer.debris - 0.3f);
-        Draw.mixcol(unit.floorOn().mapColor, covert ? 0.76f : 0.48f);
-        Draw.color(Color.white, covert ? 0.20f : 0.72f);
-        if (covert) {
-            // Slightly separated silhouettes diffuse the edge without a render target.
-            float offset = 0.38f + Mathf.sin(Time.time, 12f, 0.18f);
-            Draw.rect(fullIcon, unit.x - offset, unit.y, unit.rotation - 90f);
-            Draw.rect(fullIcon, unit.x + offset, unit.y, unit.rotation - 90f);
-        } else {
-            Draw.rect(fullIcon, unit.x, unit.y, unit.rotation - 90f);
-        }
-        Draw.mixcol();
-        if (!covert) {
+        SubmergedHull.queue(unit);
+        if (unit.team == viewer && !DiveAbility.detected(unit)) {
+            float z = Draw.z(), stroke = Lines.getStroke();
             Draw.z(Layer.groundUnit + 0.1f);
-            boolean revealed = DiveAbility.detected(unit);
-            Draw.color(revealed ? Color.orange : unit.team.color);
+            Draw.color(unit.team.color);
             Lines.stroke(0.7f);
             float y = unit.y + hitSize * 0.65f + 2f;
-            if (revealed) {
-                Lines.poly(unit.x, y, 4, 2.4f);
-                Lines.circle(unit.x, unit.y, hitSize * 0.72f);
-            } else {
-                for (int s : Mathf.signs) Lines.line(unit.x, y - 1f, unit.x + s * 2f, y + 0.65f);
-            }
+            for (int s : Mathf.signs) Lines.line(unit.x, y - 1f, unit.x + s * 2f, y + 0.65f);
+            Lines.stroke(stroke);
+            Draw.reset();
+            Draw.z(z);
         }
-        Draw.reset();
-        Draw.z(z);
     }
 
     /** Same save/sync layout as UnitWaterMove. The ability carries the state. */

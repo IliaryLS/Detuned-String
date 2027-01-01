@@ -2,6 +2,8 @@ package detunedstring.graphics;
 
 import arc.Core;
 import arc.Events;
+import arc.func.Boolf;
+import arc.func.Boolf2;
 import arc.graphics.Color;
 import arc.graphics.g2d.Draw;
 import arc.graphics.g2d.Lines;
@@ -13,9 +15,6 @@ import arc.struct.IntMap;
 import arc.struct.Seq;
 import arc.util.Log;
 import arc.util.Time;
-import detunedstring.entities.abilities.DiveAbility;
-import detunedstring.type.StealthAircraftType;
-import detunedstring.world.water.WaterSurface;
 import mindustry.content.Fx;
 import mindustry.game.EventType;
 import mindustry.game.Team;
@@ -26,41 +25,59 @@ import mindustry.graphics.Layer;
 
 import static mindustry.Vars.*;
 
-/** Client-only water pass. No simulation entities, effect IDs or private render targets. */
+/** Client-only water pass. Only temporary wave heights and silhouettes, no simulation entities or effect IDs. */
 public final class WaterRenderer {
     private static final String setting = "detuned-string-reflections";
+    private static final String iceSetting = "detuned-string-ice-reflections";
+    private final Boolf<Unit> submerged;
+    private final Boolf2<Unit, Team> concealed;
     private final Color tint = new Color();
     private Shader wake;
     private final Sunlight sunlight = new Sunlight();
     private WaterReflection reflection;
     private final Rect view = new Rect();
     private final WaterProjection surface = new WaterProjection();
+    private final WaterWaves waves = new WaterWaves(surface);
     private final Seq<Pulse> pulses = new Seq<>();
     private final IntMap<Track> tracks = new IntMap<>();
     private final Seq<WaterImpact> wrecks = new Seq<>();
     private Team viewer;
-    private boolean reflect;
+    private boolean reflect, ice;
     private float now;
     private int pass;
 
     public WaterRenderer() {
+        this(u -> false, (u, viewer) -> false);
+    }
+
+    public WaterRenderer(Boolf<Unit> submerged, Boolf2<Unit, Team> concealed) {
+        this.submerged = submerged;
+        this.concealed = concealed;
         Events.on(EventType.ClientLoadEvent.class, e -> {
             try {
-                wake = new Shader(tree.get("shaders/detuned-string-water.vert"), tree.get("shaders/detuned-string-water.frag"));
+                wake = new Shader(tree.get("shaders/detuned-string-water.vert"), tree.get("shaders/detuned-string-water.frag")) {
+                    @Override public void apply() {
+                        setUniformi("u_mode", waves.mode);
+                    }
+                };
+                waves.load(wake, this::drawWakes);
                 Log.info("[detuned-string] Ship wake shader ready.");
             } catch (RuntimeException ex) {
                 Log.warn("[detuned-string] Using simple wakes: @", ex.getMessage());
             }
             sunlight.load();
             try {
-                reflection = new WaterReflection(surface);
+                reflection = new WaterReflection(surface, waves);
             } catch (RuntimeException ex) {
                 Log.warn("[detuned-string] Reflections unavailable: @", ex.getMessage());
             }
             ui.settings.addCategory(Core.bundle.get("ui.detuned-string-lighting"), Icon.image,
                 table -> {
                     table.checkPref(setting, true);
+                    table.checkPref(iceSetting, true);
                     table.checkPref(Sunlight.setting, true);
+                    table.sliderPref(Sunlight.lengthSetting, 100, 50, 150, 5, value -> value + "%");
+                    table.checkPref(Sunlight.solarSetting, false);
                 });
         });
         Events.on(EventType.UnitDestroyEvent.class, e -> impact(e.unit));
@@ -69,6 +86,7 @@ public final class WaterRenderer {
         Events.on(EventType.DisposeEvent.class, e -> {
             clear();
             sunlight.dispose();
+            waves.dispose();
             if (reflection != null) reflection.dispose();
             if (wake != null) wake.dispose();
         });
@@ -78,6 +96,7 @@ public final class WaterRenderer {
 
     private void clear() {
         sunlight.clear();
+        waves.clear();
         if (reflection != null) reflection.clear();
         tracks.clear();
         wrecks.clear();
@@ -87,7 +106,7 @@ public final class WaterRenderer {
     }
 
     private void impact(Unit u) {
-        if (player == null || !WaterSurface.impact(u) || (!DiveAbility.submerged(u) && u.inFogTo(player.team()))
+        if (player == null || !SurfaceEffects.impact(u) || (!submerged.get(u) && u.inFogTo(player.team()))
             || !Core.camera.bounds(view).grow(u.hitSize * 3f).contains(u.x, u.y)) return;
         if (state.rules.fog && !fogControl.isVisible(player.team(), u.x, u.y)) return;
         Track tail = tracks.get(u.id);
@@ -106,11 +125,12 @@ public final class WaterRenderer {
     private void pulse(WaterImpact wreck, float strength) {
         if (!Fx.ripple.shouldCreate()) return;
         float x = wreck.sinkX(now), y = wreck.sinkY(now);
-        if (!WaterSurface.water(world.tileWorld(x, y)) ||
+        if (!SurfaceEffects.water(world.tileWorld(x, y)) ||
             (state.rules.fog && !fogControl.isVisible(player.team(), x, y))) return;
         surface.view(player.team());
         if (pulses.size >= 12) pulses.remove(0);
         pulses.add(new Pulse(x, y, wreck.size, strength));
+        waves.hit(x, y, wreck.size, strength);
     }
 
     private final class Pulse {
@@ -126,9 +146,10 @@ public final class WaterRenderer {
             ripple.disturb(x, y, strength);
         }
 
-        boolean draw() {
+        boolean draw(boolean gpu) {
             float age = now - start;
             if (age >= life || !Fx.ripple.shouldCreate() || !view.contains(x, y) || !surface.visible(x, y)) return false;
+            if (gpu) return true;
             while (steps + 1 <= age) {
                 ripple.step();
                 steps++;
@@ -148,24 +169,29 @@ public final class WaterRenderer {
         surface.view(viewer);
         Core.camera.bounds(view).grow(96f);
         reflect = reflection != null && Core.settings.getBool(setting, true);
+        ice = reflection != null && Core.settings.getBool(iceSetting, true);
         float z = Draw.z(), stroke = Lines.getStroke();
         Draw.z(Layer.debris - 1.2f);
         sunlight.schedule(viewer, reflect ? reflection::replaces : null);
-        if (reflect) reflection.schedule(viewer, sunlight.enabled());
+        if (reflect || ice) reflection.schedule(viewer, reflect, ice);
         Groups.unit.intersect(view.x, view.y, view.width, view.height, this::unit);
         Draw.z(Layer.debris + 0.2f);
+        boolean sailing = false;
         var it = tracks.entries();
         while (it.hasNext()) {
             var t = it.next().value;
             if (t.lost >= 0f) {
                 if (now - t.lost > 66f || !view.contains(t.bowX, t.bowY) || !surface.visible(t.bowX, t.bowY)) it.remove();
+                else if (t.samples > 0 && t.moving >= 0.035f) sailing = true;
                 continue;
             }
             if (t.seen != pass || t.unit != Groups.unit.getByID(t.unit.id)) it.remove();
             else if (t.dived || wake == null) t.draw();
-            else t.breakFoam();
+            else {
+                t.breakFoam();
+                if (t.samples > 0 && t.moving >= 0.035f) sailing = true;
+            }
         }
-        if (wake != null && tracks.size > 0) Draw.draw(Layer.debris - 0.65f, this::drawWakes);
         Draw.z(Layer.debris - 0.4f);
         for (int i = wrecks.size - 1; i >= 0; i--) {
             WaterImpact w = wrecks.get(i);
@@ -178,9 +204,11 @@ public final class WaterRenderer {
                 if (view.contains(w.x, w.y)) w.draw(surface, now);
             }
         }
+        boolean gpu = waves.schedule(now, sailing);
+        if (!gpu && sailing && wake != null) Draw.draw(Layer.debris - 0.65f, this::drawWakes);
         Draw.z(Layer.debris - 0.54f);
         for (int i = pulses.size - 1; i >= 0; i--) {
-            if (!pulses.get(i).draw()) pulses.remove(i);
+            if (!pulses.get(i).draw(gpu)) pulses.remove(i);
         }
         Lines.stroke(stroke);
         Draw.reset();
@@ -188,6 +216,7 @@ public final class WaterRenderer {
     }
 
     private void drawWakes() {
+        surface.wakes(waves.mode == 1);
         Draw.shader(wake);
         try {
             for (var t : tracks.values()) {
@@ -196,14 +225,15 @@ public final class WaterRenderer {
         } finally {
             Draw.reset();
             Draw.shader();
+            surface.wakes(false);
         }
     }
 
     private void unit(Unit u) {
         if (!u.isValid() || u.isMissile() || !u.type.drawBody || !surface.visible(u.x, u.y)) return;
-        boolean dived = DiveAbility.submerged(u);
+        boolean dived = submerged.get(u);
         if (!dived && u.inFogTo(viewer)) return;
-        if (u.type.naval && WaterSurface.water(u.tileOn())) {
+        if (u.type.naval && (SurfaceEffects.water(u.tileOn()) || waves.available() && waves.supports(u.tileOn()))) {
             Track track = tracks.get(u.id);
             if (track == null || track.lost >= 0f || track.unit != u || track.dived != dived) {
                 tracks.put(u.id, track = new Track(u, dived));
@@ -213,10 +243,9 @@ public final class WaterRenderer {
             if (!u.type.emitWalkSound && u.floorOn().walkEffect == Fx.ripple && !state.isPaused()) u.splashTimer = 0f;
             track.sample();
         }
-        if (dived || u.inFogTo(viewer)
-            || (u.type instanceof StealthAircraftType air && air.concealed(u, viewer))) return;
+        if (dived || u.inFogTo(viewer) || concealed.get(u, viewer)) return;
         sunlight.unit(u);
-        if (reflect) reflection.add(u);
+        if (reflect || ice) reflection.add(u);
     }
 
     /** Sample in world space. Old samples stay behind when a ship turns or stops. */

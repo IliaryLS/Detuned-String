@@ -1,6 +1,7 @@
 package mindustry.net;
 
 import arc.Core;
+import arc.Events;
 import arc.backend.sdl.SdlApplication;
 import arc.backend.sdl.SdlConfig;
 import arc.files.Fi;
@@ -10,6 +11,7 @@ import mindustry.ClientLauncher;
 import mindustry.ai.UnitStance;
 import mindustry.content.Blocks;
 import mindustry.content.UnitTypes;
+import mindustry.game.EventType;
 import mindustry.game.Rules;
 import mindustry.game.Team;
 import mindustry.gen.Call;
@@ -35,15 +37,16 @@ import static mindustry.Vars.*;
 public class WaterPeer extends ClientLauncher {
     static Fi dir;
     static int port;
-    static boolean host;
-    int frame, stage;
+    static boolean host, lighting;
+    int frame, stage, impacts;
     long changed, deadline;
     UnitStance dive;
     Unit boat, other, skim;
     Team red = Team.crux, gold = Team.sharded;
 
     public static void main(String[] args) throws IOException, InterruptedException {
-        if (args.length == 1) {
+        lighting = args.length > 1 && args[args.length - 1].equals("lighting");
+        if (args.length == 1 || (args.length == 2 && lighting)) {
             pair(Path.of(args[0]));
             return;
         }
@@ -81,11 +84,13 @@ public class WaterPeer extends ClientLauncher {
             for (var role : new String[]{"host", "guest"}) {
                 var dir = batch.resolve(role);
                 Files.createDirectories(dir.resolve("game/mods"));
-                Files.copy(mod, dir.resolve("game/mods/DetunedString.jar"));
-                peers.add(new ProcessBuilder(ProcessHandle.current().info().command().orElseThrow(),
+                if (!lighting) Files.copy(mod, dir.resolve("game/mods/DetunedString.jar"));
+                else if (role.equals("guest")) Files.copy(mod, dir.resolve("game/mods/DetunedStringLighting.jar"));
+                var child = new ProcessBuilder(ProcessHandle.current().info().command().orElseThrow(),
                     "-Xmx1g", "-Dfile.encoding=UTF-8", "-Duser.home=" + dir.resolve("game"), "-cp", System.getProperty("java.class.path"),
-                    WaterPeer.class.getName(), dir.toString(), Integer.toString(port)).directory(dir.toFile())
-                    .redirectErrorStream(true).redirectOutput(dir.resolve("out.log").toFile()).start());
+                    WaterPeer.class.getName(), dir.toString(), Integer.toString(port)).directory(dir.toFile());
+                if (lighting) child.command().add("lighting");
+                peers.add(child.redirectErrorStream(true).redirectOutput(dir.resolve("out.log").toFile()).start());
             }
             for (var peer : peers) {
                 if (!peer.waitFor(90, TimeUnit.SECONDS)) throw new AssertionError("Water test peer timeout");
@@ -140,10 +145,14 @@ public class WaterPeer extends ClientLauncher {
         player.team(gold);
         netServer.assigner = (p, players) -> p == player ? gold : red;
         logic.play();
-        boat = create("cyanonorm", red, 368, 384);
-        other = create("cyanonorm", gold, 416, 384);
-        skim = create("skim", gold, 384, 428);
-        create("cyanonorm", gold, 48, 680);
+        if (lighting) {
+            boat = UnitTypes.risso.spawn(red, 368, 384);
+        } else {
+            boat = create("cyanonorm", red, 368, 384);
+            other = create("cyanonorm", gold, 416, 384);
+            skim = create("skim", gold, 384, 428);
+            create("cyanonorm", gold, 48, 680);
+        }
         net.host(port);
         dir.parent().child("ready-" + port).writeString("ready");
         next("host ready");
@@ -156,6 +165,66 @@ public class WaterPeer extends ClientLauncher {
 
     private void check(boolean ok, String failure) {
         if (!ok) throw new AssertionError("stage " + stage + " " + failure);
+    }
+
+    private void checkLighting() {
+        check(mods.list().size == (host ? 0 : 1) && mods.getModStrings().isEmpty(), "unexpected multiplayer mods");
+        if (!host) {
+            var mod = mods.locateMod("detuned-string-lighting");
+            check(mod != null && mod.meta.hidden && mod.meta.dependencies.isEmpty()
+                && mod.meta.softDependencies.isEmpty() && !mod.hasContentErrors(), "lighting installation");
+        }
+        Events.on(EventType.UnitDestroyEvent.class, e -> {
+            if (e.unit.type == UnitTypes.risso) {
+                check(e.unit == boat && e.unit.team == red && e.unit.floorOn() == Blocks.deepwater, "wrong ship impact");
+                impacts++;
+            }
+        });
+    }
+
+    // Hold fire acknowledges world transfer. Releasing it acknowledges the damage snapshot.
+    // The peers exchange no test data until after the ship has sunk on both clients.
+    private void lightingStep() {
+        float damaged = UnitTypes.risso.health - 37f;
+        var pass = dir.parent().child("pass-" + port);
+        switch (stage) {
+            case 1 -> {
+                if (!host) boat = Groups.unit.find(u -> u.type == UnitTypes.risso && u.team == red);
+                if (boat == null || !boat.isCommandable() || Groups.player.size() != 2) return;
+                check(boat.health == UnitTypes.risso.health && boat.floorOn() == Blocks.deepwater, "initial ship state");
+                if (host) {
+                    if (!boat.command().hasStance(UnitStance.holdFire)) return;
+                    boat.damagePierce(37f);
+                    check(boat.health == damaged, "host damage");
+                    next("vanilla host received hold fire, HP " + boat.health);
+                } else {
+                    Call.setUnitStance(player, new int[]{boat.id}, UnitStance.holdFire, true);
+                    next("lighting client joined vanilla host, sent hold fire");
+                }
+            }
+            case 2 -> {
+                if (host) {
+                    if (boat.command().hasStance(UnitStance.holdFire)) return;
+                    boat.kill();
+                    next("vanilla host received release and sank ship");
+                } else {
+                    if (boat.health != damaged || !boat.command().hasStance(UnitStance.holdFire)) return;
+                    Call.setUnitStance(player, new int[]{boat.id}, UnitStance.holdFire, false);
+                    next("lighting client matched HP " + boat.health + " and released hold fire");
+                }
+            }
+            case 3 -> {
+                if (impacts == 0 || (host && !pass.exists()) || System.currentTimeMillis() - changed < 750) return;
+                check(impacts == 1 && !Groups.unit.contains(u -> u.type == UnitTypes.risso), "ship destruction diverged");
+                if (!host) {
+                    check(net.client() && Groups.player.size() == 2, "client disconnected");
+                    ScreenUtils.saveScreenshot(dir.child("sinking.png"));
+                    pass.writeString("pass");
+                }
+                System.out.println("[PASS] No required mods, matched vanilla commands, damage and one deep-water ship loss");
+                System.exit(0);
+            }
+        }
     }
 
     private void serverStep(long ms) {
@@ -207,6 +276,10 @@ public class WaterPeer extends ClientLauncher {
             next("connecting");
         }
         if (!state.isPlaying() || player.team() != red) return;
+        if (lighting) {
+            lightingStep();
+            return;
+        }
         var sub = content.unit("detuned-string-cyanonorm");
         boat = Groups.unit.find(u -> u.type == sub && u.team == red);
         other = Groups.unit.find(u -> u.type == sub && u.team == gold && u.x > 300);
@@ -257,7 +330,8 @@ public class WaterPeer extends ClientLauncher {
                 Core.settings.put("detach-camera", true);
                 Core.settings.put("fpscap", 60);
                 player.name = Core.settings.getString("name");
-                dive = content.unitStances().find(s -> s.name.equals("detuned-string-dive"));
+                if (lighting) checkLighting();
+                else dive = content.unitStances().find(s -> s.name.equals("detuned-string-dive"));
                 if (host) start();
             }
             check(System.currentTimeMillis() < deadline, "timeout " + state.getState() + " team " + player.team());
@@ -271,7 +345,8 @@ public class WaterPeer extends ClientLauncher {
                     boat.isCommandable() && boat.command().hasStance(dive), boat.abilities[0].data, boat.healthMultiplier,
                     boat.health, other.targetable(red), other.abilities[0].data);
             }
-            if (host) serverStep(System.currentTimeMillis() - changed);
+            if (host && lighting) lightingStep();
+            else if (host) serverStep(System.currentTimeMillis() - changed);
             else guestStep();
         } catch (Throwable t) {
             t.printStackTrace();
