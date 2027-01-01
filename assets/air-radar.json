@@ -1,0 +1,27 @@
+{
+  "aircraft": {
+    "scout": {
+      "strength": 2,
+      "units": ["flare", "avert"]
+    },
+    "interceptor": {
+      "strength": 1.5,
+      "units": [
+        "detuned-string-glint", "detuned-string-equinox",
+        "detuned-string-frontier-equinox", "detuned-string-su-47"
+      ]
+    },
+    "standard": {
+      "strength": 1,
+      "units": []
+    },
+    "bomber": {
+      "strength": 0.5,
+      "units": ["horizon", "detuned-string-skim", "detuned-string-frontier-saiun"]
+    }
+  },
+  "ground": {
+    "radar": 1,
+    "detuned-string-station-radar": 1
+  }
+}

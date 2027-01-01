@@ -7,6 +7,7 @@
   "fogRadius": 32,
   "weapons": [
     {
+      "type": "DetunedSonarWeapon",
       "reload": 250.0,
       "bullet": {
         "type": "ExplosionBulletType",
@@ -37,7 +38,7 @@
       "recoil": 0.0,
       "recoilPow": 0.0,
       "y": 3.0,
-      "shootSound": "detuned-string-sonar"
+      "shootSound": "sonar"
     },
     {
       "bullet": {
@@ -497,15 +498,6 @@
       }
     ]
   },
-  "abilities": [
-    {
-      "type": "SpawnDeathAbility",
-      "unit": "detuned-string-wake-sinking",
-      "amount": 1,
-      "spread": 0,
-      "faceOutwards": false
-    }
-  ],
   "deathShake": 4,
   "deathSound": "unitExplode2"
 }

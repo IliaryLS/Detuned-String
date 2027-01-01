@@ -43,8 +43,6 @@
       "shootY": 4.0,
       "shootCone": 90.0,
       "shootSound": "shootAtrax",
-      "shootStatus": "detuned-string-diving",
-      "shootStatusDuration": 80.0,
       "minWarmup": 0.9,
       "shootWarmupSpeed": 0.08,
       "layerOffset": -0.01
@@ -56,7 +54,7 @@
   "buildSpeed": 0.75,
   "abilities": [
     {
-      "type": "MoveEffectAbility",
+      "type": "DetunedDiveAbility",
       "effect": "colorTrail",
       "y": -8.0,
       "interval": 12.0,
@@ -109,7 +107,8 @@
   "naval": true,
   "canDrown": false,
   "speed": 0.95,
-  "type": "naval",
+  "template": "DetunedSubmarine",
+  "trailLength": 0,
   "targetFlags": [
     "generator"
   ],

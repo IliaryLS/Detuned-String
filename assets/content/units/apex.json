@@ -2179,15 +2179,6 @@
       }
     ]
   },
-  "abilities": [
-    {
-      "type": "SpawnDeathAbility",
-      "unit": "detuned-string-apex-sinking",
-      "amount": 1,
-      "spread": 0,
-      "faceOutwards": false
-    }
-  ],
   "deathShake": 18,
   "deathSound": "explosionTitan"
 }

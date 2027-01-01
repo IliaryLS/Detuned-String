@@ -1,0 +1,589 @@
+package detunedstring;
+
+import arc.Core;
+import arc.Events;
+import arc.backend.sdl.SdlApplication;
+import arc.backend.sdl.SdlConfig;
+import arc.files.Fi;
+import arc.input.KeyCode;
+import arc.math.Mathf;
+import arc.math.geom.Vec2;
+import arc.scene.Element;
+import arc.scene.ui.Button;
+import arc.scene.ui.Image;
+import arc.scene.ui.ImageButton;
+import arc.scene.ui.Label;
+import arc.scene.ui.ScrollPane;
+import arc.scene.ui.TextButton;
+import arc.scene.ui.layout.Table;
+import arc.struct.ObjectSet;
+import arc.struct.StringMap;
+import arc.util.Reflect;
+import arc.util.ScreenUtils;
+import arc.util.Strings;
+import arc.util.Time;
+import mindustry.ClientLauncher;
+import mindustry.ai.UnitStance;
+import mindustry.content.Blocks;
+import mindustry.content.Planets;
+import mindustry.content.UnitTypes;
+import mindustry.core.GameState.State;
+import mindustry.ctype.UnlockableContent;
+import mindustry.game.EventType;
+import mindustry.game.Rules;
+import mindustry.game.Team;
+import mindustry.gen.*;
+import mindustry.ui.Styles;
+import mindustry.world.Tile;
+import mindustry.world.blocks.defense.Radar.RadarBuild;
+
+import java.util.Arrays;
+
+import static mindustry.Vars.*;
+
+/** Isolated, real desktop client. No user settings, saves, network or mods are read. */
+public class WaterUiTest extends ClientLauncher {
+    private static final String key = "detuned-string-reflections";
+    private static Fi dir;
+    private static final Team own = Team.sharded, enemy = Team.crux;
+    private static final int cx = 512, cy = 416;
+    private int frame;
+    private long lastFrame;
+    private Unit sub, ship, skim, plane, scout, enemySub;
+    private UnitStance dive;
+    private Button toggle;
+    private final double[] off = new double[120], on = new double[120];
+    private byte[] withReflections;
+    private int fired, hit, contact, surfaced;
+    private RadarBuild radar;
+
+    public static void main(String[] args) {
+        dir = new Fi(args[0]);
+        System.setProperty("mindustry.data.dir", dir.child("game").absolutePath());
+        SdlConfig cfg = new SdlConfig();
+        cfg.initialVisible = cfg.vSyncEnabled = false;
+        cfg.disableAudio = true;
+        cfg.width = 1280;
+        cfg.height = 800;
+        new SdlApplication(new WaterUiTest(), cfg);
+    }
+
+    private void check(boolean ok, String why) {
+        if (!ok) throw new AssertionError("frame " + frame + " " + why);
+    }
+
+    private static int shore(int x) {
+        if (x >= 57 && x <= 68) return 58;
+        return 58 + Math.round(2f * Mathf.sin(x * 0.42f)) - Math.max(0, Math.abs(x - 64) - 12);
+    }
+
+    private void map() {
+        logic.reset();
+        state.map = new mindustry.maps.Map(StringMap.of("name", "Tidal inlet"));
+        state.rules = new Rules();
+        state.rules.unitCap = 300;
+        state.rules.canGameOver = false;
+        state.rules.pvpAutoPause = false;
+        state.rules.waves = false;
+        world.loadGenerator(128, 104, tiles -> {
+            for (int x = 0; x < tiles.width; x++) for (int y = 0; y < tiles.height; y++) {
+                int bank = y - shore(x);
+                var floor = bank <= -4 ? Blocks.deepwater : bank <= -2 ? Blocks.water : bank == -1 ? Blocks.sandWater :
+                    bank < 2 ? Blocks.sand : bank < 4 ? Blocks.dacite : Blocks.grass;
+                tiles.set(x, y, new Tile(x, y, floor, Blocks.air, Blocks.air));
+            }
+            tiles.getn(19, 77).setBlock(Blocks.coreShard, own);
+            tiles.getn(108, 77).setBlock(Blocks.coreShard, enemy);
+            tiles.getn(61, 59).setBlock(Blocks.ripple, own);
+            tiles.getn(66, 59).setBlock(Blocks.spectre, own);
+            for (int x = 55; x < 75; x++) {
+                if (x < 60 || x == 63 || x == 64 || x > 68) tiles.getn(x, shore(x)).setBlock(Blocks.titaniumWall, own);
+            }
+        });
+        player.team(own);
+        logic.play();
+        Time.setDeltaProvider(() -> 1f);
+        Core.settings.put("detach-camera", true);
+        Core.settings.put("backgroundpause", false);
+        Core.settings.put("commandmodehold", false);
+        Core.settings.put("screenshake", 0);
+        Core.settings.put("fpscap", 0);
+        Core.settings.put(key, true);
+        Core.camera.position.set(cx, cy);
+        renderer.setScale(5f);
+        dive = content.unitStances().find(s -> s.name.equals("detuned-string-dive"));
+        check(dive != null && dive.getIcon() == Icon.down && dive.localized().contains("潜航"), "dive UI");
+    }
+
+    private Unit spawn(String name, Team team, float x, float y, float heading) {
+        Unit u = content.unit("detuned-string-" + name).spawn(team, x, y);
+        u.rotation = heading;
+        if (u.isCommandable()) u.command().setStance(UnitStance.holdFire);
+        return u;
+    }
+
+    private void click(Element element) {
+        check(element != null, "control missing");
+        Vec2 p = element.localToStageCoordinates(new Vec2(element.getWidth() / 2f, element.getHeight() / 2f));
+        Element hit = Core.scene.hit(p.x, p.y, true);
+        check(hit != null && hit.isDescendantOf(element), "control obscured");
+        Core.scene.getViewport().project(p);
+        Core.scene.touchDown(Math.round(p.x), Math.round(p.y), 0, KeyCode.mouseLeft);
+        Core.scene.touchUp(Math.round(p.x), Math.round(p.y), 0, KeyCode.mouseLeft);
+    }
+
+    private ImageButton diveButton() {
+        Table panel = Reflect.get(ui.hudfrag.blockfrag, "commandTable");
+        return panel.find(e -> e instanceof ImageButton b && b.getImage().getDrawable() == dive.getIcon());
+    }
+
+    private void shot(String name) {
+        ScreenUtils.saveScreenshot(dir.child(name + ".png"));
+    }
+
+    private void comparison() {
+        byte[] pixels = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+        int water = 0, land = 0;
+        for (int i = 0; i < pixels.length; i += 4) {
+            if (pixels[i] == withReflections[i] && pixels[i + 1] == withReflections[i + 1]
+                && pixels[i + 2] == withReflections[i + 2]) continue;
+            Vec2 p = Core.camera.unproject(i / 4 % 1280 + 0.5f, i / 4 / 1280 + 0.5f);
+            Tile t = world.tileWorld(p.x, p.y);
+            if (t != null && t.floor().isLiquid) water++;
+            else land++;
+        }
+        System.out.println("Reflection pixel delta water=" + water + " land=" + land);
+        check(water > 750 && land == 0, "coast clipping");
+    }
+
+    private void fleet() {
+        map();
+        ui.hudfrag.shown = false;
+        renderer.setScale(3f);
+        for (int x = 0; x < 12; x++) for (int y = 0; y < 8; y++) {
+            spawn((x + y) % 3 == 0 ? "flux" : "wake", own, 347 + x * 30, 200 + y * 24, 30 + 10 * y);
+        }
+    }
+
+    private void report(String label, double[] samples) {
+        double fps = samples.length * 1000d / Arrays.stream(samples).sum();
+        Arrays.sort(samples);
+        System.out.printf("[FLEET] reflections=%s count=96 median=%.2fms mean=%.1f fps p95=%.2fms%n",
+            label, samples[60], fps, samples[113]);
+    }
+
+    private void sortie(int tick) {
+        if (tick == 0) {
+            map();
+            ui.hudfrag.shown = false;
+            for (int x = 49; x <= 54; x++) for (int y = 42; y <= 51; y++) {
+                world.tile(x, y).setFloor(Blocks.water.asFloor());
+            }
+            sub = spawn("cyanonorm", own, cx - 98, cy - 20, 0);
+            ship = spawn("wake", enemy, cx + 69, cy - 20, 180);
+            sub.command().commandPosition(new Vec2(cx + 4, cy - 20));
+            Events.on(EventType.UnitDamageEvent.class, e -> {
+                if (e.unit == ship && e.bullet.type.underwater && hit == 0) hit = frame - 865;
+            });
+        }
+        if (tick == 44) {
+            check(sub.x > cx - 77 && sub.floorOn().isDeep(), "depart pier " + sub.x);
+            Call.setUnitStance(player, new int[]{sub.id}, dive, true);
+        }
+        if (tick == 93) {
+            check(!sub.targetable(enemy), "dive underway");
+            sub.command().disableStance(UnitStance.holdFire);
+            sub.command().commandTarget(ship);
+        }
+        if (fired == 0 && Groups.bullet.contains(b -> b.owner == sub && b.type.underwater)) {
+            fired = tick;
+            check(!sub.targetable(enemy), "torpedo broke cover");
+        }
+        if (fired > 0 && tick == fired + 16) {
+            shot("torpedo");
+            sub.command().setStance(UnitStance.holdFire);
+        }
+        if (hit > 0 && tick == hit + 3) {
+            check(fired > 0 && ship.damaged() && !sub.targetable(enemy), "torpedo impact");
+            ship.command().disableStance(UnitStance.holdFire);
+        }
+        if (hit > 0 && contact == 0 && sub.targetable(enemy)) {
+            check(sub.command().hasStance(dive) && sub.getDuration(content.statusEffect("detuned-string-echoing")) > 0,
+                "emerged without sonar");
+            contact = tick;
+            ship.command().setStance(UnitStance.holdFire);
+            sub.command().commandPosition(new Vec2(cx - 100, cy - 42));
+        }
+        if (contact > 0 && tick == contact + 21) shot("sonar");
+        if (contact > 0 && surfaced == 0 && !sub.command().hasStance(dive)) {
+            check(!sub.floorOn().isDeep() && sub.targetable(enemy), "return from patrol");
+            surfaced = tick;
+        }
+        if (tick % 90 == 0) System.out.printf("[SORTIE] tick=%d x=%.1f fired=%d hit=%d sonar=%d surface=%d%n",
+            tick, sub.x, fired, hit, contact, surfaced);
+        if (tick >= 540 || (surfaced > 0 && tick >= surfaced + 42)) {
+            check(sub.isValid() && surfaced > contact && contact > hit && hit > fired && fired > 0, "incomplete sortie");
+            shot("return");
+            System.out.println("[PASS] Complete sortie via commands, torpedo collision, automatic sonar and return");
+            ui.content.show(sub.type);
+            stats = frame;
+        }
+    }
+
+    private int stats;
+
+    private Table radarList(boolean incoming) {
+        Table list = ui.content.cont.find(incoming ? "detuned-string-observers" : "detuned-string-targets");
+        check(list != null, "missing radar list " + incoming);
+        return list;
+    }
+
+    private Label radarHeader() {
+        Label title = ui.content.cont.find(e -> e instanceof Label l && "雷达".contentEquals(l.getText()));
+        check(title != null, "missing radar category");
+        return title;
+    }
+
+    private void scrollRadar() {
+        ScrollPane pane = ui.content.cont.find(e -> e instanceof ScrollPane);
+        float top = pane.localToStageCoordinates(new Vec2(0, pane.getHeight())).y;
+        Label heading = radarHeader();
+        float y = heading.localToStageCoordinates(new Vec2(0, heading.getHeight())).y;
+        pane.setScrollY(Mathf.clamp(pane.getScrollY() + top - y, 0f, pane.getMaxY()));
+        pane.updateVisualScroll();
+    }
+
+    private Table radarRow(boolean incoming, UnlockableContent other, String power, String range) {
+        Table row = radarList(incoming).find(other.name);
+        check(row != null && row.getBackground() == Styles.grayPanel, "missing radar panel " + other.name);
+        String subtitle = (incoming ? "雷达强度 " : "隐形强度 ") + power;
+        Label value = row.find(e -> e instanceof Label l && (range + " 格").equals(Strings.stripColors(l.getText())));
+        Label strength = row.find(e -> e instanceof Label l && subtitle.contentEquals(l.getText()));
+        check(value != null && strength != null && row.find(e -> e instanceof Image i && i.getRegion() == other.uiIcon) != null
+            && row.find(e -> e instanceof Label l && other.localizedName.contentEquals(l.getText())) != null,
+            "wrong radar values or icon " + other.name);
+        check(value.localToStageCoordinates(new Vec2()).x > strength.localToStageCoordinates(new Vec2(strength.getWidth(), 0)).x,
+            "misplaced radar range " + other.name);
+        return row;
+    }
+
+    private void radarStrength(String power) {
+        Label label = ui.content.cont.find(e -> e instanceof Label l && Strings.stripColors(l.getText()).startsWith("雷达强度:"));
+        check(label != null && ((Table)label.parent).find(e -> e instanceof Label l && power.equals(Strings.stripColors(l.getText()).trim())) != null,
+            "wrong radar strength " + power);
+    }
+
+    /** Every listed observer must give the same answer when its own entry is opened. */
+    private void reciprocalRanges(UnlockableContent target) {
+        var observers = radarList(true).getChildren();
+        var seen = new ObjectSet<String>();
+        for (var entry : observers) {
+            Table row = (Table)entry;
+            check(seen.add(row.name), "duplicate entry " + row.name);
+            UnlockableContent source = content.unit(row.name);
+            if (source == null) source = content.block(row.name);
+            check(source != null && !source.isHidden() && !source.hideDatabase, "hidden observer " + row.name);
+            Label subtitle = row.find(e -> e instanceof Label l && l.getText().toString().startsWith("雷达强度 "));
+            Label range = row.find(e -> e instanceof Label l && Strings.stripColors(l.getText()).endsWith(" 格"));
+            check(subtitle != null && range != null, "incomplete observer row " + row.name);
+            ui.content.show(source);
+            radarStrength(subtitle.getText().toString().substring("雷达强度 ".length()));
+            radarRow(false, target, "1", Strings.stripColors(range.getText()).replace(" 格", ""));
+        }
+        System.out.println("[PASS] Reciprocal radar distances for " + seen.size + " observers in mixed tech");
+    }
+
+    private void radarShot(String name, Table last) {
+        Label header = radarHeader();
+        Vec2 start = header.localToStageCoordinates(new Vec2(0, header.getHeight()));
+        Vec2 end = last.localToStageCoordinates(new Vec2(last.getWidth(), 0));
+        check(start.y < 765 && end.y > 80, "clipped radar section " + start + " " + end);
+        ScreenUtils.saveScreenshot(dir.child(name + ".png"), Math.round(start.x) - 6, Math.round(end.y) - 6,
+            Math.round(end.x - start.x) + 12, Math.round(start.y - end.y) + 6);
+    }
+
+    private void radarPages(int tick) {
+        var target = content.unit("detuned-string-skim");
+        var station = content.block("detuned-string-station-radar");
+        var glint = content.unit("detuned-string-glint");
+        switch (tick) {
+            case 32 -> {
+                shot("sub-stats");
+                ui.content.hide(null);
+                ui.content.show(target);
+            }
+            case 56 -> {
+                shot("air-overview");
+                scrollRadar();
+            }
+            case 64 -> {
+                shot("air-stats");
+                radarStrength("0.5");
+                radarRow(false, target, "1", "9.19");
+                Table flare = radarRow(true, UnitTypes.flare, "2", "18.38");
+                radarRow(true, glint, "1.5", "15.92");
+                radarRow(true, content.unit("detuned-string-equinox"), "1.5", "15.92");
+                radarRow(true, UnitTypes.zenith, "1", "13");
+                radarRow(true, UnitTypes.horizon, "0.5", "9.19");
+                radarRow(true, station, "1", "120");
+                Table list = radarList(true);
+                for (String id : new String[]{"radar", "avert", "detuned-string-su-47", "detuned-string-frontier-equinox",
+                    "detuned-string-skim-echo", "detuned-string-frontier-saiun"}) {
+                    check(list.find(id) == null, "unavailable entry " + id);
+                }
+                radarShot("radar-entry", (Table)list.getChildren().get(4));
+                click(flare.find(e -> e instanceof Image));
+            }
+            case 74, 94, 114 -> scrollRadar();
+            case 80 -> {
+                shot("scout-stats");
+                radarStrength("2");
+                Table skimRow = radarRow(false, target, "1", "18.38");
+                radarShot("scout-entry", skimRow);
+                click(skimRow.find(e -> e instanceof Image));
+            }
+            case 87 -> {
+                check(radarList(true).find("flare") != null, "radar icon navigation");
+                ui.content.show(station);
+            }
+            case 100 -> {
+                shot("station-stats");
+                radarStrength("1");
+                radarShot("station-entry", radarRow(false, target, "1", "120"));
+                state.rules.planet = Planets.sun;
+                state.rules.fog = true;
+                ui.content.show(target);
+                radarRow(true, Blocks.radar, "1", "34");
+                radarRow(true, UnitTypes.avert, "2", "18.38");
+                reciprocalRanges(target);
+                ui.content.show(Blocks.radar);
+                state.rules.fog = false;
+            }
+            case 120 -> {
+                shot("ground-stats");
+                radarStrength("1");
+                radarShot("ground-entry", radarRow(false, target, "1", "34"));
+                ui.content.show(glint);
+                radarStrength("1.5");
+                radarRow(false, target, "1", "15.92");
+                ui.content.show(UnitTypes.zenith);
+                radarStrength("1");
+                radarRow(false, target, "1", "13");
+                state.rules.bannedUnits.add(glint);
+                ui.content.show(UnitTypes.flare);
+                check(radarList(false).find(target.name) == null, "missing prerequisite still yields Skim");
+                check(radarList(false).find(e -> e instanceof Label l && Core.bundle.get("none.inmap").contentEquals(l.getText())) != null,
+                    "missing empty state");
+                state.rules.bannedUnits.clear();
+                state.rules.bannedBlocks.add(Blocks.airFactory);
+                ui.content.show(target);
+                check(radarList(true).find("flare") == null && radarList(true).find(glint.name) == null,
+                    "banned factory still supplies aircraft");
+                state.rules.bannedBlocks.clear();
+                state.rules.unitWhitelist = true;
+                state.rules.bannedUnits.add(UnitTypes.flare);
+                ui.content.show(target);
+                check(radarList(true).find("flare") != null && radarList(true).find(glint.name) == null,
+                    "unit whitelist ignored");
+                state.rules.unitWhitelist = false;
+                state.rules.bannedUnits.clear();
+                ui.content.show(UnitTypes.dagger);
+                check(ui.content.cont.find("detuned-string-targets") == null, "radar leaked to ground unit");
+                ui.content.hide(null);
+                System.out.println("[PASS] Per-aircraft radar rows, both ground radars, two-way navigation and production filters");
+            }
+        }
+    }
+
+    private void radarPass(int tick) {
+        if (tick == 0) {
+            map();
+            ui.hudfrag.shown = false;
+            world.tile(55, 58).setBlock(Blocks.radar, own);
+            world.tile(54, 58).setBlock(Blocks.powerSource, own);
+            radar = (RadarBuild)world.build(55, 58);
+            radar.progress = 0.26f;
+            skim = spawn("skim", enemy, cx + 108, cy - 18, 180);
+        }
+        if (tick < 97) skim.vel.set(-2.08f, 0);
+        if (tick == 34) {
+            check(!skim.targetable(own) && skim.vel.len() > 1.65f, "visible before ground contact");
+            shot("cruise");
+        }
+        if (tick == 87) {
+            check(radar.efficiency > 0 && skim.targetable(own) && !skim.targetable(Team.green),
+                "ground radar team lock " + radar.efficiency + " " + radar.fogRadius() + " " + skim.x);
+            shot("radar");
+            world.tile(54, 58).setAir();
+        }
+        if (tick == 146) {
+            check(radar.efficiency == 0f && !skim.targetable(own), "radar contact after power loss");
+            shot("recloaked");
+            System.out.println("[PASS] Powered radar, moving Skim, observer-only reveal and power loss");
+            logic.reset();
+            ui.content.show(content.unit("detuned-string-skim"));
+            radarStrength("0.5");
+            for (boolean incoming : new boolean[]{false, true}) {
+                Table list = radarList(incoming);
+                check(list.getChildren().size == 1 && list.getChildren().first() instanceof Label message
+                    && Core.bundle.get("stat.showinmap").contentEquals(message.getText()), "menu leaked radar contacts");
+            }
+            ui.content.hide(null);
+            System.out.println("[PASS] Water UI, stance clicks, coastal clipping, reveal, zoom, pause and map change");
+            System.exit(0);
+        }
+        if (Boolean.getBoolean("detuned.recordWater") && tick >= 4 && tick % 2 == 0) {
+            shot("radar-%03d".formatted((tick - 4) / 2));
+        }
+    }
+
+    @Override
+    public void update() {
+        try {
+            long begin = System.nanoTime();
+            double interval = (begin - lastFrame) / 1e6;
+            lastFrame = begin;
+            super.update();
+            if (!clientLoaded) return;
+            frame++;
+            if (frame >= 8 && frame < 22 && Core.scene.hasDialog()) Core.scene.getDialog().hide(null);
+            if (frame >= 9) Core.camera.position.set(cx, frame >= 520 && frame < 865 ? 284 : cy);
+            if (frame >= 9 && !player.dead()) player.unit().set(150, 650);
+            switch (frame) {
+                case 8 -> map();
+                case 24 -> ui.settings.show();
+                case 49 -> {
+                    var cat = ui.settings.getCategories().find(c -> c.name.equals("光影"));
+                    check(cat != null && cat.table.getSettings().contains(s -> s.name.equals(key)), "settings category");
+                    toggle = (Button)cat.table.getChildren().first();
+                    Table menu = Reflect.get(ui.settings, "menu");
+                    click(menu.find(e -> e instanceof TextButton b && b.getText().toString().equals("光影")));
+                }
+                case 57 -> {
+                    shot("lighting");
+                    click(toggle);
+                }
+                case 61 -> {
+                    check(!Core.settings.getBool(key), "reflection toggle off");
+                    Core.settings.manualSave();
+                    Core.settings.load();
+                    check(!Core.settings.getBool(key), "setting persistence");
+                    click(toggle);
+                }
+                case 67 -> {
+                    check(Core.settings.getBool(key), "reflection toggle on");
+                    ui.settings.hide(null);
+                    state.set(State.playing);
+                    sub = spawn("cyanonorm", own, cx - 40, cy - 12, 22);
+                    control.input.commandMode = true;
+                    control.input.selectedUnits.add(sub);
+                    Events.fire(EventType.Trigger.unitCommandChange);
+                }
+                case 82 -> {
+                    shot("sub-controls");
+                    click(diveButton());
+                }
+                case 88 -> {
+                    shot("dive");
+                    check(diveButton().isChecked() && !sub.targetable(enemy), "RTS dive click "
+                        + diveButton().isChecked() + "/" + sub.command().hasStance(dive) + "/"
+                        + sub.abilities[0].data + " on " + sub.floorOn() + " " + state.getState()
+                        + " " + player.team() + "/" + sub.team + " " + sub.type.allowStance(sub, dive));
+                    click(diveButton());
+                }
+                case 94 -> {
+                    check(!diveButton().isChecked() && sub.targetable(enemy), "RTS resurfacing");
+                    control.input.selectedUnits.clear();
+                    control.input.commandMode = false;
+                    ui.hudfrag.shown = false;
+                    ship = spawn("momentum", own, cx + 12f, cy - 27f, 24f);
+                    ship.apply(mindustry.content.StatusEffects.disarmed, 180);
+                    skim = spawn("skim", enemy, cx + 96, cy + 12, 153);
+                    plane = UnitTypes.zenith.spawn(own, cx - 84f, cy + 2f);
+                    plane.rotation = 20f;
+                    plane.command().setStance(UnitStance.holdFire);
+                    Unit guard = UnitTypes.dagger.spawn(own, 52 * 8, shore(52) * 8);
+                    guard.command().setStance(UnitStance.holdFire);
+                    guard.rotation = 225;
+                    enemySub = spawn("cyanonorm", enemy, cx + 95, cy - 47, 147);
+                    var other = Player.create();
+                    other.team(enemy);
+                    Call.setUnitStance(other, new int[]{enemySub.id}, dive, true);
+                    Call.setUnitStance(player, new int[]{sub.id}, dive, true);
+                }
+                case 124 -> {
+                    check(!skim.targetable(own) && !enemySub.targetable(own) && enemySub.inFogTo(own), "covert silhouettes");
+                    state.set(State.paused);
+                }
+                case 129 -> {
+                    shot("inlet-on");
+                    withReflections = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                    Core.settings.put(key, false);
+                }
+                case 132 -> {
+                    shot("inlet-off");
+                    comparison();
+                    Core.settings.put(key, true);
+                    state.set(State.playing);
+                    scout = UnitTypes.flare.spawn(own, skim.x + 55, skim.y);
+                    scout.command().setStance(UnitStance.holdFire);
+                    enemySub.apply(content.statusEffect("detuned-string-echoing"), 45f);
+                }
+                case 149 -> {
+                    check(skim.targetable(own) && !skim.targetable(Team.green) && enemySub.targetable(own), "patrol and sonar reveal");
+                    shot("detected");
+                    scout.remove();
+                }
+                case 164 -> {
+                    ship.kill();
+                    plane.kill();
+                }
+                case 181 -> shot("impact");
+                case 303 -> shot("roll");
+                case 340 -> shot("capsize");
+                case 395 -> shot("sink");
+                case 505 -> {
+                    check(!Groups.unit.contains(u -> u.type.name.endsWith("-sinking") || u.type.name.endsWith("skim-echo")),
+                        "visual proxies");
+                    shot("after");
+                }
+                case 520 -> fleet();
+                case 578 -> shot("fleet");
+                case 865 -> {
+                    report("off", off);
+                    report("on", on);
+                }
+            }
+            if (frame >= 865 && stats == 0) {
+                sortie(frame - 865);
+                if (Boolean.getBoolean("detuned.recordWater") && frame >= 869 && frame % 2 == 1) {
+                    shot("sortie-%03d".formatted((frame - 869) / 2));
+                }
+            }
+            if (stats > 0 && frame <= stats + 120) radarPages(frame - stats);
+            if (stats > 0 && frame >= stats + 120) radarPass(frame - stats - 120);
+            if (frame >= 95 && frame < 505 && !state.isPaused()) {
+                if (frame < 195) sub.vel.trns(12f + 13f * Mathf.sin(frame * 0.05f), 0.34f);
+                if (frame == 260) sub.command().commandPosition(new Vec2(cx - 70, cy - 44));
+                if (frame < 164) {
+                    ship.rotation = 16f + 0.4f * (frame - 100);
+                    ship.vel.trns(ship.rotation, 0.66f);
+                }
+                if (frame >= 164 && plane.isAdded()) plane.elevation = Math.min(plane.elevation, 0.04f);
+                if (frame < 174) enemySub.vel.trns(147f, 0.3f);
+            }
+            if (Boolean.getBoolean("detuned.recordWater") && frame >= 96 && frame <= 504 && frame % 2 == 0) {
+                shot("water-%03d".formatted((frame - 96) / 2));
+            }
+            if (frame >= 581 && frame < 861) {
+                int sample = frame - 581, pass = sample / 70, i = sample % 70;
+                boolean enabled = pass == 1 || pass == 2;
+                if (i == 0) Core.settings.put(key, enabled);
+                if (i >= 10) (enabled ? on : off)[(pass == 2 || pass == 3 ? 60 : 0) + i - 10] = interval;
+            }
+        } catch (Throwable t) {
+            t.printStackTrace();
+            System.exit(1);
+        }
+    }
+}

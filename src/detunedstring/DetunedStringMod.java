@@ -10,15 +10,20 @@ import detunedstring.content.DetunedSectors;
 import detunedstring.content.DetunedTechTree;
 import detunedstring.core.VanillaPatchLoader;
 import detunedstring.entities.abilities.DoraliaDissolveAbility;
+import detunedstring.entities.abilities.DiveAbility;
 import detunedstring.entities.abilities.MissileFuseAbility;
 import detunedstring.entities.bullet.DetunedBulletType;
 import detunedstring.entities.bullet.DetunedExplosionBulletType;
 import detunedstring.entities.bullet.DetunedSpawnBulletType;
 import detunedstring.entities.units.DetunedMcvUnit;
 import detunedstring.graphics.InterplanetaryWarpFx;
+import detunedstring.graphics.WaterRenderer;
 import detunedstring.input.McvDeployPlacement;
 import detunedstring.type.DetunedMcvUnitType;
 import detunedstring.type.DetunedWeapon;
+import detunedstring.type.SonarWeapon;
+import detunedstring.type.StealthAircraftType;
+import detunedstring.type.SubmarineUnitType;
 import detunedstring.world.blocks.defense.PeregrineTurretBlock;
 import detunedstring.world.blocks.entangle.EntangleAnchorBlock;
 import detunedstring.world.blocks.entangle.EntangleNetwork;
@@ -30,6 +35,10 @@ import detunedstring.world.doralia.DoraliaSystem;
 import detunedstring.world.blocks.heat.DetunedHeatReleaserBlock;
 import detunedstring.world.heat.OverheatSystem;
 import detunedstring.world.mcv.McvSystem;
+import detunedstring.world.radar.AirRadar;
+import detunedstring.world.radar.RadarStats;
+import detunedstring.world.water.WaterSurface;
+import mindustry.Vars;
 import mindustry.game.EventType;
 import mindustry.mod.ClassMap;
 import mindustry.mod.Mod;
@@ -47,14 +56,20 @@ public class DetunedStringMod extends Mod {
         Events.on(EventType.ContentInitEvent.class, e -> {
             VanillaPatchLoader.applyBundledPatches();
             DetunedBlockOrder.apply();
+            AirRadar.load();
             BuildingCommandSystem.applyCommandable();
             DetunedTechTree.attach();
+        });
+        Events.on(EventType.ClientLoadEvent.class, e -> {
+            if (!Vars.headless) RadarStats.install();
         });
         EntangleNetwork.registerEvents();
         McvSystem.registerEvents();
         DoraliaSystem.registerEvents();
         CampaignStorySystem.registerEvents();
         InterplanetaryWarpFx.registerEvents();
+        WaterSurface.registerEvents();
+        if (!Vars.headless) new WaterRenderer();
         OverheatSystem.registerEvents();
         McvDeployPlacement.registerEvents();
         BuildingCommandSystem.registerEvents();
@@ -71,6 +86,12 @@ public class DetunedStringMod extends Mod {
 
     public static void registerCustomClasses() {
         DetunedMcvUnit.registerEntity();
+        SubmarineUnitType.register();
+        StealthAircraftType.register();
+        ClassMap.classes.put("DetunedSubmarine", SubmarineUnitType.class);
+        ClassMap.classes.put("DetunedDiveAbility", DiveAbility.class);
+        ClassMap.classes.put("DetunedSonarWeapon", SonarWeapon.class);
+        ClassMap.classes.put("DetunedStealthAircraft", StealthAircraftType.class);
         ClassMap.classes.put("DetunedMcvUnit", DetunedMcvUnitType.class);
         ClassMap.classes.put("DetunedEntangleAnchor", EntangleAnchorBlock.class);
         ClassMap.classes.put("DetunedEntangleVault", EntangleVaultBlock.class);

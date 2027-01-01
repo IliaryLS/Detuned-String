@@ -104,6 +104,30 @@ public final class HeadlessTestEnv {
         return loaded;
     }
 
+    /** Add the real v160.8 map, rules and save services to the minimal test world. */
+    public static void initSaveServices() {
+        Core.settings.setJson(mindustry.io.JsonIO.json);
+        Vars.waves = new mindustry.game.Waves();
+        Vars.logic = new mindustry.core.Logic();
+        Vars.netServer = new mindustry.core.NetServer();
+        Vars.maps = new mindustry.maps.Maps();
+        Vars.customMapDirectory = Vars.dataDirectory.child("maps");
+        Vars.saveDirectory = Vars.dataDirectory.child("saves");
+        Vars.tmpDirectory = Vars.dataDirectory.child("tmp");
+        Vars.mapPreviewDirectory = Vars.dataDirectory.child("previews");
+        Vars.assetCacheDirectory = Vars.dataDirectory.child("assetCache");
+        Vars.customMapDirectory.mkdirs();
+        Vars.saveDirectory.mkdirs();
+        Vars.tmpDirectory.mkdirs();
+        Vars.mapPreviewDirectory.mkdirs();
+        Vars.assetCacheDirectory.mkdirs();
+        Vars.assetCache = new mindustry.mod.DataAssetCache();
+        Vars.spawner = new mindustry.ai.WaveSpawner();
+        Vars.fogControl = new mindustry.game.FogControl();
+        Vars.universe = new mindustry.game.Universe();
+        Vars.schematics = new mindustry.game.Schematics();
+    }
+
     public static void resetWorld(int w, int h) {
         Groups.clear();
         Vars.state.teams = new Teams();

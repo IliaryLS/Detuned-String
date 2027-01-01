@@ -1007,15 +1007,6 @@
       }
     ]
   },
-  "abilities": [
-    {
-      "type": "SpawnDeathAbility",
-      "unit": "detuned-string-flux-sinking",
-      "amount": 1,
-      "spread": 0,
-      "faceOutwards": false
-    }
-  ],
   "deathShake": 7,
   "deathSound": "explosionArtilleryShock"
 }

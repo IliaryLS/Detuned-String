@@ -1186,15 +1186,6 @@
       }
     ]
   },
-  "abilities": [
-    {
-      "type": "SpawnDeathAbility",
-      "unit": "detuned-string-momentum-sinking",
-      "amount": 1,
-      "spread": 0,
-      "faceOutwards": false
-    }
-  ],
   "deathShake": 12,
   "deathSound": "explosionArtilleryShockBig"
 }
