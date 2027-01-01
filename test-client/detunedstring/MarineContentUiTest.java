@@ -221,6 +221,27 @@ public class MarineContentUiTest extends ClientLauncher {
                 }
             } else if (frame == 460) {
                 ScreenUtils.saveScreenshot(dir.child("liquid-filters.png"), 348, 315, 424, 90);
+                var splitter = content.block(prefix + "copper-junction");
+                check(splitter.uiIcon.found() && splitter.fullIcon.found() && splitter.region.found(), "splitter body");
+                for (int side = 1; side <= 2; side++) {
+                    check(Core.atlas.has(splitter.name + "-dp-steam-water-output" + side), "splitter arrow");
+                }
+                Liquid[] filters = {steam, Liquids.water, Liquids.cryofluid, Liquids.slag};
+                for (int i = 0; i < 4; i++) {
+                    var tile = world.tile(28 + 2 * i, 32);
+                    tile.setBlock(splitter, Team.sharded, i);
+                    tile.build.configured(null, filters[i]);
+                    check(tile.build.config() == filters[i], "splitter filter");
+                }
+            } else if (frame == 465) {
+                ScreenUtils.saveScreenshot(dir.child("splitter-axes.png"), 348, 315, 424, 90);
+                var select = new Table();
+                select.setFillParent(true);
+                select.table(Styles.black6, world.build(30, 32)::buildConfiguration).pad(12f);
+                Core.scene.add(select);
+            } else if (frame == 475) {
+                ScreenUtils.saveScreenshot(dir.child("splitter-selection.png"));
+                System.out.println("[PASS] Liquid splitter sprites, rotations and native liquid selection");
                 System.exit(0);
             }
         } catch (Throwable failure) {

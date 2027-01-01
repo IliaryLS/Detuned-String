@@ -39,6 +39,7 @@ import detunedstring.world.blocks.entangle.EntangleNetwork;
 import detunedstring.world.blocks.entangle.EntangleVaultBlock;
 import detunedstring.world.blocks.entangle.OperatorSynthesizerBlock;
 import detunedstring.world.blocks.heat.MantleDrill;
+import detunedstring.world.blocks.liquid.LiquidSplitter;
 import detunedstring.world.blocks.liquid.LiquidUnloader;
 import detunedstring.world.blocks.storage.MarineCoreBlock;
 import detunedstring.world.campaign.CampaignStorySystem;
@@ -145,6 +146,7 @@ public class DetunedStringMod extends Mod {
         ClassMap.classes.put("DetunedMarineCore", MarineCoreBlock.class);
         ClassMap.classes.put("DetunedMantleDrill", MantleDrill.class);
         ClassMap.classes.put("DetunedLiquidUnloader", LiquidUnloader.class);
+        ClassMap.classes.put("DetunedLiquidSplitter", LiquidSplitter.class);
         ClassMap.classes.put("DetunedHeatReleaser", DetunedHeatReleaserBlock.class);
         ClassMap.classes.put("DetunedHeatExchanger", DetunedHeatExchanger.class);
         ClassMap.classes.put("DetunedGeothermalCollector", GeothermalCollector.class);

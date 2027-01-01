@@ -1,5 +1,7 @@
 package detunedstring.world.mcv;
 
+import detunedstring.world.campaign.EbbMission;
+
 import arc.Events;
 import arc.graphics.Color;
 import arc.graphics.g2d.Draw;
@@ -418,6 +420,7 @@ public final class McvSystem {
     public static boolean isMcvUnlockedForCore(Block coreBlock) {
         UnitType uType = unitForCore(coreBlock);
         if (uType == null || uType.isBanned()) return false;
+        if (EbbMission.active()) return EbbMission.open() && coreBlock == Blocks.coreShard;
         if (Vars.state != null && Vars.state.isCampaign() && !uType.unlockedNowHost()) {
             return false;
         }
@@ -430,6 +433,7 @@ public final class McvSystem {
             && core.health > 0f
             && core.team != null
             && (!core.block.requiresWater || core.tile.getLinkedTiles(tmpWaterTiles).allMatch(WaterSurface::water))
+            && (!EbbMission.active() || EbbMission.canMove(core))
             && isMcvUnlockedForCore(core.block);
     }
 

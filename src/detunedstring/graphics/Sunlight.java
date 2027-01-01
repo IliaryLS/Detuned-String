@@ -198,8 +198,10 @@ final class Sunlight {
             return;
         }
         float companion = b / (a + b);
-        float sun = (1f - companion) * smooth((elevation.x + .04f) / .21f);
-        float tide = companion * smooth((elevation.y + .04f) / .21f);
+        // Direct shadows gain contrast across the horizon, much faster than the
+        // diffuse sky brightens. At first landing the two stars straddle it.
+        float sun = (1f - companion) * smooth((elevation.x + .04f) / .05f);
+        float tide = companion * smooth((elevation.y + .04f) / .05f);
         if (enabled) shares.set(sun * transmission.x, tide * transmission.y);
         if (localSky) {
             ambient(companion, sun * (1f - transmission.x), tide * (1f - transmission.y));

@@ -5,7 +5,6 @@ import arc.struct.Seq;
 import arc.struct.StringMap;
 import arc.util.Time;
 import detunedstring.HeadlessTestEnv;
-import detunedstring.world.doralia.DoraliaSystem;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
 import mindustry.content.UnitTypes;
@@ -16,7 +15,6 @@ import mindustry.gen.Unit;
 import mindustry.type.Item;
 import mindustry.type.ItemSeq;
 import mindustry.type.Sector;
-import mindustry.world.blocks.logic.LogicBlock.LogicBuild;
 
 import java.util.List;
 
@@ -168,18 +166,22 @@ final class StoryLandingTest {
 
     private static void compare() {
         Time.delta = 1f;
-        var lab = (LogicBuild)world.build(387, 100);
-        world.build(378, 115).enabled = true;
-        for (int i = 0; i < 140; i++) {
-            tickProcessor(387, 100);
-            tickProcessor(219, 171);
-            check(!state.rules.limitMapArea, "bridge lesson closed the landing edge");
-            DoraliaSystem.harvestSeeds();
-            StoryMission.update();
-            if (state.rules.tags.containsKey(StoryMission.cleared)) return;
-        }
-        throw new AssertionError("comparison did not finish, phase " + lab.executor.optionalVar("phase").num()
-            + " switch " + world.build(378, 115).enabled);
+        check(EbbMission.active() && !state.rules.limitMapArea, "laboratory closed the landing edge");
+        var lab = EbbExperiment.assimilation;
+        var pilot = mindustry.gen.Player.create();
+        pilot.team(own);
+        check(pilot.dead() && !EbbExperiment.wither.canOperate(pilot), "remote practice permission");
+        // The headless fixture binds the fleet roster to this classloader. Dispatch
+        // here too. The desktop test exercises the switch through the native UI.
+        check(lab.canOperate(pilot), "no RTS permission for the surviving fleet");
+        lab.configure(new mindustry.game.EventType.ConfigEvent(world.build(lab.x, EbbExperiment.y), pilot, true));
+        check(lab.running(), "fleet could not start F1");
+        state.tick += lab.duration - 1;
+        lab.tick();
+        check(!state.rules.tags.containsKey(StoryMission.cleared), "premature F1");
+        state.tick++;
+        lab.tick();
+        check(lab.retained() && !EbbMission.open() && !shoal.preset.unlocked(), "no-core fleet bypassed occupation");
     }
 
     private static void pay() {

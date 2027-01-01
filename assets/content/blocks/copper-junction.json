@@ -1,6 +1,7 @@
 {
   "fullOverride": "detuned-string-copper-junction-full",
-  "type": "GenericCrafter",
+  "type": "DetunedLiquidSplitter",
+  "defaultLiquid": "detuned-string-steam-water",
   "category": "liquid",
   "buildVisibility": "shown",
   "shownPlanets": ["serpulo"],
@@ -20,30 +21,5 @@
   "conveyorPlacement": true,
   "canOverdrive": false,
   "ambientSound": "none",
-  "liquidCapacity": 80,
-  "dumpExtraLiquid": false,
-  "ignoreLiquidFullness": false,
-  "consumes": {
-    "liquids": {
-      "liquids": [{"liquid": "water", "amount": 0.000001}],
-      "optional": true,
-      "update": false
-    },
-    "liquid": {"liquid": "detuned-string-steam-water", "amount": 0.05}
-  },
-  "outputLiquids": [
-    {"liquid": "detuned-string-steam-water", "amount": 0.0245},
-    {"liquid": "water", "amount": 0.0005},
-    {"liquid": "detuned-string-steam-water", "amount": 0.0245},
-    {"liquid": "water", "amount": 0.0005}
-  ],
-  "liquidOutputDirections": [0, 1, 2, 3],
-  "drawer": {
-    "type": "DrawMulti",
-    "iconOverride": ["-full"],
-    "drawers": [
-      {"type": "DrawDefault"},
-      {"type": "DrawLiquidOutputs"}
-    ]
-  }
+  "liquidCapacity": 80
 }

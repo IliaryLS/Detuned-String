@@ -424,6 +424,10 @@ if (project.hasProperty('mindustryClientJar')) {
         'Checks material icons, ore variants, steam turbine layers and Breeze', [fullJar])
     registerUi('testParadoxLensUi', 'paradox-lens-ui', 'detunedstring.ParadoxLensUiTest',
         'Checks the Paradox Reactor lens against an undistorted industrial scene', [fullJar])
+    registerUi('testEbbUi', 'ebb-ui', 'detunedstring.EbbUiTest',
+        'Checks the coastal guide, isolated plots, capture and optional routes in the desktop client', [fullJar])
+    registerUi('testIslandShadows', 'island-shadows', 'detunedstring.IslandShadowsTest',
+        'Checks daylight shadows on the real first landing at Broken Moon Islands', [fullJar])
     registerUi('testMcvAlerts', 'mcv-alerts', 'detunedstring.CommandUiTest',
         'Checks mobile core alerts and camera tracking', [fullJar]).configure {
         systemProperty 'detuned.mcvAlerts', 'true'

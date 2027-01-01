@@ -149,7 +149,7 @@ public class LiquidUnloader extends Block {
                 p.gives = p.inlet == this && b.canUnload() && b.canDumpLiquid(this, liquid)
                     && (!(b.block instanceof Conduit || b.block instanceof DirectionLiquidBridge) || b.front() == this);
                 p.takes = !p.storage && b.acceptLiquid(p.inlet, liquid)
-                    && (b.liquids.current() == liquid || b.liquids.currentAmount() <= 0f
+                    && (b.block instanceof LiquidSplitter || b.liquids.current() == liquid || b.liquids.currentAmount() <= 0f
                         || !(b.block instanceof LiquidBlock) && b.block.consumesLiquid(liquid));
                 if (p.gives && p.amount > 0f && (source == null || p.betterSource(source))) source = p;
             }

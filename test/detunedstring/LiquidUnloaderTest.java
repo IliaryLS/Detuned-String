@@ -29,6 +29,66 @@ public final class LiquidUnloaderTest {
         storagePriority(unloader);
         directionAndTeams(unloader);
         sharedCores(unloader);
+        splitter();
+    }
+
+    private static void splitter() throws Exception {
+        Block block = Vars.content.block("detuned-string-copper-junction");
+        var steam = Vars.content.liquid("detuned-string-steam-water");
+        check(block instanceof mindustry.world.blocks.liquid.LiquidBlock && block.configurable
+            && block.rotate && steam != null && block.liquidCapacity == 80, "splitter properties");
+        for (int rotation = 0; rotation < 4; rotation++) {
+            McvBehaviorTest.resetWorld();
+            Building split = place(block, 10, 10, Team.sharded);
+            split.rotation = rotation;
+            check(split.config() == steam, "legacy steam axis");
+            Building[] outlets = new Building[4];
+            for (int i = 0; i < 4; i++) {
+                var offset = arc.math.geom.Geometry.d4(i);
+                outlets[i] = place(Blocks.conduit, 10 + offset.x, 10 + offset.y, Team.sharded);
+                outlets[i].rotation = i;
+            }
+            split.configured(null, cryofluid);
+            roundTrip(split);
+            for (var liquid : new mindustry.type.Liquid[]{cryofluid, water, steam}) {
+                check(split.acceptLiquid(outlets[0], liquid), "refused connected pipe");
+                split.handleLiquid(outlets[0], liquid, 12f);
+            }
+            split.enabled = false;
+            split.update();
+            close(split.liquids.get(steam), 12, "disabled flow");
+            split.enabled = true;
+            split.update();
+            for (var liquid : new mindustry.type.Liquid[]{cryofluid, water, steam}) {
+                float total = split.liquids.get(liquid);
+                for (int i = 0; i < 4; i++) {
+                    float amount = outlets[i].liquids.get(liquid);
+                    boolean straight = (i & 1) == (rotation & 1);
+                    if (straight) check((amount > 0) == (liquid == cryofluid), "incorrect straight output");
+                    if (!straight) {
+                        check(amount == 0 || liquid != cryofluid, "selected liquid escaped on side");
+                        check(outlets[i].liquids.currentAmount() > 0f, "empty side output");
+                        check(split.canDumpLiquid(outlets[i], liquid) == (liquid != cryofluid), "side filter");
+                    }
+                    total += amount;
+                }
+                close(total, 12, "splitter converted or lost liquid");
+            }
+            split.configured(null, null);
+            check(split.config() == steam, "clear must restore steam");
+            var enemy = place(Blocks.conduit, 11, 10, Team.crux);
+            check(!split.acceptLiquid(enemy, steam) && !split.canDumpLiquid(enemy, steam), "hostile transfer");
+            var legacy = new ByteArrayOutputStream();
+            var data = new DataOutputStream(legacy);
+            data.writeFloat(.45f);
+            data.writeFloat(.75f);
+            data.writeInt(12345);
+            split.configured(null, water);
+            var input = new DataInputStream(new ByteArrayInputStream(legacy.toByteArray()));
+            split.read(new Reads(input), (byte)0);
+            check(split.config() == steam && input.readInt() == 12345, "old crafter record boundary");
+        }
+        System.out.println("[PASS] Liquid splitter rotations, filters, conservation, enemy, disable and save migration");
     }
 
     private static void filters(Block unloader) throws Exception {

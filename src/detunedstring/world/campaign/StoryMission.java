@@ -9,7 +9,6 @@ import mindustry.gen.Groups;
 import mindustry.gen.Unit;
 import mindustry.type.Planet;
 import mindustry.type.Sector;
-import mindustry.world.blocks.logic.LogicBlock.LogicBuild;
 
 import static detunedstring.DetunedStringMod.name;
 import static mindustry.Vars.*;
@@ -20,22 +19,13 @@ public final class StoryMission {
 
     private StoryMission() {}
 
-    static void openEbb() {
-        if (!StoryLanding.surface(state.getSector()) || state.getSector().id != 15 || state.isEditor()
-            || !(world.build(219, 171) instanceof LogicBuild route)) return;
-        // The old bridge tutorial shrinks the playable map to 80x140, killing inbound
-        // ships and hiding the required lab. Keep its signs without granting either lesson.
-        state.rules.limitMapArea = false;
-        String code = route.code.replace("jump routeCheck equal area 2", "set area 2\njump routeCheck always 0 0");
-        if (!code.equals(route.code)) route.updateCode(code);
-    }
-
     public static void install(Planet chorda) {
         // An empty wave list during the experiment or city prologue is not a capture.
         for (int id : new int[]{15, 2, 63}) {
             chorda.sectors.set(id, new Sector(chorda, chorda.sectors.get(id).tile) {
                 @Override public boolean isCaptured() {
-                    if (!info.wasCaptured || !super.isCaptured()) return false;
+                    if (!info.wasCaptured) return false;
+                    if (id == 15 ? !isBeingPlayed() && !hasBase() : !super.isCaptured()) return false;
                     var rules = isBeingPlayed() ? state.rules : save != null && save.meta != null ? save.meta.rules : null;
                     // A previous win remains part of campaign history. It does not win a new attempt.
                     return rules == null || !rules.tags.containsKey(StoryLanding.tag)
@@ -87,14 +77,6 @@ public final class StoryMission {
         };
     }
 
-    private static boolean measured() {
-        if (!(world.build(387, 100) instanceof LogicBuild lab)) return false;
-        var phase = lab.executor.optionalVar("phase");
-        // The western chamber publishes phase 2 only after both labelled samples survive
-        // the full comparison. The eastern wither demonstration is optional.
-        return phase != null && phase.num() == 2;
-    }
-
     static boolean activeSources() {
         var node = content.block(name("activated-doralia"));
         var seed = content.unit(name("doralia-seed"));
@@ -110,7 +92,7 @@ public final class StoryMission {
 
     private static boolean complete(int id) {
         return switch (id) {
-            case 15 -> measured();
+            case 15 -> EbbExperiment.assimilation.retained();
             case 2 -> state.rules.waveTeam.cores().isEmpty() && !activeSources();
             case 63 -> state.wave >= 91 && !spawner.isSpawning()
                 && !Groups.unit.contains(u -> u.team == state.rules.waveTeam && u.isEnemy() && u.isValid() && u.health > 0);
@@ -123,7 +105,7 @@ public final class StoryMission {
         if (!StoryLanding.surface(here) || net.client() || state.isEditor() || !state.isGame()
             || state.gameOver || here.id == 41 || !StoryLanding.prerequisite(here)) return;
         var r = state.rules;
-        if (r.tags.containsKey(occupied)) return;
+        if (r.tags.containsKey(occupied) || (here.id == 15 && !StoryLanding.active())) return;
         if (!r.tags.containsKey(cleared)) {
             if (!complete(here.id)) {
                 if (!headless && here.id != 63) r.mission = Core.bundle.get("detuned-string.fleet.goal-" + here.id);
@@ -141,6 +123,10 @@ public final class StoryMission {
             r.tags.remove(cleared);
             return;
         }
+        if (here.id == 15) {
+            EbbMission.capture();
+            return;
+        }
         r.tags.put(occupied, "1");
         if (here.id == 63) {
             // The old victory processor can only see fixed cores. The epilogue also
@@ -152,6 +138,6 @@ public final class StoryMission {
         Call.sectorCapture();
         // Keep free-play lessons and optional post-war restoration available.
         if (here.id != 2) r.disableWorldProcessors = false;
-        if (here.id == 15 || here.id == 2) here.planet.sectors.get(here.id == 15 ? 2 : 63).preset.unlock();
+        if (here.id == 2) here.planet.sectors.get(63).preset.unlock();
     }
 }

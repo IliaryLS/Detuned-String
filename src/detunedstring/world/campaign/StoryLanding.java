@@ -9,6 +9,7 @@ import mindustry.content.Blocks;
 import mindustry.game.EventType;
 import mindustry.game.Schematic;
 import mindustry.game.Schematics;
+import mindustry.gen.Call;
 import mindustry.gen.Groups;
 import mindustry.logic.LVar;
 import mindustry.type.ItemSeq;
@@ -101,6 +102,8 @@ public final class StoryLanding {
         if (!(world.build(drop) instanceof CoreBlock.CoreBuild core) || core.team != rules.defaultTeam)
             throw new IllegalStateException("Story launch site missing");
         rules.tags.put(tag, staging);
+        // Fleet arrivals need the coast beyond the laboratory teaching corridor.
+        if (s.id == 15 && rules.limitMapArea) Call.setMapArea(0, 0, world.width(), world.height());
         rules.tags.put(anchor, String.valueOf(drop));
         rules.canGameOver = false;
         rules.tags.put(baseCap, String.valueOf(rules.unitCap));
@@ -138,6 +141,7 @@ public final class StoryLanding {
 
     static void enlist(FleetVoyages fleet, List<Ship> members, Sector via) {
         var rules = state.rules;
+        if (EbbMission.active() && rules.limitMapArea) Call.setMapArea(0, 0, world.width(), world.height());
         if (!active()) {
             var core = rules.defaultTeam.core();
             if (core == null) return;

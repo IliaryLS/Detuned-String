@@ -44,7 +44,6 @@ public final class FleetVoyages {
     public static void registerEvents() {
         SaveVersion.addCustomChunk(FleetSave.key, new FleetSave());
         Events.on(EventType.ResetEvent.class, e -> local = null);
-        Events.on(EventType.WorldLoadEndEvent.class, e -> StoryMission.openEbb());
         Events.on(EventType.PlayEvent.class, e -> restoreHandoff());
         Events.on(EventType.WorldLoadEvent.class, e -> local = null);
         Events.on(EventType.SaveWriteEvent.class, e -> FleetSave.index());

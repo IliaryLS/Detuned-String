@@ -56,7 +56,8 @@ public class CampaignSectorBehaviorTest {
 
         test7OrbitalReconstruction();
         BrokenMoonTest.run();
-        System.out.println("ALL 8 CAMPAIGN SECTOR BEHAVIORAL TESTS PASSED!");
+        EbbMissionTest.run();
+        System.out.println("ALL 9 CAMPAIGN SECTOR BEHAVIORAL TESTS PASSED!");
     }
 
     private static void test1SectorPresetsAndGeography() {
@@ -210,7 +211,7 @@ public class CampaignSectorBehaviorTest {
     private static final String[] sectorNames = {
         "broken-moon-islands", "after-the-ebb", "eclipse-shoal", "everlasting-city"
     };
-    private static final int[] expectedProcessors = {38, 37, 47, 10};
+    private static final int[] expectedProcessors = {38, 34, 47, 10};
     private static final Pattern MOD_SYMBOL = Pattern.compile("@detuned-string-[A-Za-z0-9_-]+");
 
     private static void assertNative(String name, int items) {
@@ -268,7 +269,7 @@ public class CampaignSectorBehaviorTest {
             }
             assertTrue(processors == expectedProcessors[i], name + " unexpected processor count " + processors);
         }
-        System.out.println("[PASS] Test 3: Native maps, rules, loadouts, story references and 132 processors");
+        System.out.println("[PASS] Test 3: Native maps, rules, loadouts, story references and 129 processors");
     }
 
     private static void test4SectorEntryAndSave() {

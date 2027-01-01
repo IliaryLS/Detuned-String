@@ -34,8 +34,12 @@ public class DetunedSectors {
             showSectorLandInfo = true;
         }};
 
+        // A peaceful map is normally considered conquered on arrival. F1 owns this event.
         afterTheEbb = new SectorPreset("after-the-ebb", DetunedPlanets.chorda, 15) {{
             difficulty = 4;
+            overrideLaunchDefaults = true;
+            allowLaunchSchematics = allowLaunchLoadout = false;
+            captureWave = 0;
             addStartingItems = true;
             showSectorLandInfo = true;
         }};

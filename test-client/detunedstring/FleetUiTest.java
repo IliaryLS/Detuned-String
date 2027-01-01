@@ -291,11 +291,14 @@ public final class FleetUiTest extends ClientLauncher {
         ui.planet.show();
     }
 
-    private int landingId, experimentFrames;
+    private int landingId;
+    private double experimentStart;
 
     /** Private origin fixture, unmodified destination map, native campaign dialog and loadout. */
     private void landing() throws Exception {
-        if (frame == 569 && !state.rules.tags.containsKey("detuned-string-story-cleared") && experimentFrames++ < 800) return;
+        // Logic advances state.tick from real frame time, independently of Time.delta.
+        if (frame == 569 && !state.rules.tags.containsKey("detuned-string-story-cleared")
+            && state.tick - experimentStart < 540) return;
         switch (++frame) {
             case 12 -> {
                 start();
@@ -336,9 +339,10 @@ public final class FleetUiTest extends ClientLauncher {
                 check(lead.health == hp, "health reset");
                 landingId = lead.id;
                 Core.camera.position.set(lead.x - 125f, lead.y);
-                // Keep the sample lifetime on the same clock as the processor's real @tick.
-                Time.setDeltaProvider(() -> arc.math.Mathf.clamp(Core.graphics.getDeltaTime() * 60f, .0001f, maxDeltaClient));
+                // Operate F1 from RTS before the first core arrives. The native trial lasts 480 ticks.
+                experimentStart = state.tick;
                 world.build(378, 115).configTapped();
+                check(state.rules.tags.containsKey("detuned-string-ebb-assimilation"), "F1 did not start from RTS");
             }
             case 463 -> shot("landing");
             case 570 -> {
