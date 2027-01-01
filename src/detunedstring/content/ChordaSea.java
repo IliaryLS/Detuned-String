@@ -19,8 +19,8 @@ public final class ChordaSea {
 
     public static void load() {
         // Floor blending follows registration order, from deep water towards the beach.
-        deep = floor("deep-seawater", Blocks.deepwater, "2a717c");
-        water = floor("seawater", Blocks.water, "38a094");
+        deep = floor("deep-seawater", Blocks.deepwater, "34899a");
+        water = floor("seawater", Blocks.water, "48b2aa");
         sand = floor("sand-seawater", Blocks.sandWater, "67b0a4");
         darksand = floor("darksand-seawater", Blocks.darksandWater, "3b6b71");
     }
