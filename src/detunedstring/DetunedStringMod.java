@@ -20,6 +20,7 @@ import detunedstring.entities.bullet.DetunedSpawnBulletType;
 import detunedstring.entities.units.DetunedMcvUnit;
 import detunedstring.graphics.InterplanetaryWarpFx;
 import detunedstring.graphics.MeltdownFx;
+import detunedstring.graphics.ParadoxLens;
 import detunedstring.graphics.SubmergedHull;
 import detunedstring.graphics.WaterRenderer;
 import detunedstring.input.McvDeployPlacement;
@@ -81,6 +82,7 @@ public class DetunedStringMod extends Mod {
             if (!Vars.headless) {
                 RadarStats.install();
                 SubmergedHull.load();
+                ParadoxLens.install();
             }
             if (!Vars.headless && Vars.ui != null && Vars.ui.hudfrag != null) {
                 McvDeployCommand.loadIcons();
