@@ -76,7 +76,7 @@ final class WaterImpact {
             Draw.color(Color.white, 1f - depth * depth);
             slice.v = hull.v + dv * i;
             slice.v2 = hull.v + dv * (i + 1);
-            water.draw(slice, sx, sy, beam, length / bands, angle, false);
+            water.draw(slice, sx, sy, beam, length / bands, angle);
         }
         Draw.reset();
 

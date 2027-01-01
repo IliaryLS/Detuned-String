@@ -23,7 +23,6 @@ import mindustry.gen.Groups;
 import mindustry.gen.Icon;
 import mindustry.gen.Unit;
 import mindustry.graphics.Layer;
-import mindustry.type.UnitType;
 
 import static mindustry.Vars.*;
 
@@ -32,7 +31,8 @@ public final class WaterRenderer {
     private static final String setting = "detuned-string-reflections";
     private final Color tint = new Color();
     private Shader wake;
-    private final Sunlight sunlight = new Sunlight(WaterSurface::water);
+    private final Sunlight sunlight = new Sunlight();
+    private WaterReflection reflection;
     private final Rect view = new Rect();
     private final WaterProjection surface = new WaterProjection();
     private final Seq<Pulse> pulses = new Seq<>();
@@ -52,6 +52,11 @@ public final class WaterRenderer {
                 Log.warn("[detuned-string] Using simple wakes: @", ex.getMessage());
             }
             sunlight.load();
+            try {
+                reflection = new WaterReflection(surface);
+            } catch (RuntimeException ex) {
+                Log.warn("[detuned-string] Reflections unavailable: @", ex.getMessage());
+            }
             ui.settings.addCategory(Core.bundle.get("ui.detuned-string-lighting"), Icon.image,
                 table -> {
                     table.checkPref(setting, true);
@@ -64,6 +69,7 @@ public final class WaterRenderer {
         Events.on(EventType.DisposeEvent.class, e -> {
             clear();
             sunlight.dispose();
+            if (reflection != null) reflection.dispose();
             if (wake != null) wake.dispose();
         });
         Events.run(EventType.Trigger.afterGameUpdate, () -> now += Time.delta);
@@ -72,6 +78,7 @@ public final class WaterRenderer {
 
     private void clear() {
         sunlight.clear();
+        if (reflection != null) reflection.clear();
         tracks.clear();
         wrecks.clear();
         pulses.clear();
@@ -138,10 +145,11 @@ public final class WaterRenderer {
         pass++;
         surface.view(viewer);
         Core.camera.bounds(view).grow(96f);
-        reflect = Core.settings.getBool(setting, true);
+        reflect = reflection != null && Core.settings.getBool(setting, true);
         float z = Draw.z(), stroke = Lines.getStroke();
         Draw.z(Layer.debris - 1.2f);
-        sunlight.schedule(viewer, reflect);
+        sunlight.schedule(viewer, reflect ? reflection::replaces : null);
+        if (reflect) reflection.schedule(viewer, sunlight.enabled());
         Groups.unit.intersect(view.x, view.y, view.width, view.height, this::unit);
         Draw.z(Layer.debris + 0.2f);
         var it = tracks.entries();
@@ -206,21 +214,7 @@ public final class WaterRenderer {
         if (dived || u.inFogTo(viewer)
             || (u.type instanceof StealthAircraftType air && air.concealed(u, viewer))) return;
         sunlight.unit(u);
-        if (!reflect) return;
-        TextureRegion r = u.type.fullIcon;
-        if (r == null || !r.found()) return;
-        float w = r.width * r.scl(), h = r.height * r.scl(), rot = u.rotation - 90f;
-        // Looking up at the underside retains the heading in the water plane. Use the
-        // vanilla projected height for aircraft and a short freeboard for surface units.
-        float e = u.isFlying() ? Mathf.clamp(u.elevation, u.type.shadowElevation, 1f) * u.type.shadowElevationScl
-            : 0.16f + u.hitSize * (u.type.naval ? 0.019f : 0.032f);
-        Draw.color(Color.white, u.isFlying() ? 0.42f : 0.34f);
-        var tile = world.tileWorld(u.x + UnitType.shadowTX * e, u.y + UnitType.shadowTY * e);
-        if (WaterSurface.water(tile)) {
-            Draw.mixcol(tint.set(WaterProjection.color(tile)).mul(0.78f), u.isFlying() ? 0.28f : 0.48f);
-        }
-        surface.draw(r, u.x + UnitType.shadowTX * e, u.y + UnitType.shadowTY * e, w, h, rot, true);
-        Draw.reset();
+        if (reflect) reflection.add(u);
     }
 
     /** Sample in world space. Old samples stay behind when a ship turns or stops. */

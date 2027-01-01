@@ -4,13 +4,15 @@ import arc.Core;
 import arc.func.Boolf;
 import arc.graphics.Color;
 import arc.graphics.g2d.Draw;
+import arc.graphics.g2d.TextureRegion;
 import arc.graphics.gl.Shader;
 import arc.math.Mat;
 import arc.math.Mathf;
 import arc.math.geom.Rect;
+import arc.struct.Seq;
 import arc.util.Log;
-import arc.util.Time;
 import mindustry.content.Blocks;
+import mindustry.content.Items;
 import mindustry.core.World;
 import mindustry.game.Team;
 import mindustry.gen.Unit;
@@ -19,6 +21,7 @@ import mindustry.graphics.Shaders;
 import mindustry.type.UnitType;
 import mindustry.world.Tile;
 import mindustry.world.blocks.defense.Wall;
+import mindustry.world.blocks.environment.Floor;
 import mindustry.world.blocks.environment.StaticWall;
 
 import static mindustry.Vars.*;
@@ -29,26 +32,27 @@ final class Sunlight {
     private static final float length = Mathf.len(UnitType.shadowTX, UnitType.shadowTY);
     static final float sx = UnitType.shadowTX / length, sy = UnitType.shadowTY / length;
     private static final float stockLayer = Layer.block - 1f;
-    private final Boolf<Tile> reflective;
     private final Rect bounds = new Rect();
     private final float[] quad = new float[24];
     private int[] heights = new int[0];
     private Shader shader;
+    private final Seq<Unit> units = new Seq<>();
+    private TextureRegion sprite;
     private ShadowPass replacement;
-    private boolean enabled, reflections;
+    private boolean enabled;
     private Team viewer;
-
-    Sunlight(Boolf<Tile> reflective) {
-        this.reflective = reflective;
-    }
+    private Boolf<Tile> replaced;
 
     void load() {
         try {
             shader = new Shader(tree.get("shaders/detuned-string-sun.vert"), tree.get("shaders/detuned-string-sun.frag")) {
                 @Override public void apply() {
                     setUniformf("u_slope", sx / sy);
-                    setUniformf("u_phase", Time.time * 0.047f);
-                    setUniformf("u_cast", enabled ? 1f : 0f);
+                    setUniformi("u_unit", sprite == null ? 0 : 1);
+                    if (sprite != null) {
+                        setUniformf("u_region", sprite.u, sprite.v, sprite.u2 - sprite.u, sprite.v2 - sprite.v);
+                        setUniformf("u_tile", tilesize / (sprite.width * sprite.scl()), tilesize / (sprite.height * sprite.scl()));
+                    }
                 }
             };
             replacement = new ShadowPass();
@@ -62,6 +66,7 @@ final class Sunlight {
     void clear() {
         if (replacement != null) replacement.restore();
         heights = new int[0];
+        units.clear();
         viewer = null;
     }
 
@@ -73,37 +78,106 @@ final class Sunlight {
         shader = null;
     }
 
-    void schedule(Team team, boolean reflect) {
+    boolean enabled() {
+        return enabled;
+    }
+
+    void schedule(Team team, Boolf<Tile> replaced) {
+        this.replaced = replaced;
         viewer = team;
-        reflections = reflect;
+        units.clear();
         // Leave another renderer's custom darkness shader in control.
         enabled = shader != null && Core.settings.getBool(setting, true)
             && Shaders.darkness != null && Shaders.darkness.getClass() == Shaders.DarknessShader.class;
         float z = Draw.z();
         if (enabled) {
             // SpriteBatch adds 16 before sorting. A single float step at z=29 rounds away.
+            Draw.draw(Layer.debris - 1.2f, this::drawUnits);
             Draw.drawRange(stockLayer, 0.0001f, replacement::begin, replacement::restore);
+            Draw.draw(stockLayer + 0.05f, this::draw);
         }
-        if (shader != null && (enabled || reflections)) Draw.draw(stockLayer + 0.05f, this::draw);
         Draw.z(z);
     }
 
-    // Called only for visible, surfaced units. Native aircraft and elevated legs already project.
+    // Material is read from the receiving tile. Never infer it from the caster's centre.
+    // Each step adds 0.058 tiles to the maximum penumbra radius.
+    private static int material(Floor floor) {
+        if (floor == Blocks.grass || floor == Blocks.moss || floor == Blocks.sporeMoss ||
+            floor == Blocks.snow || floor.name.equals("detuned-string-overgrown-plaza")) return 4;
+        if (floor == Blocks.sand || floor == Blocks.darksand || floor.itemDrop == Items.sand) return 3;
+        if (floor == Blocks.dirt || floor == Blocks.mud || floor == Blocks.iceSnow) return 2;
+        if (floor.name.startsWith("metal-floor") || floor.name.startsWith("metal-tiles-") ||
+            floor.name.startsWith("dark-panel-") || floor.name.equals("detuned-string-weathered-deck")) return 0;
+        return 1;
+    }
+
+    static float reach(Unit unit) {
+        return Mathf.clamp(0.13f + unit.hitSize * (unit.type.naval ? 0.009f : 0.014f), 0.18f, 0.70f)
+            * (1f - unit.drownTime);
+    }
+
+    // Called only for visible, surfaced units. Do not duplicate native aircraft shadows.
     void unit(Unit unit) {
         var type = unit.type;
-        if (!enabled || type.flying || unit.isFlying() || type.shadowRegion == null || !type.shadowRegion.found()) return;
-        float reach = Mathf.clamp(0.13f + unit.hitSize * (type.naval ? 0.009f : 0.014f), 0.18f, 0.70f)
-            * (1f - unit.drownTime);
-        if (reach <= type.shadowElevation * type.shadowElevationScl + 0.04f) return;
-        float x = unit.x + UnitType.shadowTX * reach, y = unit.y + UnitType.shadowTY * reach;
-        if (!world.floorWorld(x, y).canShadow || (state.rules.fog && !fogControl.isVisible(viewer, x, y))) return;
-        Draw.color(0f, 0f, 0f, (type.shadowElevation > 0f ? 0.17f : 0.28f) * (1f - unit.drownTime));
-        Draw.rect(type.shadowRegion, x, y, unit.rotation - 90f);
-        Draw.color();
+        if (enabled && !type.flying && !unit.isFlying() && type.shadowRegion != null && type.shadowRegion.found()) {
+            units.add(unit);
+        }
+    }
+
+    private void drawUnits() {
+        if (units.isEmpty()) return;
+        Draw.shader(shader);
+        try {
+            for (Unit unit : units) {
+                var type = unit.type;
+                float reach = reach(unit);
+                if (reach <= type.shadowElevation * type.shadowElevationScl + 0.04f) continue;
+                if (sprite != type.shadowRegion) {
+                    Draw.flush();
+                    sprite = type.shadowRegion;
+                }
+                silhouette(unit.x + UnitType.shadowTX * reach, unit.y + UnitType.shadowTY * reach,
+                    unit.rotation - 90f, (type.shadowElevation > 0f ? 0.17f : 0.28f) * (1f - unit.drownTime));
+            }
+        } finally {
+            Draw.shader();
+            sprite = null;
+            units.clear();
+        }
+    }
+
+    // The same silhouette can span grass and metal. Clip its bounding box to the tile grid,
+    // keeping continuous sprite coordinates across each change of filter width.
+    private void silhouette(float x, float y, float angle, float alpha) {
+        float w = sprite.width * sprite.scl(), h = sprite.height * sprite.scl();
+        if (w <= 0f || h <= 0f) return;
+        float c = Mathf.cosDeg(angle), s = Mathf.sinDeg(angle);
+        float rx = (Math.abs(c) * w + Math.abs(s) * h) / 2f + 2f;
+        float ry = (Math.abs(s) * w + Math.abs(c) * h) / 2f + 2f;
+        int left = World.toTile(x - rx), right = World.toTile(x + rx);
+        int bottom = World.toTile(y - ry), top = World.toTile(y + ry);
+        for (int j = bottom; j <= top; j++) for (int i = left; i <= right; i++) {
+            Tile t = world.tile(i, j);
+            if (t == null || !t.floor().canShadow || (state.rules.fog && !fogControl.isVisibleTile(viewer, i, j))) continue;
+            if (replaced != null && replaced.get(t)) continue;
+            float color = Color.toFloatBits(material(t.floor()) * 0.25f, 0f, 0f, alpha);
+            for (int k = 0; k < 4; k++) {
+                float px = (i + (k < 2 ? -0.5f : 0.5f)) * tilesize;
+                float py = (j + (k == 1 || k == 2 ? 0.5f : -0.5f)) * tilesize;
+                int q = k * 6;
+                quad[q] = px;
+                quad[q + 1] = py;
+                quad[q + 2] = color;
+                quad[q + 3] = 0.5f + ((px - x) * c + (py - y) * s) / w;
+                quad[q + 4] = 0.5f + ((px - x) * s - (py - y) * c) / h;
+                quad[q + 5] = 0f;
+            }
+            Draw.vert(sprite.texture, quad, 0, quad.length);
+        }
     }
 
     // A height byte is the vertical reach in 1/125 tiles. Use even bytes for Arc's packed alpha.
-    private int height(Tile t) {
+    static int height(Tile t, Team viewer) {
         if (t == null || (state.rules.fog && !fogControl.isVisibleTile(viewer, t.x, t.y))) return 0;
         var b = t.block();
         if (b == Blocks.air || b.privileged || b.customShadow || !b.displayShadow(t)) return 0;
@@ -126,7 +200,7 @@ final class Sunlight {
         if (heights.length < size) heights = new int[size];
         int i = 0;
         for (int y = y0; y < y1 + 2; y++) for (int x = x0; x < x1 + 2; x++) {
-            heights[i++] = height(world.tile(x, y));
+            heights[i++] = height(world.tile(x, y), viewer);
         }
 
         Draw.shader(shader);
@@ -138,8 +212,7 @@ final class Sunlight {
                     heights[n + 2] | heights[nn] | heights[nn + 1] | heights[nn + 2]) == 0) continue;
                 Tile t = world.tile(x, y);
                 if (!t.floor().canShadow || (state.rules.fog && !fogControl.isVisibleTile(viewer, x, y))) continue;
-                boolean wet = reflections && t.block() == Blocks.air && reflective.get(t);
-                if (!enabled && !wet) continue;
+                float surface = 2f * material(t.floor());
                 float near = Color.toFloatBits(heights[p + 1], heights[n], heights[n + 1], heights[p + 2]);
                 float far = Color.toFloatBits(heights[n + 2], heights[nn], heights[nn + 1], heights[nn + 2]);
                 for (int k = 0; k < 4; k++) {
@@ -148,7 +221,7 @@ final class Sunlight {
                     quad[j] = (x + a - 0.5f) * tilesize;
                     quad[j + 1] = (y + b - 0.5f) * tilesize;
                     quad[j + 2] = near;
-                    quad[j + 3] = a + (wet ? 2f : 0f);
+                    quad[j + 3] = surface + a;
                     quad[j + 4] = b;
                     quad[j + 5] = far;
                 }

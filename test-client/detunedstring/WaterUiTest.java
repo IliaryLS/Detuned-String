@@ -108,6 +108,7 @@ public class WaterUiTest extends ClientLauncher {
         Core.settings.put("commandmodehold", false);
         Core.settings.put("screenshake", 0);
         Core.settings.put("fpscap", 0);
+        Core.settings.put(sideKey, true);
         Core.settings.put(key, true);
         Core.camera.position.set(cx, cy);
         renderer.setScale(5f);
@@ -464,6 +465,9 @@ public class WaterUiTest extends ClientLauncher {
                 int d = y - shore;
                 var floor = d < -3 ? deep : d < -1 ? sea : d < 0 ? (x < 56 || x >= 70 ? dark : sand)
                     : x < 56 || x >= 73 ? Blocks.darksand : d < 4 ? Blocks.sand : d < 6 ? Blocks.dacite : Blocks.grass;
+                if (y >= 64 && y < 87) {
+                    floor = x < 56 ? Blocks.grass : x < 64 ? Blocks.sand : x < 72 ? Blocks.stone : Blocks.metalFloor;
+                }
                 tiles.set(x, y, new Tile(x, y, floor, Blocks.air, Blocks.air));
             }
             tiles.getn(19, 77).setBlock(Blocks.coreShard, own);
@@ -486,7 +490,11 @@ public class WaterUiTest extends ClientLauncher {
         }
         for (int x = 70; x <= 75; x++) world.tile(x, 57).setBlock(Blocks.titaniumWall, own);
         for (int y = 54; y < 57; y++) world.tile(75, y).setBlock(Blocks.titaniumWall, own);
+        // The top wall has dry sand on the left and another wall below. Its west face
+        // should still reflect in the one tile of water diagonally to its southwest.
         world.tile(69, 53).setBlock(Blocks.titaniumWall, own);
+        world.tile(69, 52).setBlock(Blocks.thoriumWall, own);
+        for (int x = 69; x <= 73; x++) world.tile(x, 51).setBlock(Blocks.thoriumWall, own);
     }
 
     // Read the exact same paused frame with and without the casters. Check each pixel of
@@ -506,7 +514,57 @@ public class WaterUiTest extends ClientLauncher {
         return changed;
     }
 
+    private int transition(byte[] after, int tileX) {
+        // Measure the 4% to 26% dimming band against the exact same piece of floor.
+        Vec2 start = Core.camera.project(tileX * 8f, 75.52f * 8f).cpy();
+        int width = 0;
+        for (int px = 0; px < 16; px++) {
+            int x = (int)start.x + px;
+            for (int y = (int)start.y; y < (int)start.y + 32; y++) {
+                int i = (y * 1280 + x) * 4;
+                int a = 0, b = 0;
+                for (int c = 0; c < 3; c++) {
+                    a += bare[i + c] & 255;
+                    b += after[i + c] & 255;
+                }
+                if (b < a * 0.96f && b > a * 0.74f) width++;
+            }
+        }
+        return Math.round(width / 16f);
+    }
+
+    private void materials(int tick) {
+        Core.camera.position.set(cx, 74 * 8);
+        switch (tick) {
+            case 5 -> {
+                bare = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                for (int x = 50; x < 79; x++) world.tile(x, 77).setBlock(Blocks.titaniumWall, own);
+                for (int x = 52; x <= 76; x += 8) {
+                    world.tile(x, 79).setBlock(Blocks.titaniumWallLarge, own);
+                    var mech = UnitTypes.fortress.spawn(own, x * 8f, 72 * 8f);
+                    mech.rotation = 210f;
+                }
+                state.set(State.playing);
+            }
+            case 17 -> state.set(State.paused);
+            case 20 -> {
+                shot("materials");
+                var after = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                int grass = transition(after, 52), sand = transition(after, 60);
+                int rock = transition(after, 68), metal = transition(after, 76);
+                System.out.printf("[MATERIAL] grass=%d sand=%d stone=%d metal=%d%n", grass, sand, rock, metal);
+                check(grass > sand && sand > rock && rock > metal && metal <= 2, "shadow softness order");
+                System.out.println("[PASS] One wall across grass, sand, stone and metal");
+                System.exit(0);
+            }
+        }
+    }
+
     private void lighting(int tick) {
+        if (tick > 75) {
+            materials(tick - 76);
+            return;
+        }
         if (tick > 0) check(stock == mindustry.graphics.Shaders.darkness, "stock darkness shader not restored");
         switch (tick) {
             case 0 -> coast();
@@ -552,6 +610,11 @@ public class WaterUiTest extends ClientLauncher {
                 ship = spawn("momentum", own, 65 * 8, 46 * 8, 16);
                 escort = UnitTypes.risso.spawn(own, 55 * 8, 47 * 8);
                 escort.rotation = 335f;
+                Unit border = UnitTypes.dagger.spawn(own, 57 * 8, 51.65f * 8);
+                border.rotation = 245f;
+                var crossing = UnitTypes.zenith.spawn(own, 53 * 8, 51.25f * 8);
+                crossing.rotation = 205f;
+                crossing.command().setStance(UnitStance.holdFire);
                 plane = UnitTypes.zenith.spawn(own, 74 * 8, 46 * 8);
                 plane.rotation = 150f;
                 plane.command().setStance(UnitStance.holdFire);
@@ -572,7 +635,33 @@ public class WaterUiTest extends ClientLauncher {
                 System.out.printf("[SUN] ground=%d ship=%d aircraft=%d%n", ground, hull, air);
                 check(ground > 100 && hull > 100 && air == 0, "wrong unit shadow coverage");
                 System.out.println("[PASS] Directional shadows, native fringe removal, shoreline, inner corners and toggle recovery");
-                System.exit(0);
+                Core.settings.put(sideKey, true);
+                Core.settings.put(key, false);
+            }
+            case 75 -> {
+                shot(chorda ? "chorda-dry" : "shore-dry");
+                int wall = 0, hull = 0, air = 0, land = 0, diagonal = 0;
+                int crossing = 0, naval = 0, mech = 0;
+                byte[] dry = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                for (int i = 0; i < dry.length; i += 4) {
+                    if (dry[i] == cast[i] && dry[i + 1] == cast[i + 1] && dry[i + 2] == cast[i + 2]) continue;
+                    Vec2 p = Core.camera.unproject(i / 4 % 1280 + 0.5f, i / 4 / 1280 + 0.5f);
+                    if (!world.tileWorld(p.x, p.y).floor().isLiquid) land++;
+                    else if (p.x < 53 * 8 && p.y > 48 * 8) crossing++;
+                    else if (p.x >= 53 * 8 && p.x < 56.5f * 8 && p.y < 48 * 8) naval++;
+                    else if (p.x >= 56 * 8 && p.x < 58 * 8 && p.y > 50 * 8) mech++;
+                    else if (p.x >= 68.20f * 8 && p.x < 68.32f * 8 && p.y > 52.38f * 8 && p.y < 52.49f * 8) diagonal++;
+                    else if (p.y > 51 * 8 && p.x >= 58 * 8 && p.x < 64 * 8) wall++;
+                    else if (p.y < 49 * 8 && p.x > 70 * 8) air++;
+                    else if (p.y < 49 * 8 && p.x > 60 * 8 && p.x < 69 * 8) hull++;
+                }
+                System.out.printf("[EDGES] wall=%d ship=%d aircraft=%d land=%d diagonal=%d%n", wall, hull, air, land, diagonal);
+                System.out.printf("[VANILLA] shore=%d risso=%d dagger=%d%n", crossing, naval, mech);
+                check(crossing > 100 && naval > 50 && mech > 20, "missing vanilla silhouette");
+                check(!world.tile(68, 53).floor().isLiquid && world.tile(68, 52).floor().isLiquid && diagonal > 8,
+                    "west face clipped at diagonal shore");
+                check(wall > 120 && hull > 120 && air > 60 && land == 0, "reflection coverage");
+                System.out.println("[PASS] Shoreline edges and full unit silhouettes clipped to water");
             }
         }
     }
