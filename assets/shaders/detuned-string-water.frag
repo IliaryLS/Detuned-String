@@ -33,6 +33,32 @@ void main(){
         gl_FragColor = vec4(0.58 * max(-pressure, 0.0), max(pressure, 0.0), 0.0, 0.0);
         return;
     }
+    if(u_mode == 5){
+        // Localised travelling wave. Store signed world-space slopes in
+        // separate additive channels, never an illuminated strip.
+        float edge = max(0.0, 1.0 - dot(v_uv, v_uv));
+        vec2 n = v_water.rg * 2.0 - 1.0;
+        float arg = 6.2831853 * (4.0 * v_wake.g * dot(v_uv, n) + v_wake.b);
+        vec2 tilt = n * cos(arg);
+        float side = v_water.b * 3.0 - 1.0;
+        if(side > 1.5){
+            // Small, shearing eddies under the propeller wash.
+            vec2 crossFlow = vec2(-n.y, n.x);
+            float crossPhase = dot(v_uv, crossFlow) * 7.0;
+            tilt = n * sin(arg + 1.7 * sin(crossPhase)) + crossFlow * cos(crossPhase - arg * 0.72);
+        }
+        if(abs(side) > 0.5 && side < 1.5){
+            // The cusp is the envelope of the freely travelling groups.
+            // Its outward normal is rotated a further 35 degrees from n.
+            vec2 outward = n * 0.816497 + vec2(-n.y, n.x) * (side * 0.577350);
+            float d = dot(v_uv, outward) - 0.15;
+            float flank = d * 9.0 * (1.0 - smoothstep(0.0, 0.37, abs(d)));
+            tilt = tilt * (1.0 - smoothstep(0.04, 0.65, d)) - outward * flank;
+        }
+        tilt *= v_wake.r * edge * edge;
+        gl_FragColor = max(vec4(tilt.x, -tilt.x, tilt.y, -tilt.y), vec4(0.0));
+        return;
+    }
     if(u_mode == 3){
         float r = max(0.0, 1.0 - dot(v_uv, v_uv));
         gl_FragColor = vec4(vec3(1.0), 0.18 * v_wake.r * r * r * r);
@@ -40,7 +66,7 @@ void main(){
     }
     float bank = (v_wake.g * 2.0 - 1.0) * clamp(3.0 * v_uv.x, -1.0, 1.0);
     float y = v_uv.y, x = abs(v_uv.x) * (1.0 + 0.085 * bank);
-    float life = v_wake.r * (1.0 - smoothstep(1.12, 1.66, y)) * (1.0 - 0.27 * bank);
+    float life = (v_wake.b * 1.5) * v_wake.r * (1.0 - smoothstep(1.12, 1.66, y)) * (1.0 - 0.27 * bank);
     float d = max(0.0, y - 0.38);
     float blade = 1.50 * sqrt(max(0.0, y + 0.021));
     float lip = x - min(blade, 0.93 + 0.53 * d);
@@ -66,18 +92,11 @@ void main(){
         float lane = max(0.0, 0.85 - 1.22 * max(0.0, y - 0.76));
         float inward = filteredRim(x - lane, width + 0.04 * d) * power
             * smoothstep(0.62, 0.92, y) * (1.0 - smoothstep(1.40, 1.67, y));
-        // A moving pressure band crosses the shoulder and leaves the hull.
-        // Drive only nearby cells. Previously the entire historical V was
-        // forced every frame and sprang back together at a stop.
-        float period = 12.0 * v_water.g + 0.56;
-        float phase = 6.2831853 * (v_wake.b - (x - 0.90) / (1.20 * period));
-        // The two sides overlap more on narrow hulls.
-        float scale = 1.0 - 0.50 * smoothstep(0.07, 0.145, v_water.g);
-        float train = cos(phase) * power * scale * smoothstep(0.20, 0.42, y)
-            * (1.0 - smoothstep(0.87, 1.32, y)) * rim(x - 1.22, 0.56);
-        float contact = 1.0 - 0.58 * smoothstep(0.46, 1.18, y);
-        gl_FragColor = vec4(1.70 * bowWave * contact + 0.16 * stern + 0.46 * inward + 0.88 * max(train, 0.0),
-            1.15 * stern + 1.32 * max(-train, 0.0), 0.0, 0.0);
+        // A steady translating footprint. Outgoing gravity waves retain
+        // their own momentum after leaving the shoulders.
+        float contact = 1.0 - 0.40 * smoothstep(0.46, 1.18, y);
+        gl_FragColor = vec4(1.82 * bowWave * contact + 0.16 * stern + 0.58 * inward,
+            1.15 * stern, 0.0, 0.0);
         return;
     }
     float value = crest * (1.0 + 0.10 * facing) + echo - shadow;

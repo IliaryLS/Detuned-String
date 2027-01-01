@@ -10,6 +10,8 @@ import arc.graphics.g2d.Draw;
 import arc.graphics.gl.FrameBuffer;
 import arc.graphics.gl.Shader;
 import arc.math.geom.Vec2;
+import arc.scene.ui.Slider;
+import arc.scene.ui.layout.Table;
 import arc.struct.StringMap;
 import arc.util.Buffers;
 import arc.util.Reflect;
@@ -25,6 +27,7 @@ import mindustry.core.ContentLoader;
 import mindustry.entities.Damage;
 import mindustry.entities.Effect;
 import mindustry.entities.Puddles;
+import mindustry.entities.abilities.Ability;
 import mindustry.entities.bullet.ArtilleryBulletType;
 import mindustry.entities.bullet.BasicBulletType;
 import mindustry.entities.bullet.ExplosionBulletType;
@@ -156,11 +159,15 @@ public class WaveUiTest extends ClientLauncher {
     // Read a fixed world rectangle, irrespective of the viewport padding of the FBO.
     // beginBind/endBind preserve the previous framebuffer without changing the viewport.
     private void read(String name) {
+        read(name, 1);
+    }
+
+    private void read(String name, int stride) {
         FrameBuffer target = Reflect.get(waves, name);
         check(target != null, "missing GPU field " + name);
         int left = Reflect.get(waves, "left"), bottom = Reflect.get(waves, "bottom");
-        int x = (cx - left) / spacing - half, y = (cy - bottom) / spacing - half;
-        int w = 2 * half, h = 2 * half;
+        int x = ((cx - left) / spacing - half) / stride, y = ((cy - bottom) / spacing - half) / stride;
+        int w = 2 * half / stride, h = w;
         check(x >= 0 && x + w <= target.getWidth() && y >= 0 && y + h <= target.getHeight(), "probe bounds");
         pixels.clear();
         target.beginBind();
@@ -359,7 +366,10 @@ public class WaveUiTest extends ClientLauncher {
         }
     }
 
-    private int outer, initial;
+    private int[] cruiseRows;
+    private boolean[] driven;
+    private float pressureDrift;
+    private final double[] stopSlope = new double[2], stopDistance = new double[2];
     private float idleWash;
     private boolean sampleWash;
     private byte[] clearWater, whiteWater;
@@ -384,8 +394,69 @@ public class WaveUiTest extends ClientLauncher {
         return (red + green + blue) * 4f / (3 * clearWater.length);
     }
 
-    // One fixed transect. Follow a crest while the ship is at full speed,
-    // then a second crest across the stop, without ever moving the probe.
+    // Translation along X preserves each row's integrated pressure. Compare
+    // R and G separately so a travelling band cannot hide in a signed sum.
+    private void cruisePressure(int t) {
+        read("input");
+        if (t == 0) driven = new boolean[half * half];
+        Arrays.fill(driven, false);
+        int[] rows = new int[4 * half];
+        int total = 0, delta = 0;
+        for (int y = -half; y < half; y++) for (int x = -half; x < half; x++) {
+            int i = index(x, y);
+            int r = pixels.get(i) & 255, g = pixels.get(i + 1) & 255;
+            if ((r | g | pixels.get(i + 2)) == 0) continue;
+            check(y >= -6 * density && y < 6 * density, "forced distant wake");
+            driven[(y + half) / 2 * half + (x + half) / 2] = true;
+            rows[2 * (y + half)] += r;
+            rows[2 * (y + half) + 1] += g;
+            total += r + g;
+        }
+        if (t > 44) {
+            check(total == 0, "stationary hull still driving waves");
+            return;
+        }
+        // t=44 was rendered before the first zero-velocity command.
+        check(total > 0 && (t == 44 || ship.vel.len() > 0.9f), "missing cruise pressure");
+        if (t == 0) cruiseRows = rows;
+        for (int i = 0; i < rows.length; i++) delta += Math.abs(rows[i] - cruiseRows[i]);
+        pressureDrift = Math.max(pressureDrift, (float)delta / total);
+    }
+
+    // Each swell texel spans four pressure cells. Follow the distribution
+    // of slope on each side, independent of crest spacing or phase.
+    private void cruiseSwell(int t) {
+        read("swell", 2);
+        for (int side = 0; side < 2; side++) {
+            double sum = 0, moment = 0, free = 0;
+            for (int d = 0; d < half / 2; d++) {
+                int y = side == 0 ? half / 2 + d : half / 2 - 1 - d;
+                for (int x = 0; x < half; x++) {
+                    int cell = y * half + x, i = cell * 4;
+                    int dx = (pixels.get(i) & 255) - (pixels.get(i + 1) & 255);
+                    int dy = (pixels.get(i + 2) & 255) - (pixels.get(i + 3) & 255);
+                    double slope = Math.sqrt(dx * dx + dy * dy) / 255d;
+                    sum += slope;
+                    moment += slope * (2 * d + 1) * spacing;
+                    if (!driven[cell] && 2 * d >= 4 * density) free += slope;
+                }
+            }
+            double distance = sum == 0 ? 0 : moment / sum;
+            System.out.printf("[CRUISE] t=%d side=%d x=%.2f pressureDrift=%.5f slope=%.3f free=%.3f distance=%.2f%n",
+                t, side, ship.x - cx, pressureDrift, sum, free, distance);
+            check(free > 0, "no unforced swell on side " + side);
+            if (t == 44) {
+                stopSlope[side] = sum;
+                stopDistance[side] = distance;
+            }
+            if (t == 68) {
+                check(distance > stopDistance[side] + 2f * spacing, "swell did not move out after stopping");
+                check(sum < stopSlope[side], "swell did not decay after stopping");
+            }
+        }
+    }
+
+    // Sail at full speed, stop for 24 ticks and restart on the same heading.
     private void cruising(int tick) {
         if (tick == 0) {
             map(false, false);
@@ -409,26 +480,10 @@ public class WaveUiTest extends ClientLauncher {
             System.out.printf("[WASH] idle=%.2f restarted=%.2f%n", idleWash, resumed);
             check(idleWash > 1 && Math.abs(idleWash - resumed) < idleWash * 0.20f, "restart flashed or cleared old wash");
         }
-        if (t < 0 || t > 60 || t % 4 != 0) return;
-        int x = -2 * density;
-        read("input");
-        for (int y = 6 * density; y < half; y++) {
-            int i = index(x, y);
-            check((pixels.get(i) | pixels.get(i + 1) | pixels.get(i + 2)) == 0, "forced distant wake");
-        }
-        read("current");
-        boolean first = t == 0 || t == 36;
-        int low = first ? 4 * density : outer, high = first ? 7 * density : outer + 7;
-        int best = low;
-        for (int d = low + 1; d <= high; d++) if (height(x, d) > height(x, best)) best = d;
-        float h = height(x, best);
-        System.out.printf("[CRUISE] t=%d ship=%.2f offset=%d height=%.5f%n", t, ship.x - cx, best, h);
-        check(h > 0.002f && h >= height(x, best - 1) && h >= height(x, best + 1), "lost free crest");
-        if (first) initial = best;
-        else check(best >= outer + 2 && best <= outer + 7, "stalled or jumping crest");
-        outer = best;
-        if (t == 32) check(outer - initial >= 32 && ship.vel.len() > 0.9f, "wave only spread after stopping");
-        if (t == 60) check(outer - initial >= 22, "discontinuous wave during stop");
+        if (t < 0 || t > 68) return;
+        cruisePressure(t);
+        if (t == 0 || t == 16 || t == 32 || t >= 44 && (t - 44) % 8 == 0) cruiseSwell(t);
+        if (t == 68) check(pressureDrift < 0.05f, "pulsing pressure on a constant-speed hull");
     }
 
     private static final int weatherFrames = 126;
@@ -1064,6 +1119,84 @@ public class WaveUiTest extends ClientLauncher {
         return Groups.effect.contains(e -> e.effect == effect && e.within(cx + dx * tilesize, cy, 2f));
     }
 
+    private void wade(int dx) {
+        Unit wader = spawn(UnitTypes.dagger, dx);
+        wader.splashTimer = 7f + wader.hitSize / 8f;
+        wader.update();
+        wader.remove();
+    }
+
+    private static final int presetFrames = 76;
+    private static final String waterKey = "detuned-string-water-";
+    private Table options;
+    private float nativeTrail, drawnTrail;
+    private int lightRain;
+
+    // Change the actual preset controls with both a moving ship and active
+    // rain. A postDraw check alone would always see the restored trail width.
+    private void presets(int tick) {
+        if (tick == 0) {
+            map(false, false);
+            Core.camera.position.set(cx, cy);
+            world.tile(70, 52).setFloor(Blocks.water.asFloor());
+            options = ui.settings.getCategories().find(c -> c.table.find(waterKey + "off") != null).table;
+            ship = spawn(UnitTypes.risso, -8);
+            nativeTrail = ship.type.trailScl;
+            int slot = ship.abilities.length;
+            ship.abilities = Arrays.copyOf(ship.abilities, slot + 1);
+            ship.abilities[slot] = new Ability() {
+                @Override public void draw(Unit u) {
+                    drawnTrail = u.type.trailScl;
+                }
+            };
+            Core.settings.put("showweather", true);
+            renderer.drawWeather = true;
+            renderer.weatherAlpha = 1f;
+            Weathers.rain.create(1f, 720f).opacity = 1f;
+        }
+        ship.rotation = 0f;
+        ship.vel.set(ship.speed(), 0f);
+        if (tick == 12 || tick == presetFrames - 1) {
+            check(nativeTrail > 0f && drawnTrail == 0f && ship.type.trailScl == nativeTrail, "balanced trail suppression");
+            check(splashSuppressed && Reflect.get(waves, "swell") != null, "missing balanced weather or swell");
+            if (tick == 12) {
+                options.find(waterKey + "off").fireClick();
+                wade(6);
+            } else {
+                Weathers.rain.remove();
+                Core.settings.put("showweather", showWeather);
+                renderer.drawWeather = drawWeather;
+                renderer.weatherAlpha = weatherAlpha;
+                System.out.printf("[PASS] Vanilla step, trail and rain restored. Light rain peak=%d, zero slider silent%n", lightRain);
+            }
+        }
+        if (tick == 16) {
+            check(drawnTrail == nativeTrail && !splashSuppressed && ringAt(6, Fx.ripple), "missing stock water visuals");
+            check(Reflect.get(waves, "input") == null && Reflect.get(waves, "swell") == null, "vanilla retained wave fields");
+            options.find(waterKey + "light").fireClick();
+        }
+        if (tick >= 20 && tick <= 66) {
+            check(drawnTrail == 0f && splashSuppressed && !ringAt(6, Fx.ripple), "light mode left stock water visuals");
+            check(Reflect.get(waves, "swell") == null, "light mode allocated extra slope field");
+            read("input");
+            int hull = 0, rain = 0;
+            for (int i = 0; i < pixels.limit(); i += 4) {
+                hull += pixels.get(i) & 255;
+                rain = Math.max(rain, pixels.get(i + 2) & 255);
+            }
+            check(hull > 0 && Weathers.rain.isActive(), "light mode lost hull pressure or weather");
+            if (tick <= 42) lightRain = Math.max(lightRain, rain);
+            else check(rain == 0, "zero rain slider still generated impulses");
+            if (tick == 42) {
+                check(lightRain > 0, "no light rain control");
+                Slider slider = options.find(waterKey + "rain");
+                slider.setValue(0f);
+            }
+            if (tick == 66) options.find(waterKey + "balanced").fireClick();
+        }
+        drawnTrail = -1f;
+    }
+
     // Real floor effects, a puddle on sand and matching controls on dry sand.
     // Retire the units immediately so the next frame cannot add another step.
     private void surfaceRings(int tick) {
@@ -1077,10 +1210,7 @@ public class WaveUiTest extends ClientLauncher {
             }
         }
         if (tick == 2) {
-            Unit wader = spawn(UnitTypes.dagger, -6);
-            wader.splashTimer = 7f + wader.hitSize / 8f;
-            wader.update();
-            wader.remove();
+            wade(-6);
 
             Unit drowning = spawn(UnitTypes.dagger, -2);
             float delta = Time.delta;
@@ -1427,7 +1557,8 @@ public class WaveUiTest extends ClientLauncher {
                 verify();
             }
             int pressure = extra - scenes.length * 40;
-            if (pressure >= 599) salvo(pressure - 599);
+            if (pressure >= 599 + presetFrames) salvo(pressure - 599 - presetFrames);
+            else if (pressure >= 599) presets(pressure - 599);
             else if (pressure >= 594) surfaceRings(pressure - 594);
             else if (pressure >= 487) fallbackSteps(pressure - 487);
             else if (pressure >= 366) footsteps(pressure - 366);

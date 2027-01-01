@@ -184,7 +184,7 @@ void reflectSurface(){
     float phase = u_time * 0.047 * u_motion;
     float y = floor(v_point.y * 0.8);
     float wave = sin(y * 0.82 + phase) + 0.55 * sin(y * 2.11 - phase * 1.13 + v_point.x * 0.028);
-    vec4 field = waveField(v_point.xy);
+    vec4 field = waveField(v_point.xy, vec3(0.0));
     vec2 tilt = (field.xy + vec2(1.18, 0.54) * v_surge) * wet;
     // The projected eye is fixed in map space. Facets grazing the eye catch
     // light. Fast changes of normal break up the image at a moving crest.

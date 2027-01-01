@@ -83,7 +83,7 @@ final class WaterCrash {
 
         @Override public int at(Position pos, float pitch, float volume) {
             if (pos instanceof Unit u && u.type.deathSound == this && pitch == 1f &&
-                volume == u.type.deathSoundVolume && atSea(u)) return -1;
+                volume == u.type.deathSoundVolume && WaterSettings.enabled() && atSea(u)) return -1;
             return original.at(pos, pitch, volume);
         }
 

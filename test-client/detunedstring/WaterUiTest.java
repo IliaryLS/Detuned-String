@@ -57,6 +57,8 @@ public class WaterUiTest extends ClientLauncher {
     private Unit sub, ship, skim, plane, scout, enemySub, escort;
     private UnitStance dive;
     private Button toggle, solarToggle;
+    private Table options;
+    private static final String water = "detuned-string-water-";
     private Slider shadowLength;
     private final double[] off = new double[120], on = new double[120];
     private byte[] withReflections;
@@ -137,6 +139,12 @@ public class WaterUiTest extends ClientLauncher {
         Core.scene.getViewport().project(p);
         Core.scene.touchDown(Math.round(p.x), Math.round(p.y), 0, KeyCode.mouseLeft);
         Core.scene.touchUp(Math.round(p.x), Math.round(p.y), 0, KeyCode.mouseLeft);
+    }
+
+    private Button option(String key) {
+        String text = Core.bundle.get("setting." + key + ".name");
+        return options.find(e -> e instanceof Button button &&
+            button.find(child -> child instanceof Label l && l.getText().toString().equals(text)) != null);
     }
 
     private ImageButton diveButton() {
@@ -1146,18 +1154,32 @@ public class WaterUiTest extends ClientLauncher {
                         && cat.table.getSettings().contains(s -> s.name.equals(lengthKey))
                         && cat.table.getSettings().contains(s -> s.name.equals(solarKey))
                         && !cat.table.getSettings().contains(s -> s.name.equals("detuned-string-binary-sun")), "settings category");
-                    shadowLength = cat.table.find(e -> e instanceof Slider);
-                    solarToggle = (Button)cat.table.getChildren().get(cat.table.getSettings().indexOf(s -> s.name.equals(solarKey)));
+                    options = cat.table;
+                    shadowLength = options.find(e -> e instanceof Slider slider && slider.getMinValue() == 50);
+                    solarToggle = option(solarKey);
                     check(shadowLength != null && shadowLength.getMinValue() == 50 && shadowLength.getMaxValue() == 150
                         && shadowLength.getStepSize() == 5 && Integer.valueOf(100).equals(Core.settings.getDefault(lengthKey))
                         && Boolean.FALSE.equals(Core.settings.getDefault(solarKey)), "shadow controls and defaults");
                     shadowLength.setValue(100);
                     Core.settings.put(solarKey, false);
-                    toggle = (Button)cat.table.getChildren().first();
+                    toggle = option(key);
                     Table menu = Reflect.get(ui.settings, "menu");
                     click(menu.find(e -> e instanceof TextButton b && b.getText().toString().equals("光影")));
                 }
+                case 52 -> click(options.find(water + "light"));
+                case 53 -> {
+                    for (var name : new String[]{"spread", "dispersion", "turbulence"}) {
+                        check(Core.settings.getInt(water + name) == 0, "light preset " + name);
+                    }
+                    click(options.find(water + "off"));
+                }
+                case 54 -> {
+                    check(!Core.settings.getBool(water + "enabled") && Core.settings.getBool(key), "vanilla preset");
+                    click(options.find(water + "balanced"));
+                }
                 case 57 -> {
+                    check(Core.settings.getBool(water + "enabled") && Core.settings.getInt(water + "spread") == 100,
+                        "balanced preset");
                     shot("lighting");
                     click(toggle);
                 }

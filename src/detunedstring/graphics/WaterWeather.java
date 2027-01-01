@@ -86,20 +86,20 @@ final class WaterWeather {
             float opacity = renderer.weatherAlpha * event.opacity * event.weather.opacityMultiplier;
             if (opacity <= 0f || event.intensity <= 0f) continue;
             if (event.weather instanceof RainWeather rain) {
-                if (!state.isPaused() && time > start) {
-                    rain(rain, event.intensity, opacity, start, time);
+                if (!state.isPaused() && time > start && WaterSettings.rain() > 0f) {
+                    rain(rain, event.intensity, opacity, start, time, WaterSettings.rain());
                 }
             } else if (event.weather instanceof ParticleWeather storm && storm.useWindVector && storm.force > 0f) {
                 wind.mulAdd(event.windVector, Mathf.clamp(storm.force * 10f) * event.intensity * opacity);
             }
         }
-        wind.limit(1f);
+        wind.limit(1f).scl(WaterSettings.wind());
     }
 
     // Weather.drawSplashes in v160.8 gives each slot a fixed phase and a
     // new world position per cycle. Displace water once per birth, even
     // at high FPS and when the camera scrolls.
-    private void rain(RainWeather rain, float intensity, float opacity, float start, float time) {
+    private void rain(RainWeather rain, float intensity, float opacity, float start, float time, float gain) {
         if (rain.splashTimeScale <= 0f || rain.density <= 0f) return;
         float scale = renderer.minScale();
         spread.setCentered(Core.camera.position.x, Core.camera.position.y,
@@ -117,7 +117,7 @@ final class WaterWeather {
             y = spread.y + Mathf.mod(y - cycle * 453 - spread.y, spread.height);
             if (!view.contains(x, y) || !surface.waterAt(x, y) || world.tileWorld(x, y).floor().liquidDrop != rain.liquid) continue;
             float size = 0.68f + 0.32f * phase;
-            drops.add(x, y, 4.0f * size, 0.105f * size * Mathf.clamp(opacity) * (0.55f + 0.45f * intensity));
+            drops.add(x, y, 4.0f * size, 0.105f * gain * size * Mathf.clamp(opacity) * (0.55f + 0.45f * intensity));
         }
     }
 }

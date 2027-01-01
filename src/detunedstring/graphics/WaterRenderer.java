@@ -42,7 +42,7 @@ public final class WaterRenderer {
     private final Rect view = new Rect();
     private final WaterProjection surface = new WaterProjection();
     private final WaterContacts contacts = new WaterContacts(surface, view);
-    private final WaterWaves waves = new WaterWaves(surface, contacts);
+    private final WaterWaves waves = new WaterWaves(surface, contacts, sunlight);
     private final WaterCrash crash = new WaterCrash();
     private WaterImpact.WreckShader wreckShader;
     private final WaterOrdnance ordnance = new WaterOrdnance();
@@ -88,6 +88,7 @@ public final class WaterRenderer {
             }
             ui.settings.addCategory(Core.bundle.get("ui.detuned-string-lighting"), Icon.image,
                 table -> {
+                    WaterSettings.add(table);
                     table.checkPref(setting, true);
                     table.checkPref(iceSetting, true);
                     table.checkPref(WaterLight.setting, false);
@@ -121,7 +122,7 @@ public final class WaterRenderer {
     // WaterMove reads trailScl for both ribbons immediately after UnitType.draw.
     // Keep the native trail history intact, including when the wake shader fails.
     private void hideTrails() {
-        if (wake == null || player == null || !state.isGame()) return;
+        if (wake == null || player == null || !state.isGame() || !WaterSettings.enabled()) return;
         for (var track : tracks.values()) {
             if (track.seen != pass || track.lost >= 0f || !(track.unit instanceof WaterMovec)) continue;
             UnitType type = track.unit.type;
@@ -156,6 +157,7 @@ public final class WaterRenderer {
     }
 
     private void impact(Unit u) {
+        if (!WaterSettings.enabled()) return;
         // Keep the generic blast detector from turning an airburst back into a water impact.
         if ((u.type.naval || u.type.flying) && !u.isMissile() && SurfaceEffects.water(u.tileOn())) {
             ordnance.claim(u.x, u.y);
@@ -232,6 +234,10 @@ public final class WaterRenderer {
 
     private void draw() {
         if (player == null || !state.isGame()) return;
+        if (!WaterSettings.enabled()) {
+            if (viewer != null) clear();
+            return;
+        }
         if (viewer != null && viewer != player.team()) clear();
         viewer = player.team();
         pass++;
@@ -385,7 +391,7 @@ public final class WaterRenderer {
         final float[] xs = new float[count], ys = new float[count], headings = new float[count],
             turns = new float[count], strengths = new float[count], births = new float[count];
         int cursor, seen;
-        float last, angle, moving, bank, phase;
+        float last, angle, moving, bank;
         float prevX, prevY, measured;
         float lost = -1f;
         int samples;
@@ -421,14 +427,16 @@ public final class WaterRenderer {
                 moving = 0f;
                 return;
             }
-            // Roll the pressure outwards while under way. A wider hull
-            // displaces a longer wave. Stopping leaves both height buffers alone.
-            phase = (phase + dt * (0.6f + 0.4f * moving) / (12f + 0.56f * halfBeam)) % 1f;
-            if (now - last < 4f) return;
+            float interval = now - last;
+            if (interval < 4f) return;
             float turn = Mathf.clamp(Mathf.mod(unit.rotation - angle + 180f, 360f) - 180f, -24f, 24f);
             angle = unit.rotation;
             last = now;
             bank = Mathf.lerp(bank, turn / 24f, 0.48f);
+            if (!dived && interval <= 9f && distance < Math.max(12f, length * 0.62f)
+                && wake != null && waves.available()) {
+                waves.packets.emit(unit.x, unit.y, angle, length, halfBeam, fullSpeed * moving, moving, interval, now);
+            }
             if (now - births[cursor] > 100f) samples = 0;
             samples = Math.min(samples + 1, count);
             cursor = (cursor + 1) % count;
@@ -442,7 +450,7 @@ public final class WaterRenderer {
         }
 
         boolean hasFoam() {
-            return !dived && samples >= 2 && now - births[cursor] < 100f;
+            return !dived && samples >= 2 && now - births[cursor] < 100f && WaterSettings.foam() > 0f;
         }
 
         // Integrate the white wash along the actual propeller path. The
@@ -450,6 +458,7 @@ public final class WaterRenderer {
         // samples. Broad overlapping kernels remain smooth at bends.
         void drawFoam() {
             if (!hasFoam()) return;
+            float foam = WaterSettings.foam();
             for (int k = 1; k < samples; k++) {
                 int i = (cursor - k + count) % count, j = (i + 1) % count;
                 float age = (now - (births[i] + births[j]) * 0.5f) / 100f;
@@ -464,7 +473,7 @@ public final class WaterRenderer {
                 float rise = Mathf.clamp(age * 6f);
                 float opacity = speed * rise * rise * (3f - 2f * rise) * (1f - age) * (1f - age)
                     * dist / (steps * radius);
-                Draw.color(opacity, 0f, 0f, 1f);
+                Draw.color(Mathf.clamp(opacity * foam), 0f, 0f, 1f);
                 for (int n = 0; n < steps; n++) {
                     float f = (n + 0.5f) / steps;
                     surface.foam(Mathf.lerp(xs[i], xs[j], f), Mathf.lerp(ys[i], ys[j], f), radius);
@@ -479,7 +488,8 @@ public final class WaterRenderer {
             }
             if (moving <= 0f || lost >= 0f) return;
             float pressure = moving * moving;
-            Draw.color(pressure * (2f - pressure), 0.5f + bank * 0.5f, phase, 1f);
+            // The pressure depends on hull speed, never on the clock.
+            Draw.color(pressure * (2f - pressure), 0.5f + bank * 0.5f, WaterSettings.hull() / 1.5f, 1f);
             surface.hull(unit.x, unit.y, Mathf.cosDeg(unit.rotation), Mathf.sinDeg(unit.rotation), length, halfBeam);
         }
 

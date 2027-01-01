@@ -28,10 +28,13 @@ final class WaterWaves {
     static final int density = 8;
     private static final int spacing = tilesize / density;
     private static final Color zero = new Color(0x80008000);
+    private static final Blending slopes = new Blending(Gl.one, Gl.one, Gl.one, Gl.one);
     private static final Blending add = new Blending(Gl.one, Gl.one, Gl.zero, Gl.one);
     private final WaterProjection surface;
     private final WaterContacts contacts;
     private final WaterWeather weather;
+    private final Sunlight sun;
+    final WaterPackets packets = new WaterPackets();
     private final Mat saved = new Mat();
     private final Seq<Pass> passes = new Seq<>();
     private final float[] quad = new float[24];
@@ -39,13 +42,16 @@ final class WaterWaves {
     private int hitCount;
     private Shader step, wake;
     private Runnable ribbons;
-    private FrameBuffer current, next, input;
+    private FrameBuffer current, next, input, swell;
+    private boolean swellReady, noSwell;
+    private float now;
     private int left, bottom, width, height, originX, originY, steps;
     private float last, until;
     private boolean active, firstStep, fresh = true;
     int mode;
 
-    WaterWaves(WaterProjection surface, WaterContacts contacts) {
+    WaterWaves(WaterProjection surface, WaterContacts contacts, Sunlight sun) {
+        this.sun = sun;
         this.contacts = contacts;
         weather = new WaterWeather(surface);
         Events.run(EventType.Trigger.postDraw, weather::restore);
@@ -58,10 +64,10 @@ final class WaterWaves {
     private static String extend(String source) {
         int main = source.indexOf("void main()");
         if (main < 0) throw new IllegalArgumentException("Unknown liquid shader");
-        return source.substring(0, main) + common() + "\nvec2 waveUV;\n" +
+        return source.substring(0, main) + common() + "\nuniform vec3 u_incident;\nvec2 waveUV;\n" +
             source.substring(main).replace("void main()", "void drawLiquid()").replace("v_texCoords", "waveUV") +
             "\nvoid main(){\n" +
-            "    vec4 field = waveField(v_texCoords * u_resolution + u_campos);\n" +
+            "    vec4 field = waveField(v_texCoords * u_resolution + u_campos, u_incident);\n" +
             "    waveUV = v_texCoords + field.xy / u_resolution;\n" +
             "    drawLiquid();\n" +
             "    gl_FragColor.rgb *= 1.0 + field.z;\n" +
@@ -90,6 +96,10 @@ final class WaterWaves {
         @Override public void apply() {
             super.apply();
             uniforms(this);
+            float b = sun.companion, a = 1f - b;
+            float gain = WaterSettings.lighting();
+            setUniformf("u_incident", gain * Sunlight.sy * (a * sun.primary.x + b * sun.secondary.x),
+                gain * Sunlight.sy * (a * sun.primary.y + b * sun.secondary.y), gain);
         }
     }
 
@@ -129,7 +139,13 @@ final class WaterWaves {
 
     void uniforms(Shader shader) {
         shader.setUniformf("u_wind", weather.wind.x, weather.wind.y);
+        boolean radiating = active && swellReady && swell != null;
+        shader.setUniformf("u_radiating", radiating ? 1f : 0f);
         if (active && current != null) {
+            if (radiating) {
+                swell.getTexture().bind(6);
+                shader.setUniformi("u_swell", 6);
+            }
             current.getTexture().bind(2);
             input.getTexture().bind(3);
             Gl.activeTexture(Gl.texture0);
@@ -149,6 +165,7 @@ final class WaterWaves {
     void clear() {
         restore();
         weather.clear();
+        packets.clear();
         active = false;
         fresh = true;
         until = 0;
@@ -161,7 +178,9 @@ final class WaterWaves {
         if (current != null) current.dispose();
         if (next != null) next.dispose();
         if (input != null) input.dispose();
-        current = next = input = null;
+        if (swell != null) swell.dispose();
+        swellReady = false;
+        current = next = input = swell = null;
     }
 
     void dispose() {
@@ -199,6 +218,8 @@ final class WaterWaves {
         restore();
         boolean enabled = available();
         weather.update(enabled);
+        now = time;
+        if (!enabled || noSwell) packets.clear();
         // Keep the existing world-space field when the camera zoom changes
         // during pause. Do not consume any pending impulses before resuming.
         if (state.isPaused()) {
@@ -210,6 +231,7 @@ final class WaterWaves {
         if (sailing || hitCount > 0 || contacts.sources.size > 0 || contacts.steps.size > 0) until = time + 125f;
         // Rain ripples are smaller and use their own queue. Never shorten
         // the remaining travel of a ship wake or an impact.
+        if (packets.active()) until = Math.max(until, time + 2f);
         if (weather.drops.size > 0) until = Math.max(until, time + 55f);
         active = enabled && time < until;
         if (!active) {
@@ -269,6 +291,7 @@ final class WaterWaves {
                 fresh = false;
             }
             sources();
+            radiate();
             Blending.disabled.apply();
             try {
                 // Two half-ticks keep the wave speed at 1.2 world units/tick in water.
@@ -306,30 +329,79 @@ final class WaterWaves {
             float strength = data[i + 3];
             float color = Color.toFloatBits(Math.abs(strength), strength < 0f ? 1f : 0f, 0f, 1f);
             float x = data[i], y = data[i + 1], radius = data[i + 2];
-            if (surface.clear(x, y, radius)) {
-                patch(x, y, radius, color, x - radius, y - radius, x + radius, y + radius);
-            } else {
-                // Walk out from the centre. A disc wider than a one-tile
-                // breakwater must not excite the disconnected water behind it.
-                for (int dir : Mathf.signs) {
-                    int cx = World.toTile(x), cy = World.toTile(y);
-                    int min = World.toTile(x - radius), max = World.toTile(x + radius);
-                    int end = World.toTile(y + dir * radius);
-                    for (int row = cy; dir * (row - end) <= 0; row += dir) {
-                        if (medium(cx, row) == 0) break;
-                        int left = cx, right = cx;
-                        while (left > min && medium(left - 1, row) != 0) left--;
-                        while (right < max && medium(right + 1, row) != 0) right++;
-                        min = left;
-                        max = right;
-                        if (dir > 0 && row == cy) continue;
-                        patch(x, y, radius, color, (left - 0.5f) * tilesize, (row - 0.5f) * tilesize,
-                            (right + 0.5f) * tilesize, (row + 0.5f) * tilesize);
-                    }
+            disc(x, y, radius, color);
+        }
+        Draw.shader();
+    }
+
+    // A half-resolution slope buffer costs one extra bilinear read on
+    // active wakes. Calm water and the light preset skip this pass.
+    private void radiate() {
+        swellReady = false;
+        if (!packets.active() || noSwell) return;
+        if (swell == null) {
+            try {
+                swell = new FrameBuffer(width / 2, height / 2);
+                swell.getTexture().setFilter(TextureFilter.linear);
+            } catch (RuntimeException ex) {
+                noSwell = true;
+                packets.clear();
+                Log.warn("[detuned-string] Using hull pressure alone: @", ex.getMessage());
+                return;
+            }
+        }
+        saved.set(Draw.proj());
+        Blending blend = Draw.getBlend();
+        swell.begin(Color.clear);
+        try {
+            Draw.proj(originX, originY, width * spacing, height * spacing);
+            Draw.blend(slopes);
+            mode = 5;
+            Draw.shader(wake);
+            packets.draw(this, now);
+            Draw.flush();
+            swellReady = packets.active();
+        } finally {
+            Draw.shader();
+            mode = 0;
+            Draw.blend(blend);
+            Draw.proj(saved);
+            swell.end();
+        }
+    }
+
+    boolean wet(float x, float y) {
+        return medium(World.toTile(x), World.toTile(y)) > 0;
+    }
+
+    void packet(float x, float y, float r, float color, float axis) {
+        for (int k = 5; k < quad.length; k += 6) quad[k] = axis;
+        disc(x, y, r, color);
+    }
+
+    private void disc(float x, float y, float radius, float color) {
+        if (surface.clear(x, y, radius)) {
+            patch(x, y, radius, color, x - radius, y - radius, x + radius, y + radius);
+        } else {
+            // Walk out from the centre. A disc wider than a one-tile
+            // breakwater must not excite the disconnected water behind it.
+            for (int dir : Mathf.signs) {
+                int cx = World.toTile(x), cy = World.toTile(y);
+                int min = World.toTile(x - radius), max = World.toTile(x + radius);
+                int end = World.toTile(y + dir * radius);
+                for (int row = cy; dir * (row - end) <= 0; row += dir) {
+                    if (medium(cx, row) == 0) break;
+                    int left = cx, right = cx;
+                    while (left > min && medium(left - 1, row) != 0) left--;
+                    while (right < max && medium(right + 1, row) != 0) right++;
+                    min = left;
+                    max = right;
+                    if (dir > 0 && row == cy) continue;
+                    patch(x, y, radius, color, (left - 0.5f) * tilesize, (row - 0.5f) * tilesize,
+                        (right + 0.5f) * tilesize, (row + 0.5f) * tilesize);
                 }
             }
         }
-        Draw.shader();
     }
 
     private void patch(float cx, float cy, float radius, float color, float left, float bottom, float right, float top) {
