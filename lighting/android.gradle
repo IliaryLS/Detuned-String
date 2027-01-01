@@ -1,0 +1,45 @@
+// Resolve the SDK only when the Android archive is requested.
+def sdk = providers.provider {
+    def home = System.getProperty('user.home')
+    def local = System.getenv('LOCALAPPDATA') ?: "${home}/AppData/Local"
+    def roots = [System.getenv('ANDROID_HOME'), System.getenv('ANDROID_SDK_ROOT'),
+                 "${local}/Android/Sdk", "${home}/Android/Sdk", "${home}/Library/Android/sdk"]
+    def latest = { File dir, String path ->
+        dir.listFiles()?.findAll { it.name ==~ /(?:android-)?\d+(?:\.\d+)*/ }
+            ?.findAll { new File(it, path).isFile() }
+            ?.max { it.name.findAll(/\d+/).collect { it.padLeft(6, '0') }.join() }
+            ?.with { new File(it, path) }
+    }
+    for (String root in roots.findAll()) {
+        def d8 = latest(new File(root, 'build-tools'), 'lib/d8.jar')
+        def platform = latest(new File(root, 'platforms'), 'android.jar')
+        if (d8 && platform) return [d8: d8, platform: platform]
+    }
+    throw new GradleException('Set ANDROID_HOME to an Android SDK with Build Tools (D8) and a platform android.jar.')
+}
+
+def desktop = tasks.named('lightingJar', Jar).flatMap { it.archiveFile }
+def dex = layout.buildDirectory.file('intermediates/lighting/dex.zip')
+def libraries = configurations.lightingCompileClasspath
+def lightingDex = tasks.register('lightingDex', JavaExec) {
+    inputs.files(desktop, libraries, sdk.map { it.platform })
+    outputs.file(dex)
+    classpath = files(sdk.map { it.d8 })
+    mainClass = 'com.android.tools.r8.D8'
+    doFirst {
+        dex.get().asFile.parentFile.mkdirs()
+        args '--min-api', '21', '--lib', sdk.get().platform
+        libraries.each { args '--classpath', it }
+        args '--output', dex.get().asFile, desktop.get().asFile
+    }
+}
+
+tasks.register('lightingUniversal', Zip) {
+    group = 'build'
+    description = 'Packages standalone lighting for desktop and Android using the local SDK'
+    dependsOn lightingDex
+    archiveFileName = 'DetunedStringLightingUniversal.jar'
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    from zipTree(desktop)
+    from(zipTree(dex)) { include 'classes*.dex' }
+}

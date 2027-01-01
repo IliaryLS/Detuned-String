@@ -38,14 +38,35 @@ java {
     targetCompatibility = JavaVersion.VERSION_17
 }
 
+// Mindustry shares class lookup and a file tree across mods. Relocate the
+// client copy at build time so it can coexist with a different full release.
+def lightingShaders = 'shaders/detuned-string-lighting'
+def lightingSources = tasks.register('prepareLightingSources', Sync) {
+    into layout.buildDirectory.dir('generated/sources/lighting')
+    from('src/detunedstring/graphics') {
+        include 'Water*.java', 'Sunlight.java', 'SurfaceEffects.java'
+        into 'detunedstring/lighting/graphics'
+        filteringCharset = 'UTF-8'
+        filter { String line ->
+            line.replace('detunedstring.graphics', 'detunedstring.lighting.graphics')
+                .replace('"shaders/detuned-string-', '"' + lightingShaders + '/detuned-string-')
+        }
+    }
+}
+
 sourceSets {
     main {
         java.srcDirs = ['src']
+    }
+    lighting {
+        java.srcDirs = ['lighting/src', lightingSources]
     }
     test {
         java.srcDirs = ['test']
     }
 }
+
+configurations.lightingCompileOnly.extendsFrom(configurations.compileOnly)
 
 dependencies {
     if (useLocalCache) {
@@ -76,6 +97,56 @@ jar {
     from('assets') {
         include '**'
         exclude 'sprites/generated/**'
+    }
+}
+
+def lightingJar = tasks.register('lightingJar', Jar) {
+    group = 'build'
+    description = 'Packages the standalone client lighting mod for vanilla Mindustry'
+    archiveFileName = 'DetunedStringLighting.jar'
+    inputs.property('modVersion', project.version)
+    from sourceSets.lighting.output
+    from('lighting/mod.hjson') {
+        filteringCharset = 'UTF-8'
+        expand(modVersion: project.version)
+    }
+    from('assets/shaders') {
+        into lightingShaders
+        include 'detuned-string-reflection.vert', 'detuned-string-reflection.frag',
+            'detuned-string-sun.vert', 'detuned-string-sun.frag',
+            'detuned-string-water.vert', 'detuned-string-water.frag',
+            'detuned-string-field.glsl', 'detuned-string-step.frag'
+    }
+    from('assets/bundles') {
+        into 'bundles'
+        include 'bundle.properties', 'bundle_zh_CN.properties'
+        filteringCharset = 'UTF-8'
+        def keys = ['ui.detuned-string-lighting'] as Set
+        ['reflections', 'ice-reflections', 'side-shadows', 'shadow-length', 'solar-shadows'].each { key ->
+            keys.add('setting.detuned-string-' + key + '.name')
+            keys.add('setting.detuned-string-' + key + '.description')
+        }
+        filter { String line -> keys.contains(line.split('=', 2)[0].trim()) ? line : null }
+    }
+}
+
+apply from: 'lighting/android.gradle'
+
+tasks.register('verifyLighting') {
+    group = 'verification'
+    dependsOn lightingJar
+    doLast {
+        new java.util.zip.ZipFile(lightingJar.get().archiveFile.get().asFile).withCloseable { jar ->
+            def files = jar.entries().findAll { !it.directory }.collect { it.name }
+            assert files.containsAll(['mod.hjson', 'detunedstring/lighting/LightingMod.class',
+                'detunedstring/lighting/graphics/WaterRenderer.class', 'detunedstring/lighting/graphics/SurfaceEffects.class'])
+            assert files.count { it.startsWith(lightingShaders + '/') } == 8
+            assert files.every { it in ['mod.hjson', 'META-INF/MANIFEST.MF'] ||
+                it.startsWith('detunedstring/lighting/') || it.startsWith('bundles/') || it.startsWith(lightingShaders + '/') }
+            ['bundles/bundle.properties', 'bundles/bundle_zh_CN.properties'].each { path ->
+                assert jar.getInputStream(jar.getEntry(path)).getText('UTF-8').readLines().size() == 11
+            }
+        }
     }
 }
 
@@ -187,8 +258,91 @@ tasks.register('testBuildingCommand', JavaExec) {
     args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
 }
 
+tasks.register('testWater', JavaExec) {
+    dependsOn tasks.named('jar'), tasks.named('compileTestJava')
+    group = 'verification'
+    description = 'Exercises ship and aircraft impacts, diving, sonar, stealth, snapshots and saves'
+    classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
+    mainClass = 'detunedstring.WaterBehaviorTest'
+    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
+    args file(project.findProperty('waterLegacySave') ?: 'test/fixtures/water-before-4.msav').absolutePath
+}
+
 tasks.register('checkMod') {
+    dependsOn 'testWater'
     group = 'verification'
     description = 'Runs mod verification and all headless behavioral test suites'
-    dependsOn 'verifyMod', 'testEntangle', 'testMcv', 'testDoralia', 'testAntiMissile', 'testNeutralDamage', 'testMissileFuse', 'testTidalSystem', 'testCampaignSectors', 'testHeatOverheat', 'testBuildingCommand'
+    dependsOn 'verifyMod', 'verifyLighting', 'testEntangle', 'testMcv', 'testDoralia', 'testAntiMissile', 'testNeutralDamage', 'testMissileFuse', 'testTidalSystem', 'testCampaignSectors', 'testHeatOverheat', 'testBuildingCommand'
+}
+
+// SDL needs the complete desktop JAR and a graphical session. Keep checkMod headless.
+if (project.hasProperty('mindustryClientJar')) {
+    def desktopJar = files(project.property('mindustryClientJar'))
+    def uiClasses = tasks.register('compileClientUiTest', JavaCompile) {
+        source = fileTree('test-client') { include '**/*.java' }
+        classpath = desktopJar
+        destinationDirectory = layout.buildDirectory.dir('classes/java/client-ui')
+    }
+    tasks.register('testWaterPeers', JavaExec) {
+        group = 'verification'
+        description = 'Checks dive commands, fog and damage over real loopback TCP and UDP with two desktop clients'
+        dependsOn tasks.named('jar'), uiClasses
+        classpath = files(uiClasses, desktopJar)
+        mainClass = 'mindustry.net.WaterPeer'
+        def profile = layout.buildDirectory.dir('water-net').get().asFile
+        workingDir profile
+        doFirst { profile.mkdirs() }
+        args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
+        timeout = java.time.Duration.ofMinutes(4)
+    }
+    tasks.register('testLightingPeers', JavaExec) {
+        group = 'verification'
+        description = 'Connects a lighting-only client to a vanilla host over loopback'
+        dependsOn lightingJar, uiClasses
+        classpath = files(uiClasses, desktopJar)
+        mainClass = 'mindustry.net.WaterPeer'
+        def profile = layout.buildDirectory.dir('lighting-net').get().asFile
+        workingDir profile
+        doFirst { profile.mkdirs() }
+        args = [lightingJar.get().archiveFile.get().asFile.absolutePath, 'lighting']
+        timeout = java.time.Duration.ofMinutes(4)
+    }
+    def registerUi = { String taskName, String folder, String launcher, String purpose, List mods ->
+        tasks.register(taskName, JavaExec) {
+            group = 'verification'
+            description = purpose
+            dependsOn mods, uiClasses
+            classpath = files(uiClasses, desktopJar)
+            mainClass = launcher
+            def profile = layout.buildDirectory.dir(folder).get().asFile
+            workingDir profile
+            systemProperty 'user.home', new File(profile, 'game').absolutePath
+            systemProperty 'user.language', 'zh'
+            systemProperty 'user.country', 'CN'
+            systemProperty 'detuned.recordWater', project.hasProperty('recordWater')
+            args = [profile.absolutePath]
+            timeout = java.time.Duration.ofMinutes(3)
+            doFirst {
+                project.sync {
+                    from mods
+                    into new File(profile, 'game/mods')
+                }
+            }
+        }
+    }
+    def fullJar = tasks.named('jar')
+    def waterUi = registerUi('testWaterUi', 'water-ui', 'detunedstring.WaterUiTest',
+        'Renders a coastal test map and exercises lighting, dives, wrecks and fleet rendering', [fullJar])
+    registerUi('testWaveUi', 'wave-ui', 'detunedstring.WaveUiTest',
+        'Checks shader-driven wakes, shore reflection and damping', [lightingJar])
+    registerUi('testLightingUi', 'lighting-ui', 'detunedstring.LightingUiTest',
+        'Checks the standalone lighting mod on vanilla Mindustry', [lightingJar])
+    registerUi('testLightingBoth', 'lighting-both', 'detunedstring.LightingUiTest',
+        'Checks lighting with both mods installed', [lightingJar, fullJar]).configure {
+        systemProperty 'lighting.both', 'true'
+    }
+    tasks.register('testClientUi') {
+        group = 'verification'
+        dependsOn waterUi
+    }
 }

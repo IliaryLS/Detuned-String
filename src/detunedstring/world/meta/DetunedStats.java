@@ -21,5 +21,10 @@ public final class DetunedStats {
     public static final Stat logicPorts = new Stat("detuned-string-logic-ports", StatCat.function);
     public static final Stat interceptTargets = new Stat("detuned-string-intercept-targets", StatCat.function);
 
+    public static final StatCat radar = new StatCat("detuned-string-radar");
+    public static final Stat radarStrength = new Stat("detuned-string-radar-strength", radar);
+    public static final Stat targetRange = new Stat("detuned-string-target-range", radar);
+    public static final Stat detectionRange = new Stat("detuned-string-detection-range", radar);
+
     private DetunedStats() {}
 }

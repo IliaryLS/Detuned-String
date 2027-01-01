@@ -128,3 +128,7 @@
   - `peregrine.json`：钛弹（已有）、銰（光解）、多诺晶簇（分形）及晶体钍 `spawnBullets[0]`（镇魂曲）。
   - `meridian.json`：晶体钍（寂灭）。
 - **验证覆盖**：`MissileFuseBehaviorTest` 新增 Test 6 校验全部 5 枚导弹加载后均挂载 `DetunedMissileAI` 与 `guided` 模式 `MissileFuseAbility`（共 35 项行为测试）。
+
+## 水域交互与空中雷达
+
+[水域交互与空中雷达 #4](issue-4/README.md) 记录舰船与落水飞机沉没、波纹传播、航迹、岸边倒影、黑藻潜航和掠影分队探测的实现、旧档处理与实测范围。
