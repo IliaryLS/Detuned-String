@@ -22,13 +22,17 @@ vec4 waveField(vec2 pos){
     float ne = waveHeight(uv + d), sw = waveHeight(uv - d);
     float nw = waveHeight(uv + vec2(-d.x, d.y)), se = waveHeight(uv + vec2(d.x, -d.y));
     vec2 slope = vec2(ne + se - nw - sw, ne + nw - se - sw) / 1.40;
-    float curvature = abs(ne + nw + se + sw - 4.0 * waveHeight(uv));
+    float centre = waveHeight(uv);
+    float curvature = abs(ne + nw + se + sw - 4.0 * centre);
     // A sub-texel deadband prevents the last rounding bit from shimmering.
     slope = sign(slope) * max(abs(slope) - 0.00055, vec2(0.0));
     vec2 offset = clamp(-17.0 * slope, -1.45, 1.45);
     vec2 bank = uv + offset * u_area.zw;
     if(texture2D(u_source, bank).a < source.a * 0.88) offset = vec2(0.0);
     float light = clamp(dot(slope, vec2(-0.678, -0.735)) * 5.6, -0.16, 0.33);
-    float crest = source.r * 0.69 - source.g * 0.14;
+    // Light follows the moving surface, never the pressure stencil. The
+    // shoulder keeps a travelling crest legible as its energy dissipates.
+    float rise = max(0.0, centre - 0.0012);
+    float crest = 0.39 * rise / (0.017 + rise) + clamp(centre * 3.0, -0.055, 0.0);
     return vec4(offset, clamp(light + crest, -0.22, 0.48), curvature);
 }

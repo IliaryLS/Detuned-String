@@ -255,7 +255,7 @@ public final class WaterRenderer {
             else if (t.dived || wake == null) t.draw();
             else {
                 t.breakFoam();
-                if (t.samples > 0 && (t.moving >= 0.035f || t.release > 0f)) sailing = true;
+                if (t.samples > 0 && t.moving >= 0.035f) sailing = true;
                 aerated |= t.wash() > 0f;
             }
         }
@@ -360,7 +360,7 @@ public final class WaterRenderer {
         final float[] xs = new float[count], ys = new float[count], headings = new float[count],
             turns = new float[count], strengths = new float[count], births = new float[count];
         int cursor, seen;
-        float last, angle, moving, bank, momentum, release, aeration;
+        float last, angle, moving, bank, aeration;
         float foamX, foamY, foamStart = -60f;
         float lost = -1f, bowX, bowY, heading;
         int samples;
@@ -377,31 +377,22 @@ public final class WaterRenderer {
 
         void sample() {
             seen = pass;
-            if (state.isPaused() || now - last < 4f) return;
-            float speed = Mathf.clamp(unit.vel.len() / Math.max(0.1f, unit.type.speed));
+            if (state.isPaused()) return;
+            // Stop driving the solver immediately, even between path samples.
+            // Leave both height buffers intact so the existing waves keep moving.
+            float fullSpeed = Math.max(0.1f, unit.type.speed);
+            if (unit.vel.len2() < 0.06f * 0.06f * fullSpeed * fullSpeed) {
+                moving = 0f;
+                return;
+            }
+            if (now - last < 4f) return;
+            float speed = Mathf.clamp(unit.vel.len() / fullSpeed);
             float turn = Mathf.clamp(Mathf.mod(unit.rotation - angle + 180f, 360f) - 180f, -24f, 24f);
             angle = unit.rotation;
             last = now;
             moving = Mathf.lerp(moving, speed, speed > moving ? 0.62f : 0.17f);
             bank = Mathf.lerp(bank, turn / 24f, 0.48f);
-            if (speed < 0.06f) {
-                // Detach the whole last V once. The field carries it away
-                // without repeatedly pressing down on the same patch of water.
-                if (samples > 0 && momentum > 0.12f && !dived) {
-                    if (waves.available() && wake != null) {
-                        release = Mathf.sqrt(momentum);
-                        bowX = unit.x;
-                        bowY = unit.y;
-                        heading = angle;
-                    } else {
-                        emit(unit.x, unit.y, unit.hitSize, momentum * 0.52f, WaterRipple.hullRadius(unit.hitSize), -1f);
-                    }
-                }
-                momentum = moving = 0f;
-                return;
-            }
             aeration = moving;
-            momentum = Math.max(speed, momentum * 0.93f);
             if (!dived && speed > 0.55f && Math.abs(bank) > 0.055f && now - foamStart >= 32f) {
                 // A small stock ripple breaks away on the outside of the turn.
                 float side = Mathf.sign(bank) * halfBeam;
@@ -440,14 +431,13 @@ public final class WaterRenderer {
         // A swept ribbon follows old stern positions. Hold the bow to the current
         // heading and let the outside wake fan out through the turn.
         void breakers() {
-            boolean detach = release > 0f && waves.mode == 1;
             boolean wash = waves.mode == 3;
-            if (samples == 0 || (!wash && !detach && moving < 0.035f)) return;
-            float strength = wash ? wash() : detach ? release : Mathf.sqrt(moving);
+            if (samples == 0 || (!wash && moving < 0.035f)) return;
+            float strength = wash ? wash() : Mathf.sqrt(moving);
             if (strength <= 0f) return;
             float fade = lost < 0f ? 1f : Mathf.clamp(1f - (now - lost) / 66f);
-            float rot = lost < 0f && !detach ? unit.rotation : heading;
-            float px = lost < 0f && !detach ? unit.x : bowX, py = lost < 0f && !detach ? unit.y : bowY;
+            float rot = lost < 0f ? unit.rotation : heading;
+            float px = lost < 0f ? unit.x : bowX, py = lost < 0f ? unit.y : bowY;
             float c = Mathf.cosDeg(rot), s = Mathf.sinDeg(rot);
             float x = px - c * length * 0.10f, y = py - s * length * 0.10f;
             float ax = x, ay = y, end = 0.60f;
@@ -460,9 +450,6 @@ public final class WaterRenderer {
                 ax = xs[i];
                 ay = ys[i];
             }
-            // In the GPU pass the spare mix colour carries a one-step
-            // release flag. In the fallback it still carries the floor colour.
-            surface.release(detach);
             Draw.color(strength * fade, 0.5f + bank * 0.5f, Mathf.clamp(end / 8f), 1f);
             if (!wash) surface.strip(px + c * length * 0.65f, py + s * length * 0.65f, -s, c, -0.15f,
                 x, y, -s, c, 0.60f, halfBeam);
@@ -479,7 +466,6 @@ public final class WaterRenderer {
                 x = xs[i];
                 y = ys[i];
             }
-            if (detach) release = 0f;
         }
 
         void draw() {

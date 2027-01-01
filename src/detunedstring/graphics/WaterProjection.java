@@ -17,7 +17,7 @@ import static mindustry.Vars.*;
 final class WaterProjection {
     private final float[] corners = new float[16], a = new float[32], b = new float[32], quad = new float[24];
     private Team viewer;
-    private boolean wakePass, release;
+    private boolean wakePass;
     private float inverseBeam;
 
     static Color color(Tile tile) {
@@ -46,14 +46,10 @@ final class WaterProjection {
         wakePass = enabled;
     }
 
-    void release(boolean detach) {
-        release = detach;
-    }
-
     private float wakeMix(Tile t, float light) {
         if (!wakePass) return packed(color(t), light);
         // One wave texel is one world unit. Pass its width in ribbon coordinates.
-        return Color.toFloatBits(release ? 1f : 0f, inverseBeam, 0f, Mathf.clamp(0.5f + 0.5f * light));
+        return Color.toFloatBits(0f, inverseBeam, 0f, Mathf.clamp(0.5f + 0.5f * light));
     }
 
     boolean liquid(int x, int y) {

@@ -216,8 +216,26 @@ public class WaveUiTest extends ClientLauncher {
     }
 
     private final float[] coastNear = new float[duration], coastFar = new float[duration];
-    private int forced, released;
-    private float stopX;
+    private float stopX, sailingPeak;
+    private final int[] crest = new int[3];
+
+    // Follow a positive crest on each of three rays: forward from the bow
+    // and out to port and starboard just aft of the hull. Ignore the
+    // low-amplitude return wave travelling towards the vessel.
+    private void followCrest(int t, int ray, int x, int dx, int dy, int limit) {
+        int best = 0;
+        float high = 0f;
+        for (int d = Math.max(8, crest[ray] - 1); d < limit; d++) {
+            float h = height(x + d * dx, d * dy);
+            if (h > high) {
+                high = h;
+                best = d;
+            }
+        }
+        check(high > 0.003f && (t == 0 || best >= crest[ray] && best <= crest[ray] + 2),
+            "lost travelling crest " + ray + " at tick " + t + " (" + crest[ray] + " -> " + best + ")");
+        crest[ray] = best;
+    }
 
     private void stopping(int t) {
         if (t == 0) stopX = ship.x;
@@ -225,17 +243,31 @@ public class WaveUiTest extends ClientLauncher {
         check(Math.abs(ship.x - stopX) < 0.01f, "ship did not stop");
         if (Boolean.getBoolean("detuned.recordWater") && t < 100) shot("stop-%03d".formatted(40 + t));
         read("input");
-        int drive = 0, release = 0;
+        int drive = 0, impact = 0;
         for (int i = 0; i < pixels.limit(); i += 4) {
             drive += (pixels.get(i) & 255) + (pixels.get(i + 1) & 255);
-            release += pixels.get(i + 2) & 255;
+            impact += pixels.get(i + 2) & 255;
         }
-        if (drive > 0) forced++;
-        if (release > 0) released++;
+        // t=0 was rendered before velocity was cleared. From the next
+        // tick on the surface has neither a pressure source nor an impact.
+        check((t == 0 ? drive > 0 : drive == 0) && impact == 0, "unexpected wake source at " + t);
         read("current");
         int x = Math.round((stopX - cx) / spacing);
         coastNear[t] = height(x + 3 * density, 0);
         coastFar[t] = height(x + 7 * density, 0);
+        if (t <= 10) {
+            float peak = 0f;
+            for (int i = -half; i < half; i++) for (int j = -3 * density; j < 3 * density; j++) {
+                peak = Math.max(peak, Math.abs(height(i, j)));
+            }
+            if (t == 0) sailingPeak = peak;
+            check(peak <= sailingPeak * 1.05f, "stop generated a higher wave");
+            followCrest(t, 0, x, 1, 0, 4 * density);
+            followCrest(t, 1, x - 10, 0, 1, 3 * density);
+            followCrest(t, 2, x - 10, 0, -1, 3 * density);
+            System.out.printf("[GPU] Unforced wake tick=%d peak=%.5f crest=%s%n", t, peak, Arrays.toString(crest));
+            if (t == 10) for (int d : crest) check(d >= 18, "stalled wake");
+        }
         if (t == 22) shot("wave-stop");
         if (t != duration - 1) return;
         float near = 0, far = 0, tail = 0;
@@ -245,9 +277,8 @@ public class WaveUiTest extends ClientLauncher {
             if (i > 90) tail = Math.max(tail, Math.abs(coastFar[i]));
         }
         int first = arrival(coastNear, near), second = arrival(coastFar, far);
-        System.out.printf("[GPU] stopped forced=%d release=%d near=%.6f at %d far=%.6f at %d tail=%.6f%n",
-            forced, released, near, first, far, second, tail);
-        check(forced <= 4 && released == 1, "stationary ship keeps driving the wave");
+        System.out.printf("[GPU] stopped near=%.6f at %d far=%.6f at %d tail=%.6f%n",
+            near, first, far, second, tail);
         check(near > far && far > 0.005f && first < second && second < 64 && tail < far * 0.2f,
             "wake did not travel and fade after stopping");
     }

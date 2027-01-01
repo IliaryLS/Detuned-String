@@ -59,19 +59,14 @@ void main(){
     float shadow = rim(abs(lip) - 0.095, 0.133 + 0.04 * d) * 0.15 * max(0.0, -sign(lip) * facing);
     if(u_mode == 1){
         float power = life * smoothstep(-0.014, 0.059, y);
-        float outer = filteredRim(lip, 0.13 + 0.05 * d);
+        // The travelling crest must span at least two solver cells. Its
+        // shoulders carry a wave after the hull stops supplying pressure.
+        float width = max(0.17, 1.90 * v_water.g);
+        float outer = filteredRim(lip, width + 0.05 * d);
         float bowWave = outer * (0.48 + 0.46 * bow) * power;
         float aft = smoothstep(0.48, 0.9, y);
-        float stern = filteredRim(x - (0.62 + 0.29 * d), 0.14 + 0.04 * d) * aft * power;
-        if(v_water.r > 0.5){
-            // At rest the V becomes a single displacement in the same field
-            // as impacts. Broaden its crest so it survives grid diffusion.
-            float front = filteredRim(lip, 0.28 + 0.06 * d) * (0.31 + 0.46 * bow);
-            float trail = filteredRim(x - (0.62 + 0.29 * d), 0.28 + 0.06 * d) * 0.45 * aft;
-            gl_FragColor = vec4(0.0, 0.0, max(front, trail) * power, 0.0);
-        }else{
-            gl_FragColor = vec4(bowWave + 0.38 * stern, 0.76 * stern + 0.32 * aft * outer * power, 0.0, 0.0);
-        }
+        float stern = filteredRim(x - (0.62 + 0.29 * d), width + 0.04 * d) * aft * power;
+        gl_FragColor = vec4(1.70 * bowWave + 0.16 * stern, 1.15 * stern, 0.0, 0.0);
         return;
     }
     float value = crest * (1.0 + 0.10 * facing) + echo - shadow;
