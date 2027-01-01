@@ -33,14 +33,16 @@ final class WaterFlightLights extends Batch {
     private final Seq<TextureRegion> bodies = new Seq<>();
     private final FloatSeq poses = new FloatSeq();
     private FrameBuffer air;
-    private boolean failed, sampled;
+    private boolean failed, sampled, cruising;
     private Batch original;
+    private WaterLampCache cache;
     private TextureRegion disc;
 
     void clear() {
         bodies.clear();
         poses.clear();
         sampled = false;
+        cruising = true;
         heads.clear();
         lamps.clear();
         next.clear();
@@ -74,6 +76,7 @@ final class WaterFlightLights extends Batch {
         float z = Mathf.lerp(1.9f, 3.2f, layer) * Mathf.clamp(u.elevation);
         var body = type.shadowRegion != null && type.shadowRegion.found() ? type.shadowRegion : type.region;
         if (body != null && body.found()) {
+            if (z != 1.9f && z != 3.2f) cruising = false;
             bodies.add(body);
             poses.add(x, y, u.rotation - 90f, z);
         }
@@ -152,8 +155,8 @@ final class WaterFlightLights extends Batch {
         air = null;
     }
 
-    void begin(TextureRegion region) {
-        if (lamps.isEmpty()) return;
+    void begin(TextureRegion region, WaterLampCache lamps) {
+        cache = lamps;
         disc = region;
         original = Core.batch;
         Draw.batch(this);
@@ -165,9 +168,14 @@ final class WaterFlightLights extends Batch {
                                   float w, float h, float rotation) {
         Core.batch = original;
         try {
-            float z = region == disc && w == h ? height(x, y, w) : 0f;
+            float tag = mixColorPacked;
+            if (region == disc && w == h) {
+                float z = height(x, y, w);
+                if (z > 0f) tag = Color.toFloatBits(z / 4f, 0f, 1f, 0f);
+                else if ((Float.floatToRawIntBits(colorPacked) >>> 24) != 0) tag = cache.tag(x, y, w, tag, cruising);
+            }
             Draw.color(colorPacked);
-            Draw.mixcol(z > 0f ? Color.toFloatBits(z / 4f, 0f, 1f, 0f) : mixColorPacked);
+            Draw.mixcol(tag);
             Draw.rect(region, x + w / 2f, y + h / 2f, w, h, ox, oy, rotation);
         } finally {
             Core.batch = this;

@@ -155,6 +155,8 @@ tasks.register('verifyLighting') {
                 lightingShaders + '/detuned-string-bounce.vert', lightingShaders + '/detuned-string-bounce.frag'])
             assert files.containsAll(['detunedstring/lighting/graphics/WaterLightRays.class',
                 'detunedstring/lighting/graphics/WaterFlightLights.class',
+                'detunedstring/lighting/graphics/WaterLampCache.class',
+                'detunedstring/lighting/graphics/WaterRayFog.class',
                 lightingShaders + '/detuned-string-rays.vert', lightingShaders + '/detuned-string-rays.frag'])
             assert files.contains(lightingShaders + '/detuned-string-turret.vert')
             assert files.contains(lightingShaders + '/detuned-string-wreck.frag')
@@ -432,6 +434,10 @@ if (project.hasProperty('mindustryClientJar')) {
         systemProperty 'detuned.quickBench', project.hasProperty('quickBench')
         timeout = java.time.Duration.ofMinutes(15)
     }
+    registerUi('testLightCacheUi', 'light-cache-ui', 'detunedstring.LightCacheUiTest',
+        'Checks cached lamps against power, doors and dynamic fog', [lightingJar])
+    registerUi('testLightCacheBoth', 'light-cache-both', 'detunedstring.LightCacheUiTest',
+        'Checks static light invalidation with both mods installed', [lightingJar, fullJar])
     registerUi('testLightBoostUi', 'light-boost-ui', 'detunedstring.LightBoostUiTest',
         'Checks light height during ground support mech boost and landing', [lightingJar])
     registerUi('testLightBoostBoth', 'light-boost-both', 'detunedstring.LightBoostUiTest',

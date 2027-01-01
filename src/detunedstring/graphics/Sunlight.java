@@ -450,11 +450,16 @@ final class Sunlight {
     // A height byte is the vertical reach in 1/125 tiles. Use even bytes for Arc's packed alpha.
     static int height(Tile t, Team viewer) {
         if (t == null || (state.rules.fog && !fogControl.isVisibleTile(viewer, t.x, t.y))) return 0;
+        if (state.rules.fog && t.build != null && (t.build.inFogTo(viewer) || !fogControl.isVisible(viewer, t.build.x, t.build.y))) return 0;
+        return heightVisible(t);
+    }
+
+    // Also used by point lights after visibility has been resolved from the frame snapshot.
+    static int heightVisible(Tile t) {
         var b = t.block();
         if (b == Blocks.air || b.privileged || b.customShadow || !b.displayShadow(t)) return 0;
         if (b instanceof StaticWall) return 124;
         if (t.build == null) return b.solid ? 76 : 24;
-        if (state.rules.fog && (t.build.inFogTo(viewer) || !fogControl.isVisible(viewer, t.build.x, t.build.y))) return 0;
         if (b instanceof Wall) return 84;
         if (!b.solid) return 22;
         // Include the longest distorted reflection within the two-tile sample margin.

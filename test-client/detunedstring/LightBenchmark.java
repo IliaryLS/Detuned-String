@@ -185,6 +185,15 @@ public class LightBenchmark extends ClientLauncher {
             int matched = 0;
             for (int i = 4; i < tags.size; i += 5) if (tags.get(i) == 0f) matched++;
             check(matched == planes.size, "aircraft light tags " + matched + "/" + planes.size);
+            // Run the same harness against a pre-cache JAR for paired timing.
+            if (!Boolean.getBoolean("detuned.baseline")) {
+                Object cache = Reflect.get(rays, "lamps");
+                int hits = Reflect.get(cache, "hits"), builds = Reflect.get(cache, "builds");
+                int full = Reflect.get(rays, "fullMaskUpdates"), partial = Reflect.get(rays, "partialMaskUpdates");
+                System.out.printf("[CACHE] %d/%d fog=%s hits=%d builds=%d full=%d partial=%d fast=%d%n",
+                    planes.size, lamps.size, state.rules.fog, hits, builds, full, partial, Reflect.<Integer>get(cache, "fast"));
+                check(hits > 0, "no cached building light");
+            }
             check(Reflect.<Boolean>get(rays, "occupied") && Reflect.<Boolean>get(flights, "sampled")
                 && Reflect.get(rays, "trace") != null, "ray tracing bypassed");
         } else {

@@ -10,8 +10,10 @@ import arc.graphics.g2d.TextureRegion;
 import arc.graphics.gl.FrameBuffer;
 import arc.graphics.gl.Shader;
 import arc.math.Mat;
+import arc.math.geom.Point2;
 import arc.math.geom.Rect;
 import arc.struct.IntSeq;
+import arc.struct.IntSet;
 import arc.struct.Seq;
 import arc.util.Log;
 import mindustry.core.World;
@@ -30,6 +32,7 @@ final class WaterLightRays {
     // view to chunks so a small camera pan can reuse the same texture.
     private static final int margin = 88, chunk = 16, limit = 1024;
     private static final Color unseen = new Color(0f, 0f, 1f, 0f);
+    private final WaterLampCache lamps = new WaterLampCache(this);
     private final WaterFlightLights flights = new WaterFlightLights();
     private boolean collect;
     private final Seq<Building> dynamic = new Seq<>();
@@ -43,7 +46,18 @@ final class WaterLightRays {
     private Shader trace, normal;
     private Team viewer;
     private int x0, y0, x1, y1, density, revision;
-    private boolean failed, cached, occupied;
+    private boolean failed, cached, occupied, masked, staticFog;
+    private Team maskTeam;
+    private static final byte hidden = 0, empty = 1, solid = 2, changed = 3;
+    private final WaterRayFog fog = new WaterRayFog();
+    private final IntSet concealed = new IntSet();
+    private final IntSeq dirty = new IntSeq();
+    private byte[] cells = new byte[0];
+    private int casterCount;
+    private long[] profiles = new long[0];
+    // An empty list with a new revision means the grid was rebuilt.
+    private final IntSeq changedCasters = new IntSeq();
+    private int geometryRevision, fullMaskUpdates, partialMaskUpdates;
 
     void unit(Unit unit) {
         if (collect) flights.add(unit);
@@ -71,18 +85,42 @@ final class WaterLightRays {
         return Core.app.isMobile() && Core.gl30 == null;
     }
 
-    // A door can toggle or a building rotate without changing world.tileChanges.
-    // Never retain the visible geometry across fog updates.
+    // Doors and rotating buildings can change without updating world.tileChanges.
     private int shape(Building b) {
-        return (b.rotation & 3) | (b.checkSolid() ? 4 : 0);
+        int result = (b.rotation & 3) | (b.checkSolid() ? 4 : 0);
+        // Evaluate discovery and per-building visibility once. All tiles in
+        // the footprint must see the same result, even during a fog swap.
+        if (masked && (!fog.visible(viewer, World.toTile(b.x), World.toTile(b.y)) || b.inFogTo(viewer))) {
+            concealed.add(b.pos());
+            return result | 8;
+        }
+        if (masked) concealed.remove(b.pos());
+        return result;
     }
 
-    private boolean valid() {
-        if (!cached || revision != world.tileChanges || state.rules.fog) return false;
-        for (int i = 0; i < dynamic.size; i++) {
-            if (shape(dynamic.get(i)) != states.get(i)) return false;
-        }
-        return true;
+    boolean visible(int x, int y) {
+        return x >= x0 && y >= y0 && x < x1 && y < y1 && cells[index(x, y)] != hidden;
+    }
+
+    Shader shader(boolean bake) {
+        String prefix = bake ? "#define BAKE\n" : "";
+        return new Shader(prefix + tree.get("shaders/detuned-string-rays.vert").readString(),
+            prefix + tree.get("shaders/detuned-string-rays.frag").readString()) {
+            @Override protected String preprocess(String code, boolean fragment) {
+                String glsl = super.preprocess(code, fragment);
+                return fragment && legacyES() ? "#extension GL_OES_standard_derivatives : require\n" + glsl : glsl;
+            }
+
+            @Override public void apply() {
+                if (!bake) flights.uniforms(this);
+                lamps.uniforms(this);
+                mask.getTexture().bind(1);
+                Gl.activeTexture(Gl.texture0);
+                setUniformi("u_mask", 1);
+                setUniformf("u_grid", x0 - .5f, y0 - .5f, 1f / tilesize, (float)density / limit);
+                setUniformf("u_disc", disc.u, disc.v2, 1f / (disc.u2 - disc.u), 1f / (disc.v - disc.v2));
+            }
+        };
     }
 
     private void prepare() {
@@ -93,7 +131,8 @@ final class WaterLightRays {
         int right = Math.min(world.width(), ((World.toTile(bounds.x + bounds.width) + margin) / chunk + 1) * chunk);
         int top = Math.min(world.height(), ((World.toTile(bounds.y + bounds.height) + margin) / chunk + 1) * chunk);
         if (left >= right || bottom >= top || Math.max(right - left, top - bottom) > limit / 2) return;
-        boolean reuse = left == x0 && bottom == y0 && right == x1 && top == y1 && valid();
+        boolean reuse = left == x0 && bottom == y0 && right == x1 && top == y1 && cached
+            && maskTeam == viewer && state.rules.fog == masked && state.rules.staticFog == staticFog;
         x0 = left;
         y0 = bottom;
         x1 = right;
@@ -103,29 +142,14 @@ final class WaterLightRays {
         try {
             if (trace == null) {
                 disc = Core.atlas.find("circle-shadow");
-                trace = new Shader(tree.get("shaders/detuned-string-rays.vert"), tree.get("shaders/detuned-string-rays.frag")) {
-                    @Override protected String preprocess(String code, boolean fragment) {
-                        String glsl = super.preprocess(code, fragment);
-                        return fragment && legacyES() ? "#extension GL_OES_standard_derivatives : require\n" + glsl : glsl;
-                    }
-
-                    @Override public void apply() {
-                        flights.uniforms(this);
-                        mask.getTexture().bind(1);
-                        Gl.activeTexture(Gl.texture0);
-                        setUniformi("u_mask", 1);
-                        setUniformf("u_grid", x0 - .5f, y0 - .5f, 1f / tilesize, (float)density / limit);
-                        setUniformf("u_disc", disc.u, disc.v2, 1f / (disc.u2 - disc.u), 1f / (disc.v - disc.v2));
-                    }
-                };
+                trace = shader(false);
                 mask = new FrameBuffer(limit, limit);
                 mask.getTexture().setFilter(TextureFilter.linear);
             }
-            if (!reuse) {
-                occupied = renderMask();
-                revision = world.tileChanges;
-                cached = !state.rules.fog;
-            }
+            updateMask(!reuse);
+            revision = world.tileChanges;
+            cached = true;
+            lamps.prepare(disc, geometryRevision, changedCasters);
             // Aircraft move independently of the cached building silhouettes.
             if (occupied) {
                 flights.receivers();
@@ -138,51 +162,120 @@ final class WaterLightRays {
         }
     }
 
-    private boolean renderMask() {
-        dynamic.clear();
-        states.clear();
+    private int index(int x, int y) {
+        return (y - y0) * (x1 - x0) + x - x0;
+    }
+
+    private byte stateAt(Tile t) {
+        if (t == null || (masked && !fog.visible(viewer, t.x, t.y))) return hidden;
+        var b = t.block();
+        if (!b.obstructsLight || b.privileged || (!b.solid && (t.build == null || !t.build.checkSolid()))) return empty;
+        return masked && t.build != null && concealed.contains(t.build.pos()) ? hidden : solid;
+    }
+
+    private void changes() {
+        for (int i = 0; i < dynamic.size; i++) {
+            Building b = dynamic.get(i);
+            int now = shape(b);
+            if (states.get(i) == now) continue;
+            states.set(i, now);
+            // If a building's centre leaves vision, even the still-visible
+            // fringe must disappear. Clip the footprint to this mask.
+            int left = b.tile.x + b.block.sizeOffset, bottom = b.tile.y + b.block.sizeOffset;
+            for (int y = Math.max(y0, bottom); y < Math.min(y1, bottom + b.block.size); y++) {
+                for (int x = Math.max(x0, left); x < Math.min(x1, left + b.block.size); x++) {
+                    int p = index(x, y);
+                    if (cells[p] == solid) cells[p] = changed;
+                    dirty.add(Point2.pack(x, y));
+                }
+            }
+        }
+    }
+
+    // Construction anywhere increments world.tileChanges. Compare the local
+    // caster profiles on that scan so unrelated lamps keep their cached rays.
+    private long profile(Tile t, byte kind) {
+        if (kind != solid) return 0;
+        long id = (long)(t.block().id + 1) << 40;
+        if (t.build == null) return id;
+        return id | ((long)(t.build.rotation & 3) << 32) | (t.build.pos() & 0xffffffffL);
+    }
+
+    private void updateMask(boolean reset) {
+        boolean full = reset || revision != world.tileChanges;
+        changedCasters.clear();
+        dirty.clear();
+        masked = state.rules.fog;
+        maskTeam = viewer;
+        staticFog = state.rules.staticFog;
+        if (masked) fog.capture(viewer, x0, y0, x1, y1, full, dirty);
+        if (full) {
+            dynamic.clear();
+            states.clear();
+            concealed.clear();
+            int size = (x1 - x0) * (y1 - y0);
+            if (cells.length < size) cells = new byte[size];
+            if (profiles.length < size) profiles = new long[size];
+            casterCount = 0;
+            fullMaskUpdates++;
+        } else {
+            changes();
+            // Compact in place. A cell can be marked by both the bitmap
+            // diff and a door or a multiblock changing state.
+            int n = 0;
+            for (int i = 0; i < dirty.size; i++) {
+                int pos = dirty.get(i), x = Point2.x(pos), y = Point2.y(pos);
+                int p = index(x, y);
+                byte old = cells[p], now = stateAt(world.tile(x, y));
+                if (old == now) continue;
+                cells[p] = now;
+                profiles[p] = profile(world.tile(x, y), now);
+                dirty.items[n++] = pos;
+                if (old >= solid || now == solid) {
+                    if (old < solid) casterCount++;
+                    if (now < solid) casterCount--;
+                    changedCasters.add(pos);
+                }
+            }
+            dirty.size = n;
+            if (n == 0) return;
+            partialMaskUpdates++;
+        }
+
         Draw.flush();
         saved.set(Draw.proj());
         Blending old = Draw.getBlend();
-        boolean fog = state.rules.fog;
-        mask.begin(fog ? unseen : Color.clear);
-        boolean any = false;
+        if (full) mask.begin(masked ? unseen : Color.clear);
+        else mask.begin();
         try {
             Draw.proj(x0 - .5f, y0 - .5f, (float)limit / density, (float)limit / density);
             Draw.blend(Blending.disabled);
             Draw.mixcol();
-            for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
-                Tile t = world.tile(x, y);
-                if (t == null || (fog && !fogControl.isVisibleTile(viewer, x, y))) continue;
-                var block = t.block();
-                if (!fog && t.build != null && t.isCenter() && (block.solidifes || (block.rotate && block.rotateDraw))) {
-                    dynamic.add(t.build);
-                    states.add(shape(t.build));
-                }
-                if (!block.obstructsLight || block.privileged || (!block.solid && (t.build == null || !t.build.checkSolid()))) {
-                    if (fog) {
-                        Draw.color(Color.clear);
-                        Draw.rect(Core.atlas.white(), x, y, 1f, 1f);
+            if (full) {
+                for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+                    Tile t = world.tile(x, y);
+                    if (t != null && t.build != null) {
+                        var b = t.block();
+                        if ((b.solidifes || (b.rotate && b.rotateDraw) || (masked && (b.size > 1 || t.build.team != viewer)))
+                            && x == Math.max(x0, t.build.tile.x + b.sizeOffset)
+                            && y == Math.max(y0, t.build.tile.y + b.sizeOffset)) {
+                            dynamic.add(t.build);
+                            states.add(shape(t.build));
+                        }
                     }
-                    continue;
+                    int p = index(x, y);
+                    byte now = cells[p] = stateAt(t);
+                    long key = profile(t, now);
+                    if (!reset && profiles[p] != key) changedCasters.add(Point2.pack(x, y));
+                    profiles[p] = key;
+                    if (now == solid) casterCount++;
+                    if (now != (masked ? hidden : empty)) drawCell(t, now);
                 }
-                if (fog && t.build != null && (t.build.inFogTo(viewer) || !fogControl.isVisible(viewer, t.build.x, t.build.y))) continue;
-                // R packs the local X and caster height in two nibbles.
-                // Very large mod buildings use the full byte and maximum height.
-                // G/B store local Y and size. A retains unmodified sprite coverage.
-                int size = t.build == null ? 1 : block.size, offset = (size - 1) / 2;
-                Tile origin = t.build == null ? t : t.build.tile;
-                int height = Math.max(80, Sunlight.height(t, viewer));
-                int packedX = x - origin.x + offset + (size <= 16 ? ((height + 8) & 0xf0) : 0);
-                float key = Color.toFloatBits(packedX, y - origin.y + offset, size, 254);
-                TextureRegion r = Sunlight.shaped(t) ? Sunlight.profile(t) : null;
-                if (r != null) {
-                    Sunlight.drawProfile(t, r, key, quad);
-                } else {
-                    Draw.color(key);
-                    Draw.rect(Core.atlas.white(), x, y, 1f, 1f);
+            } else {
+                for (int i = 0; i < dirty.size; i++) {
+                    int pos = dirty.get(i), x = Point2.x(pos), y = Point2.y(pos);
+                    drawCell(world.tile(x, y), cells[index(x, y)]);
                 }
-                any = true;
             }
             Draw.flush();
         } finally {
@@ -192,7 +285,30 @@ final class WaterLightRays {
             Draw.proj(saved);
             mask.end();
         }
-        return any;
+        if (reset || !changedCasters.isEmpty()) geometryRevision++;
+        occupied = casterCount != 0;
+    }
+
+    private void drawCell(Tile t, byte kind) {
+        if (kind != solid) {
+            Draw.color(kind == hidden ? unseen : Color.clear);
+            Draw.rect(Core.atlas.white(), t.x, t.y, 1f, 1f);
+            return;
+        }
+        // R packs local X and height into two nibbles. Large buildings
+        // use the full byte for X and assume maximum height.
+        int size = t.build == null ? 1 : t.block().size, offset = (size - 1) / 2;
+        Tile origin = t.build == null ? t : t.build.tile;
+        int height = Math.max(80, Sunlight.heightVisible(t));
+        int packedX = t.x - origin.x + offset + (size <= 16 ? ((height + 8) & 0xf0) : 0);
+        float key = Color.toFloatBits(packedX, t.y - origin.y + offset, size, 254);
+        TextureRegion r = Sunlight.shaped(t) ? Sunlight.profile(t) : null;
+        if (r != null) {
+            Sunlight.drawProfile(t, r, key, quad);
+        } else {
+            Draw.color(key);
+            Draw.rect(Core.atlas.white(), t.x, t.y, 1f, 1f);
+        }
     }
 
     // v160.8 draws queued lines and textured lights first, then batches the
@@ -200,7 +316,7 @@ final class WaterLightRays {
     private void beginCircles() {
         if (viewer != null && Draw.getShader() == normal) {
             Draw.shader(trace);
-            flights.begin(disc);
+            flights.begin(disc, lamps);
         }
     }
 
@@ -212,8 +328,13 @@ final class WaterLightRays {
     void dispose() {
         restore();
         flights.dispose();
+        lamps.dispose();
         collect = false;
         cached = false;
+        fog.clear();
+        cells = new byte[0];
+        profiles = new long[0];
+        maskTeam = null;
         dynamic.clear();
         states.clear();
         viewer = null;

@@ -34,7 +34,7 @@ public class LightHeightUiTest extends ClientLauncher {
     private Unit plane;
     private float originalRadius, originalLayer;
     private boolean originalLow, originalWobble;
-    private byte[] stock;
+    private byte[] stock, uncached;
     private float lamp, ground, rising, low, high, other;
 
     public static void main(String[] args) {
@@ -169,6 +169,20 @@ public class LightHeightUiTest extends ClientLauncher {
         return equivalent;
     }
 
+    // Compare the first (live) frame with an atlas hit in the same paused pose.
+    private void compare(String label) {
+        byte[] cached = shot("cached-" + label);
+        int error = 0, outside = 0;
+        for (int i = 3; i < cached.length; i += 4) {
+            int difference = Math.abs((cached[i] & 255) - (uncached[i] & 255));
+            error += difference;
+            if (difference > 4) outside++;
+        }
+        float mean = error * 4f / cached.length;
+        System.out.printf("[CACHE] %s mean-alpha-error=%.5f over-four=%d%n", label, mean, outside);
+        check(mean < .15f && outside < cached.length / 2000, "lamp occlusion drift at " + label);
+    }
+
     private void crossing() {
         var map = shot("cross");
         float left = alpha(map, wall - 1.05f), right = alpha(map, wall + 1.05f);
@@ -193,7 +207,9 @@ public class LightHeightUiTest extends ClientLauncher {
                     stock = shot("lamp-stock");
                     Core.settings.put(rays, true);
                 }
+                case 41 -> uncached = shot("live-ground");
                 case 44 -> {
+                    compare("ground");
                     lamp = length("lamp", 1);
                     Core.settings.put(rays, false);
                     replaceLamp();
@@ -265,6 +281,20 @@ public class LightHeightUiTest extends ClientLauncher {
                 }
                 case 128 -> {
                     check(alpha(shot("landed-behind-wall"), wall + 2.5f) < .05f, "stale airframe mask");
+                    Core.settings.put(rays, false);
+                    pose(true, 1f);
+                    plane.set((wall + 2.5f) * tilesize, row * tilesize);
+                }
+                case 132, 140 -> Core.settings.put(rays, true);
+                case 133, 141 -> uncached = shot("live-air-" + frame);
+                case 136 -> {
+                    compare("low");
+                    Core.settings.put(rays, false);
+                    pose(false, 1f);
+                    plane.set((wall + 2.5f) * tilesize, row * tilesize);
+                }
+                case 144 -> {
+                    compare("high");
                     restore();
                     System.out.println("[PASS] Ground light, takeoff, flight layers, wall crossing, roof height, overlapping lamps and airborne receivers");
                     System.exit(0);

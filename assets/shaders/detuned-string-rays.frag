@@ -11,6 +11,8 @@ varying float v_height;
 varying vec2 v_screen;
 uniform sampler2D u_air;
 uniform float u_airborne;
+uniform sampler2D u_atlas;
+uniform vec3 u_cache;
 
 vec4 blocker(vec2 p){
     vec2 uv = p * u_grid.w;
@@ -45,19 +47,26 @@ float roof(vec2 pos){
 
 // Anchor the sampling lattice to the lamp, not the receiving pixel.
 // Filter coverage across silhouettes and leave a lit rim at first contact.
-float shadow(vec2 delta, float dist){
+#ifdef BAKE
+vec3 shadow(vec2 delta, float dist){
+#else
+float shadow(vec2 delta, float dist, float air){
+#endif
     vec2 source = v_tile + delta;
     float stride = max(0.22, dist / 96.0);
     vec2 ray = -delta / dist;
     float start = exitDistance(source, ray);
-    float receiver = 0.0;
+#ifdef BAKE
+    vec3 blocked = vec3(0.0);
+#else
+    float receiver = air;
     if(v_height > 0.0){
-        receiver = roof(v_tile) * blocker(v_tile).a * smoothstep(0.0, 0.8, v_height);
+        receiver = max(air, roof(v_tile) * blocker(v_tile).a * smoothstep(0.0, 0.8, v_height));
         // A light clear of the roof can cast past the footprint beneath it.
         if(start < 1000.0 && v_height > roof(source)) start = 0.0;
     }
-    if(u_airborne > 0.5) receiver = max(receiver, 4.0 * texture2D(u_air, v_screen).a);
     float blocked = 0.0;
+#endif
     for(int i = 0; i < 96; i++){
         float t = start + (float(i) + 0.5) * stride;
         if(t >= dist - 0.28) break;
@@ -65,6 +74,13 @@ float shadow(vec2 delta, float dist){
         vec4 tile = blocker(pos);
         if(tile.a < 0.01) continue;
         float coverage = smoothstep(0.0, 1.0, tile.a) * smoothstep(0.28, 1.12, dist - t);
+#ifdef BAKE
+        // Arc expands the two packed alphas by 255/254 before the RGBA8 write.
+        vec2 z = vec2(120.0, 205.0) * (4.0 / 255.0) * (t / dist);
+        vec2 shade = smoothstep(vec2(-0.09), vec2(0.09), roof(pos) - z);
+        blocked = max(blocked, coverage * vec3(1.0, shade));
+        if(min(blocked.x, min(blocked.y, blocked.z)) >= 0.999) break;
+#else
         if(v_height > 0.0 || receiver > 0.0){
             float z = mix(v_height, receiver, t / dist);
             float top = roof(pos);
@@ -73,11 +89,17 @@ float shadow(vec2 delta, float dist){
         }
         blocked = max(blocked, coverage);
         if(blocked >= 0.999) break;
+#endif
     }
     return blocked;
 }
 
 void main(){
+#ifdef BAKE
+    vec2 delta = -v_local * u_cache.z;
+    float dist = length(delta);
+    gl_FragColor = vec4(dist > 0.6 ? shadow(delta, dist) : vec3(0.0), 1.0);
+#else
     vec4 tex = texture2D(u_texture, v_uv);
     vec4 lamp = v_color * mix(tex, vec4(v_mix_color.rgb, tex.a), v_mix_color.a);
     // The stock disc has axis-aligned UVs. Recover its size in tiles
@@ -85,10 +107,36 @@ void main(){
     float diameter = abs(dFdx(v_tile.x)) / max(abs(dFdx(v_local.x)), 0.0000001);
     vec2 delta = -v_local * diameter;
     float dist = length(delta);
+    // A full cached disc with only stock cruising heights never enters the
+    // ray loop. Fractional sprite edges blend their adjacent receiver planes.
+    if(v_mix_color.a == 0.0 && abs(v_mix_color.b - 0.25) < 0.01 && u_cache.z > 0.0){
+        vec2 slot = floor(v_mix_color.rg * 255.0 + 0.5);
+        vec2 uv = (slot + 0.5) * u_cache.x - delta * u_cache.y;
+        vec3 hit = texture2D(u_atlas, uv).rgb;
+        float a = u_airborne > 0.5 ? texture2D(u_air, v_screen).a * 255.0 : 0.0;
+        float shade = mix(hit.r, hit.g, min(1.0, a / 120.0));
+        shade = mix(shade, hit.b, clamp((a - 120.0) / 85.0, 0.0, 1.0));
+        if(lamp.a > 0.003 && dist > 0.6 && dot(v_local, v_local) <= 0.25) lamp.a *= 1.0 - 0.94 * shade;
+        gl_FragColor = lamp;
+        return;
+    }
     if(lamp.a > 0.003 && dist > 0.6 && dot(v_local, v_local) <= 0.25){
-        float blocked = shadow(delta, dist);
+        float air = u_airborne > 0.5 ? texture2D(u_air, v_screen).a : 0.0;
+        float blocked;
+        vec3 match = 1.0 - step(vec3(0.5 / 255.0), abs(vec3(air) - vec3(0.0, 120.0, 205.0) / 255.0));
+        // Intermediate elevations, moving sources and pixels beyond the padded
+        // slot always trace live. Never sample the neighbouring lamp's texels.
+        if(v_mix_color.a == 0.0 && abs(v_mix_color.b - 0.5) < 0.01 &&
+           max(abs(delta.x), abs(delta.y)) < u_cache.z && dot(match, vec3(1.0)) > 0.5){
+            vec2 slot = floor(v_mix_color.rg * 255.0 + 0.5);
+            vec2 uv = (slot + 0.5) * u_cache.x - delta * u_cache.y;
+            blocked = dot(texture2D(u_atlas, uv).rgb, match);
+        }else{
+            blocked = shadow(delta, dist, 4.0 * air);
+        }
         // Native blending uses source alpha for RGB and MAX for alpha.
         lamp.a *= 1.0 - 0.94 * blocked;
     }
     gl_FragColor = lamp;
+#endif
 }
