@@ -1,11 +1,19 @@
 package detunedstring;
 
+import arc.Core;
+import arc.Events;
 import arc.math.Mathf;
 import arc.math.geom.Mat3D;
 import arc.math.geom.Vec2;
 import arc.math.geom.Vec3;
+import arc.util.Time;
 import mindustry.Vars;
+import mindustry.content.Planets;
+import mindustry.game.EventType;
+import mindustry.game.Rules;
+import mindustry.game.Universe;
 import mindustry.mod.Mods;
+import mindustry.net.Net;
 import mindustry.type.Planet;
 import mindustry.type.Sector;
 
@@ -37,8 +45,10 @@ public class TidalSystemBehaviorTest {
         test6InterplanetaryWarpCurves();
         test7RingShadows();
         test8ChordaRelief();
+        test9CampaignClock();
+        test10ClockAdjustments();
 
-        System.out.println("ALL 8 TIDAL SYSTEM BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 10 TIDAL SYSTEM BEHAVIORAL TESTS PASSED!");
     }
 
     private static Planet findPlanet(String baseName) {
@@ -232,7 +242,7 @@ public class TidalSystemBehaviorTest {
         double chordaPeriod = eph.getField("CHORDA_ORBIT_PERIOD_DAYS").getDouble(null);
         double binaryPeriod = eph.getField("BINARY_PERIOD_DAYS").getDouble(null);
 
-        double[] sampleDays = {0.0, 17.3, 123.456, 365.0, 1024.75};
+        double[] sampleDays = {-1024.75, -0.001, 0.0, 17.3, 123.456, 365.0, 1024.75};
         for (double d : sampleDays) {
             float ya = (float) yaoyangDeg.invoke(null, d);
             float ch = (float) chaoyangDeg.invoke(null, d);
@@ -251,7 +261,18 @@ public class TidalSystemBehaviorTest {
         float r1 = (float) ringDeg.invoke(null, 0.05);
         assertTrue(r0 != r1, "T5: Sky Ring epoch angle must advance smoothly");
 
-        System.out.println("[PASS] Test 5: TidalEphemeris deterministic real-clock epoch math verified");
+        Method current = eph.getMethod("currentMultiplier", mindustry.type.Sector.class, double.class);
+        double sum = 0d;
+        float min = Float.MAX_VALUE, max = 0f;
+        for (int i = 0; i < 24000; i++) {
+            float multiplier = (float)current.invoke(null, null, i / 24d);
+            min = Math.min(min, multiplier);
+            max = Math.max(max, multiplier);
+            sum += multiplier;
+        }
+        assertNear((float)(60d * sum / 24000d), 60f, .01f, "T5: average current power");
+        assertTrue(min >= .5f && min < .55f && max > 1.45f && max <= 1.5f, "T5: current range");
+        System.out.println("[PASS] Test 5: signed orbital periods, binary opposition and ocean current generation");
     }
 
     private static void test6InterplanetaryWarpCurves() throws Exception {
@@ -353,6 +374,126 @@ public class TidalSystemBehaviorTest {
         assertTrue(surface == 92, "T8: surface mesh must not change campaign divisions");
         System.out.printf("[PASS] Test 8: full AOT DEM, cell centres, seam, peak %.5f R, %d sea and %d land%n",
             peakRadius, surface - land.size(), land.size());
+    }
+
+    private static void test9CampaignClock() throws Exception {
+        Class<?> sky = loaded.loader.loadClass("detunedstring.world.planet.TidalEphemeris");
+        Method now = sky.getMethod("currentEpochDays"), day = sky.getMethod("campaignDay");
+        Method minute = sky.getMethod("localMinute", Sector.class), set = sky.getMethod("setEpochDays", double.class);
+        Method daylight = loaded.loader.loadClass("detunedstring.world.planet.SkyRingLayout")
+            .getMethod("daylight", Sector.class, Vec2.class, Vec2.class);
+        Planet chorda = findPlanet("chorda");
+        Sector home = chorda.getStartSector();
+        String key = "detuned-string-chorda-epoch";
+        Vars.universe = new Universe();
+        Vars.universe.setSeconds(1234.5f);
+        Core.settings.remove(key);
+        Vars.state.rules = new Rules();
+        Vars.state.rules.sector = Planets.serpulo.getStartSector();
+        Events.fire(new EventType.RulesLoadEvent(Vars.state.rules));
+        assertTrue(!Core.settings.has(key), "T9: preview or Serpulo started the campaign date");
+        Vars.state.rules.sector = home;
+        home.info.attempts = 1;
+        Events.fire(new EventType.RulesLoadEvent(Vars.state.rules));
+        double dawn = (double)now.invoke(null);
+        Vec2 elevation = new Vec2(), light = new Vec2();
+        daylight.invoke(null, home, light, elevation);
+        assertTrue((long)day.invoke(null) == 1 && (int)minute.invoke(null, home) == 360
+            && (int)minute.invoke(null, chorda.sectors.get(92)) == 360
+            && (int)minute.invoke(null, chorda.sectors.get(2)) != 360, "T9: first local sunrise or meridian");
+        assertTrue(Math.abs(elevation.x) < .04f && Math.abs(elevation.y) < .04f,
+            "T9: dawn must match the physical twin suns, got " + elevation);
+        Vars.universe.updateGlobal();
+        assertNear(home.getLight(), .5f, .01f, "T9: vanilla sector light at dawn");
+        float ring = (float)sky.getMethod("skyRingAngleDeg").invoke(null);
+        Time.delta = 30f;
+        Vars.universe.update();
+        assertTrue(Math.abs(((double)now.invoke(null) - dawn) * 86400d - 30d) < 1e-5,
+            "T9: one half campaign second must advance 30 astronomical seconds");
+        assertTrue((float)sky.getMethod("skyRingAngleDeg").invoke(null) != ring, "T9: subsecond ring movement");
+        Vars.universe.setSeconds(1294.5f);
+        daylight.invoke(null, home, light, elevation);
+        assertTrue(elevation.x > .15f && elevation.y > .15f, "T9: both suns must be rising, got " + elevation);
+        double later = (double)now.invoke(null);
+        home.info.attempts++;
+        Events.fire(new EventType.RulesLoadEvent(Vars.state.rules));
+        assertTrue((double)now.invoke(null) == later, "T9: failed sortie reset the dawn");
+        Rules earlier = Vars.state.rules;
+        Vars.state.rules = new Rules();
+        Vars.state.rules.sector = Planets.serpulo.getStartSector();
+        Events.fire(new EventType.RulesLoadEvent(Vars.state.rules, true));
+        Vars.universe.setSeconds(3094.5f);
+        assertTrue((long)day.invoke(null) == 2, "T9: playing on Serpulo must advance the global date");
+        Vars.universe.updateGlobal();
+        double paused = (double)now.invoke(null);
+        Time.time += 100000f;
+        Vars.universe.updateGlobal();
+        assertTrue((double)now.invoke(null) == paused, "T9: render time advanced the paused campaign");
+        set.invoke(null, -5.25d);
+        Vars.state.rules = earlier;
+        Events.fire(new EventType.RulesLoadEvent(earlier, true));
+        int local = (int)minute.invoke(null, home);
+        assertTrue((double)now.invoke(null) == -5.25d && Vars.universe.secondsf() == 3094.5f
+            && local >= 0 && local < 1440, "T9: time travel changed vanilla timers or older save rewound the sky");
+        assertTrue(Core.settings.getString(key).equals(earlier.tags.get(key)), "T9: stale sector epoch tag");
+        // Restart between normal ten-second saves of Universe. Recover the trailing 3.5 seconds once.
+        Core.settings.put("utimei", 3091);
+        Vars.universe = new Universe();
+        assertTrue(Math.abs((double)now.invoke(null) + 5.25d) < 1e-10, "T9: offline checkpoint drift");
+        Events.fire(new EventType.RulesLoadEvent(earlier, true));
+        String host = Core.settings.getString(key);
+        var net = Vars.net;
+        try {
+            Vars.net = new Net(null) {
+                @Override public boolean client() { return true; }
+            };
+            Core.settings.put(key, "1000");
+            Vars.universe.updateNetSeconds(3091);
+            assertTrue(Math.abs((double)now.invoke(null) + 5.25d) < 1e-10, "T9: client used its own epoch");
+            Vars.universe.updateNetSeconds(3151);
+            assertTrue(Math.abs((double)now.invoke(null) + 5.25d - 1d / 24d) < 1e-10, "T9: server clock sync");
+        } finally {
+            Vars.net = net;
+            Core.settings.remove(key);
+        }
+        Events.fire(new EventType.RulesLoadEvent(earlier, true));
+        assertTrue(host.equals(Core.settings.getString(key)), "T9: save tag did not restore a missing profile");
+        Core.settings.remove(key);
+        earlier.tags.remove(key);
+        Events.fire(new EventType.RulesLoadEvent(earlier, true));
+        assertTrue((long)day.invoke(null) > 1, "T9: pre-clock campaign treated as first landing");
+        System.out.println("[PASS] Test 9: 60x campaign time, twin sunrise, retry, pause, restart, travel and client sync");
+    }
+
+    private static void test10ClockAdjustments() throws Exception {
+        Class<?> detector = loaded.loader.loadClass("detunedstring.ui.ClockAdjustment");
+        var create = detector.getDeclaredConstructor();
+        Method sample = detector.getDeclaredMethod("sample", boolean.class, long.class, long.class);
+        Method reset = detector.getDeclaredMethod("reset");
+        create.setAccessible(true);
+        sample.setAccessible(true);
+        reset.setAccessible(true);
+        Object clock = create.newInstance();
+        long second = 1_000_000_000L;
+        assertTrue(!(boolean)sample.invoke(clock, false, 0L, 0L), "T10: disabled detector");
+        assertTrue(!(boolean)sample.invoke(clock, false, 90_000L, second), "T10: adjusted while disabled");
+        assertTrue(!(boolean)sample.invoke(clock, true, 300_000L, 2 * second), "T10: enabling changed the clock");
+        assertTrue(!(boolean)sample.invoke(clock, true, 301_080L, 3 * second), "T10: minor clock correction");
+        assertTrue(!(boolean)sample.invoke(clock, true, 3_901_080L, 3603 * second), "T10: idle hour");
+        assertTrue((boolean)sample.invoke(clock, true, 3_962_080L, 3604 * second), "T10: forward adjustment missed");
+        assertTrue((boolean)sample.invoke(clock, true, 3_903_080L, 3605 * second), "T10: backward adjustment missed");
+        reset.invoke(clock);
+        assertTrue(!(boolean)sample.invoke(clock, true, 10_000L, 3606 * second), "T10: stale session baseline");
+        assertTrue(!(boolean)sample.invoke(clock, false, 900_000L, 3607 * second), "T10: switching off");
+        assertTrue(!(boolean)sample.invoke(clock, true, 100_000L, 3608 * second), "T10: disabled interval counted");
+        var tower = detector.getDeclaredMethod("atTower", long.class);
+        tower.setAccessible(true);
+        long start = java.time.Instant.parse("2026-01-01T22:04:00Z").toEpochMilli();
+        for (long offset : new long[]{-86_400_000L, -79_440_000L, -1, 0, 59_999, 60_000, 86_400_000L}) {
+            assertTrue((boolean)tower.invoke(null, start + offset) == (offset >= 0 && offset < 60_000),
+                "T10: wrong UTC call window at " + offset);
+        }
+        System.out.println("[PASS] Test 10: clock adjustments, idle time, session boundaries and disabled intervals");
     }
 
     private static void assertTrue(boolean cond, String msg) {

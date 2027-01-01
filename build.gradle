@@ -400,6 +400,13 @@ if (project.hasProperty('mindustryClientJar')) {
         }
     }
     def fullJar = tasks.named('jar')
+    registerUi('testLandingUi', 'landing-ui', 'detunedstring.FleetUiTest',
+        'Checks fleet-first landing, returning to a coreless campaign save and a paid launch in place', [fullJar])
+    registerUi('testLandingUiEn', 'landing-ui-en', 'detunedstring.FleetUiTest',
+        'Checks a fleet-first story landing and launch at English compact window size', [fullJar]).configure {
+        systemProperty 'user.language', 'en'
+        systemProperty 'user.country', 'US'
+    }
     registerUi('testFleetUi', 'fleet-ui', 'detunedstring.FleetUiTest',
         'Exercises RTS selection, fleet dispatch, a live sea ambush, passage and return', [fullJar])
     registerUi('testFleetUiEn', 'fleet-ui-en', 'detunedstring.FleetUiTest',
@@ -413,6 +420,10 @@ if (project.hasProperty('mindustryClientJar')) {
         'Checks picking, landing, repairs and restored lighting of the orbital hub', [fullJar])
     registerUi('testAcceleratorUi', 'accelerator-ui', 'detunedstring.AcceleratorUiTest',
         'Checks interplanetary launch selection and landing in the desktop client', [fullJar])
+    registerUi('testMarineContentUi', 'marine-content-ui', 'detunedstring.MarineContentUiTest',
+        'Checks material icons, ore variants, steam turbine layers and Breeze', [fullJar])
+    registerUi('testParadoxLensUi', 'paradox-lens-ui', 'detunedstring.ParadoxLensUiTest',
+        'Checks the Paradox Reactor lens against an undistorted industrial scene', [fullJar])
     registerUi('testMcvAlerts', 'mcv-alerts', 'detunedstring.CommandUiTest',
         'Checks mobile core alerts and camera tracking', [fullJar]).configure {
         systemProperty 'detuned.mcvAlerts', 'true'

@@ -82,7 +82,17 @@ public final class FleetPlanTest {
         check(cleared.firstStop(cleared.route(sample.get(3))) == sample.get(2), "did not traverse known water");
         check(!origin.planet.allowLaunchToNumbered && !sample.get(1).hasBase(), "modified core launch rules");
         story.unlock();
-        check(!new SeaChart(origin, Set.of()).route(story.sector).isEmpty(), "unlocked landing not reachable");
+        var ebb = content.sector("detuned-string-after-the-ebb");
+        check(new SeaChart(origin, Set.of()).kind(story.sector) == SeaChart.Kind.locked, "missing experiment bypass");
+        ebb.sector.info.wasCaptured = true;
+        var open = new SeaChart(origin, Set.of());
+        check(open.kind(story.sector) == SeaChart.Kind.land && open.route(story.sector).isEmpty(), "inland landing");
+        ebb.sector.info.wasCaptured = false;
+        ebb.unlock();
+        check(new SeaChart(origin, Set.of()).route(ebb.sector).isEmpty(), "skipped Broken Moon");
+        origin.info.wasCaptured = true;
+        check(!new SeaChart(origin, Set.of()).route(ebb.sector).isEmpty(), "unlocked landing not reachable");
+        ebb.clearUnlock();
         story.clearUnlock();
         System.out.println("[PASS] 80 hexagons, 12 pentagons, no orbital edge. Route " + sample);
         return sample;
@@ -91,7 +101,8 @@ public final class FleetPlanTest {
     private static void members(Sector origin, List<Sector> route) {
         var own = Team.sharded;
         var plans = new FleetPlans(origin, own);
-        check(content.units().count(FleetPlans::oceanGoing) == 5, "expected exactly the five Wake hulls");
+        check(content.units().count(FleetPlans::oceanGoing) == 6
+            && FleetPlans.oceanGoing(content.unit("detuned-string-breeze")), "five Wake hulls and marine MCV");
         var selection = new ArrayList<Unit>();
         for (String hull : List.of("wake", "flux", "momentum", "apex", "frontier")) {
             selection.add(content.unit("detuned-string-" + hull).spawn(own, 160f, 160f));

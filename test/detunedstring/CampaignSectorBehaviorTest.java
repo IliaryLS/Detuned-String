@@ -121,6 +121,14 @@ public class CampaignSectorBehaviorTest {
         assertTrue(seen.contains(mindustry.content.Blocks.duo), "T2: vanilla Blocks.duo missing from Chorda techTree");
         assertTrue(seen.contains(mindustry.content.Blocks.conveyor), "T2: vanilla Blocks.conveyor missing from Chorda techTree");
         assertTrue(seen.contains(mindustry.content.Blocks.steamGenerator), "T2: vanilla Blocks.steamGenerator missing from Chorda techTree");
+        var turbine = Vars.content.block("detuned-string-steam-turbine-generator");
+        assertTrue(turbine != null && seen.contains(turbine) && !turbine.alwaysUnlocked && turbine.techNode != null
+            && turbine.techNode.parent.content == Vars.content.block("detuned-string-heat-exchanger")
+            && turbine.shownPlanets.contains(chorda), "T2: steam turbine generator must be a separate research node after the exchanger");
+        var unloader = Vars.content.block("detuned-string-liquid-unloader");
+        assertTrue(unloader != null && seen.contains(unloader) && !unloader.alwaysUnlocked && unloader.techNode != null
+            && unloader.techNode.parent.content == Vars.content.block("detuned-string-highpress-tank")
+            && unloader.shownPlanets.contains(chorda), "T2: liquid unloader must follow the high-pressure tank");
         assertTrue(mindustry.content.Blocks.duo.shownPlanets.contains(chorda), "T2: vanilla Blocks.duo must show Chorda planet");
 
         // Verify representative mod branches attached into the shared tree

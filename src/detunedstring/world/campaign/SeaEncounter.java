@@ -17,14 +17,17 @@ import java.io.DataInput;
 import java.io.DataOutput;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static detunedstring.DetunedStringMod.name;
 import static mindustry.Vars.*;
 
 /** One encounter per fleet sea. The world owns all units, including the ambushers. */
 final class SeaEncounter {
-    enum Phase { waiting, fighting, lost, passage }
+    enum Phase { waiting, fighting, lost, abandoned, passage }
 
     static final String tag = name("sea-encounter");
     static final int firstDelay = 6 * 60, interval = 18 * 60;
@@ -33,7 +36,7 @@ final class SeaEncounter {
 
     // Deliberately separate from editable plans. Disbanding or piloting a ship does not
     // erase its provenance. Neither core units nor a carrier's aircraft can join this list.
-    private final List<Ship> deployed = new ArrayList<>();
+    private final Map<Ship, Sector> deployed = new LinkedHashMap<>();
     private final List<Ship> raiders = new ArrayList<>();
     Phase phase = Phase.waiting;
     int launched, approach;
@@ -49,17 +52,40 @@ final class SeaEncounter {
         return alive(ship, state.rules.defaultTeam) && !ship.unit().spawnedByCore && FleetPlans.oceanGoing(ship.unit().type);
     }
 
-    private static boolean hostile(Unit u) {
-        return u.team != state.rules.defaultTeam && u.team != Team.derelict && u.isValid() && u.health > 0;
+    private static boolean hostile(Team team) {
+        return team != state.rules.defaultTeam && team != Team.derelict;
     }
 
-    void landed(List<Ship> members, int side) {
-        if (phase == Phase.passage) return;
-        for (Ship member : members) {
-            if (participant(member) && !deployed.contains(member)) deployed.add(member);
+    private static boolean hostile(Unit u) {
+        return hostile(u.team) && u.isValid() && u.health > 0;
+    }
+
+    Sector via(Collection<Ship> members) {
+        Sector common = null;
+        for (Ship ship : members) {
+            Sector from = deployed.get(ship);
+            if (from == null || common != null && from != common) return null;
+            common = from;
         }
+        return common;
+    }
+
+    void enlist(List<Ship> members, Sector via) {
+        for (Ship member : members) {
+            if (participant(member)) deployed.putIfAbsent(member, via);
+        }
+    }
+
+    boolean surviving() {
+        deployed.keySet().removeIf(s -> !participant(s));
+        return !deployed.isEmpty();
+    }
+
+    void landed(List<Ship> members, Sector via) {
+        if (phase == Phase.passage) return;
+        enlist(members, via);
         if (deployed.isEmpty() || phase == Phase.fighting) return;
-        approach = side;
+        approach = SeaExit.side(state.getSector(), via);
         launched = 0;
         remaining = firstDelay;
         setPhase(Phase.fighting);
@@ -76,12 +102,15 @@ final class SeaEncounter {
 
     void update() {
         if (phase != Phase.fighting) return;
-        deployed.removeIf(s -> !participant(s));
+        deployed.keySet().removeIf(s -> !participant(s));
         raiders.removeIf(s -> !alive(s, state.rules.waveTeam));
+        // Toggling the native RTS rule resets every enemy controller. A coreless
+        // ambush still needs the dispatched ships as its movement targets.
+        for (Ship s : raiders) {
+            if (!(s.unit().controller() instanceof AmbushAI)) s.unit().controller(new AmbushAI());
+        }
         // Called after entity updates and actual exits. A simultaneous last kill is a loss.
         if (deployed.isEmpty()) {
-            for (Ship raider : raiders) raider.unit().remove();
-            raiders.clear();
             settle(Phase.lost);
             return;
         }
@@ -139,7 +168,7 @@ final class SeaEncounter {
         @Override public void updateMovement() {
             Unit nearest = null;
             float best = Float.MAX_VALUE;
-            for (Ship ship : deployed) {
+            for (Ship ship : deployed.keySet()) {
                 if (!participant(ship)) continue;
                 float d = unit.dst2(ship.unit());
                 if (d < best) {
@@ -152,12 +181,30 @@ final class SeaEncounter {
         }
     }
 
+    void abandon() {
+        settle(Phase.abandoned);
+    }
+
     private void settle(Phase result) {
+        for (Ship raider : raiders) if (alive(raider, state.rules.waveTeam)) raider.unit().remove();
+        raiders.clear();
+        // The last salvo must not change the survivors after the result has been saved.
+        // Suppress despawn explosions as well as direct hits.
+        for (int i = Groups.bullet.size() - 1; i >= 0; i--) {
+            var shot = Groups.bullet.index(i);
+            if (!hostile(shot.team)) continue;
+            shot.hit = true;
+            shot.absorb();
+        }
         deployed.clear();
         remaining = 0f;
         setPhase(result);
         if (headless) return;
-        ui.hudfrag.showToast(Core.bundle.get("detuned-string.fleet." + (result == Phase.passage ? "victory" : "defeat")));
+        ui.hudfrag.showToast(Core.bundle.get("detuned-string.fleet." + switch (result) {
+            case passage -> "victory";
+            case abandoned -> "abandoned";
+            default -> "defeat";
+        }));
         // Do not call sectorCapture/gameOver: this is not a base. Persist the exact
         // survivors, passage and voyage receipts as one normal sector save.
         var slot = state.getSector().save;
@@ -181,8 +228,9 @@ final class SeaEncounter {
         shownEnemies = enemies;
         String key = "detuned-string.fleet.";
         state.rules.mission = switch (phase) {
-            case passage -> Core.bundle.format(key + "clear", state.getSector().id);
+            case passage -> SeaRaids.passageText();
             case lost -> Core.bundle.get(key + "defeat");
+            case abandoned -> Core.bundle.get(key + "abandoned");
             default -> Core.bundle.format(key + (launched == waves ? "last" : "ambush"), launched, waves, enemies, seconds);
         };
     }
@@ -191,19 +239,28 @@ final class SeaEncounter {
         out.writeByte(launched);
         out.writeByte(approach);
         out.writeFloat(remaining);
-        writeRefs(out, deployed.stream().filter(SeaEncounter::participant).toList());
-        writeRefs(out, raiders.stream().filter(s -> alive(s, state.rules.waveTeam)).toList());
+        writeRoster(out);
+        writeRefs(out, raiders.stream().filter(s -> alive(s, state.rules.waveTeam)).toList(), false);
     }
 
-    private static void writeRefs(DataOutput out, List<Ship> ships) throws IOException {
+    void writeRoster(DataOutput out) throws IOException {
+        writeRefs(out, deployed.keySet().stream().filter(SeaEncounter::participant).toList(), true);
+    }
+
+    void readRoster(DataInput in, FleetVoyages data, int version) throws IOException {
+        readRefs(in, data, version, true);
+    }
+
+    private void writeRefs(DataOutput out, List<Ship> ships, boolean friendly) throws IOException {
         out.writeInt(ships.size());
         for (Ship s : ships) {
             out.writeInt(s.id());
             out.writeUTF(s.unit().type.name);
+            if (friendly) out.writeInt(deployed.get(s).id);
         }
     }
 
-    void read(DataInput in) throws IOException {
+    void read(DataInput in, FleetVoyages data, int version) throws IOException {
         try {
             phase = Phase.valueOf(state.rules.tags.get(tag, Phase.waiting.name()));
         } catch (IllegalArgumentException bad) {
@@ -215,25 +272,45 @@ final class SeaEncounter {
         if (launched > waves || approach >= 6 || !Float.isFinite(remaining) || remaining < 0f) {
             throw new IOException("Invalid sea encounter cursor");
         }
-        readRefs(in, deployed, true);
-        readRefs(in, raiders, false);
+        readRoster(in, data, version);
+        readRefs(in, data, version, false);
         // SaveVersion restores all native entities before reading custom chunks.
         // Rebind AI only. Never recreate an enemy to replace a missing ID.
         for (Ship s : raiders) s.unit().controller(new AmbushAI());
         hud();
     }
 
-    private static void readRefs(DataInput in, List<Ship> list, boolean friendly) throws IOException {
+    private void readRefs(DataInput in, FleetVoyages data, int version, boolean friendly) throws IOException {
         int n = in.readInt();
         if (n < 0 || n > 65536) throw new IOException("Invalid encounter roster");
         for (int i = 0; i < n; i++) {
             int id = in.readInt();
             String type = in.readUTF();
+            int from = friendly && version >= 3 ? in.readInt() : -1;
             Unit unit = Groups.unit.getByID(id);
             if (unit == null || !unit.type.name.equals(type)) continue;
-            Ship s = new Ship(id, unit);
-            if (friendly ? participant(s) : alive(s, state.rules.waveTeam)) list.add(s);
+            var ship = new Ship(id, unit);
+            if (!friendly) {
+                if (alive(ship, state.rules.waveTeam)) raiders.add(ship);
+                continue;
+            }
+            if (!participant(ship)) continue;
+            Sector here = data.plans.origin;
+            Sector via = version == 2 ? oldApproach(data, ship) : here.near().find(s -> s.id == from);
+            if (via == null) throw new IOException("Unknown fleet approach");
+            deployed.put(ship, via);
         }
+    }
+
+    // v2 recorded a fleet's via, or its exit if already retreating. Disbanded hulls
+    // without either record have only the encounter's original entry side.
+    private Sector oldApproach(FleetVoyages data, Ship ship) {
+        var fleet = data.plans.assigned(ship.unit());
+        if (fleet != null && fleet.via() != null) return fleet.via();
+        var order = data.assigned(ship.unit());
+        if (order != null) return order.path.get(1);
+        Sector here = data.plans.origin;
+        return here.near().copy().find(s -> SeaExit.side(here, s) == approach);
     }
 
     // Stage two had no waves and no separate deployed roster. Its received fleets
@@ -241,8 +318,8 @@ final class SeaEncounter {
     void migrate(FleetVoyages data) {
         if (data.receipts.isEmpty()) return;
         for (var fleet : data.plans.fleets()) {
-            if (fleet.via() != null) landed(fleet.members(), SeaExit.side(data.plans.origin, fleet.via()));
+            if (fleet.via() != null) landed(fleet.members(), fleet.via());
         }
-        for (var v : data.orders) if (v.assembling()) landed(v.waiting, v.exit.side());
+        for (var v : data.orders) if (v.assembling()) landed(v.waiting, v.path.get(1));
     }
 }

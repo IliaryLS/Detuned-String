@@ -1,6 +1,7 @@
 package detunedstring.content;
 
 import detunedstring.world.campaign.SkyRingMission;
+import detunedstring.world.campaign.StoryMission;
 import mindustry.type.SectorPreset;
 
 /**
@@ -22,6 +23,7 @@ public class DetunedSectors {
 
     public static void load() {
         ChordaSea.load();
+        StoryMission.install(DetunedPlanets.chorda);
 
         brokenMoonIslands = new SectorPreset("broken-moon-islands", DetunedPlanets.chorda, 41) {{
             alwaysUnlocked = false;

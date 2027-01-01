@@ -24,6 +24,7 @@ public final class SkyRingMesh extends PlanetMesh {
     public static final int FLOATS_PER_TRIANGLE = FLOATS_PER_VERTEX * 3;
     private static final VertexAttribute emission = new VertexAttribute(4, GL20.GL_UNSIGNED_BYTE, true, "a_emissive");
     private static final VertexAttribute pivot = new VertexAttribute(3, GL20.GL_FLOAT, false, "a_pivot");
+    private static float callStart = Float.NEGATIVE_INFINITY;
     private final SkyRingLayout.Frame frame = new SkyRingLayout.Frame();
     private final Mat3D transform = new Mat3D();
     private final Vec3 eye = new Vec3();
@@ -53,6 +54,11 @@ public final class SkyRingMesh extends PlanetMesh {
 
     public static boolean isGap(float degrees, int tier) {
         return SkyRingLayout.gap(degrees, tier);
+    }
+
+    /** A transient radio exchange. Keep it independent of the clock jump that triggered it. */
+    public static void pulseCall() {
+        callStart = Time.globalTime;
     }
 
     @Override public void render(PlanetParams params, Mat3D projection, Mat3D planetTransform) {
@@ -92,7 +98,10 @@ public final class SkyRingMesh extends PlanetMesh {
         shader.setUniformf("u_companion", frame.companion);
         shader.setUniformf("u_pixelScale", Core.graphics.getHeight() * .5f * cam.projection.val[Mat3D.M11] * planet.radius);
         // Do not freeze a transient bloom pulse into a cached campaign backdrop.
-        shader.setUniformf("u_time", SkyRingBackdrop.rendering() ? 0f : Time.globalTime / 60f);
+        boolean backdrop = SkyRingBackdrop.rendering();
+        float age = (Time.globalTime - callStart) / 60f;
+        shader.setUniformf("u_time", backdrop ? 0f : Time.globalTime / 60f);
+        shader.setUniformf("u_call", !backdrop && age >= 0f && age < 6f ? age : -1f);
         shader.setUniformf("u_restored", SkyRingMission.repaired() ? 1f : 0f);
         shader.setUniformf("u_group", 0f);
         mesh.render(shader, GL20.GL_TRIANGLES);

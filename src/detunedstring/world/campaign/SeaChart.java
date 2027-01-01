@@ -37,7 +37,7 @@ public final class SeaChart {
                     case base, passage, unknown -> {
                         previous[next.id] = at;
                         // A story landing can be a destination, never a shortcut through an unclaimed map.
-                        if (next.preset == null || next.hasBase()) queue.add(next);
+                        if (next.preset == null || next.hasBase() && next.isCaptured()) queue.add(next);
                     }
                 }
             });
@@ -52,7 +52,12 @@ public final class SeaChart {
             if (passages.contains(sector)) return Kind.passage;
             if (FleetSea.saved(sector) || (sector == mindustry.Vars.state.getSector() && FleetSea.active())) return Kind.unknown;
         }
-        if (sector == origin || sector.hasBase()) return Kind.base;
+        if (sector == origin) return Kind.base;
+        if (sector.preset != null) {
+            if (!StoryLanding.unlocked(sector)) return Kind.locked;
+            if (!StoryLanding.coastal(sector)) return Kind.land;
+        }
+        if (sector.hasBase()) return Kind.base;
         if (sector.isShielded() || sector.preset != null && sector.preset.locked()) return Kind.locked;
         // Chorda's globe clamps sea level and everything below it to zero. This is a
         // chart estimate at the sector centre, not a claim about every tile in a generated map.

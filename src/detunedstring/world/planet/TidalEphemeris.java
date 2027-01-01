@@ -1,11 +1,11 @@
 package detunedstring.world.planet;
 
-import java.time.Instant;
+import detunedstring.content.DetunedPlanets;
+import detunedstring.content.DetunedSectors;
+import mindustry.type.Sector;
 
 /**
- * Deterministic real-clock ephemeris for the Age of Tides ("潮汐时代") star system.
- * Anchored to a fixed UTC epoch so every player/client computes identical orbital angles
- * for Yaoyang, Chaoyang, Chorda, Tide Moon, Frost Moon, and the Sky Ring without network sync.
+ * Common campaign ephemeris for the Age of Tides ("潮汐时代") star system.
  *
  * Periods follow D:\Develop\AgeOftide\docs\ASTROPHYSICS_BASELINE.md (in real Earth days):
  * - Binary mutual orbit (Yaoyang 0 deg, Chaoyang 180 deg): 64.2247 d
@@ -16,9 +16,7 @@ import java.time.Instant;
  * - Sky Ring orbital period (at 3200 km altitude): 2.501 h (0.104208 d)
  */
 public final class TidalEphemeris {
-    public static final long EPOCH_MILLIS = Instant.parse("2026-01-01T00:00:00Z").toEpochMilli();
-    public static final double MS_PER_DAY = 86_400_000.0;
-
+    public static final long UTC_EPOCH_MILLIS = java.time.Instant.parse("2026-01-01T00:00:00Z").toEpochMilli();
     public static final double BINARY_PERIOD_DAYS = 64.2247;
     public static final double CHORDA_ORBIT_PERIOD_DAYS = 490.0573;
     public static final double CHORDA_ROTATION_DAYS = 26.7 / 24.0;
@@ -26,21 +24,62 @@ public final class TidalEphemeris {
     public static final double FROST_MOON_PERIOD_DAYS = 38.820;
     public static final double SKY_RING_PERIOD_DAYS = 2.501 / 24.0;
 
-    /** Multiplier over real time (1.0 = exact real-clock synchronization across all clients). */
-    public static double timeScale = 1.0;
+    // SkyRingLayout rotates a surface observer toward -Z and the orbit toward +Z.
+    // The local solar hour therefore advances by the sum of these angular rates.
+    private static final double SOLAR_TURNS = 1d / CHORDA_ROTATION_DAYS + 1d / CHORDA_ORBIT_PERIOD_DAYS;
 
     private TidalEphemeris() {}
 
-    public static double epochDaysAt(long utcMillis) {
-        return ((utcMillis - EPOCH_MILLIS) / MS_PER_DAY) * timeScale;
+    public static void registerEvents() {
+        CampaignClock.registerEvents();
     }
 
     public static double currentEpochDays() {
-        return epochDaysAt(System.currentTimeMillis());
+        return CampaignClock.days();
+    }
+
+    public static boolean astronomical() {
+        return CampaignClock.isAstronomical();
+    }
+
+    public static boolean switchClock(boolean realTime) {
+        return CampaignClock.switchMode(realTime);
+    }
+
+    /** Rebase all bodies together. Does not change wave timers, fleets or vanilla planets. */
+    public static void setEpochDays(double days) {
+        CampaignClock.setDays(days);
+    }
+
+    private static double longitude(Sector sector) {
+        var v = sector.tile.v;
+        return Math.atan2(v.z, v.x) / (2d * Math.PI);
+    }
+
+    private static double homeLongitude() {
+        return DetunedSectors.brokenMoonIslands == null ? 0d : longitude(DetunedSectors.brokenMoonIslands.sector);
+    }
+
+    static double firstDawn() {
+        // Day one, a quarter-turn after local midnight at Broken Moon Islands.
+        return (1.25d + homeLongitude()) / SOLAR_TURNS;
+    }
+
+    /** One campaign-wide date, with midnight referenced to the landing site. */
+    public static long campaignDay() {
+        return (long)Math.floor(currentEpochDays() * SOLAR_TURNS - homeLongitude() + 1e-10);
+    }
+
+    /** Normalized local solar dial, with the barycentre overhead at 12:00. */
+    public static int localMinute(Sector sector) {
+        double meridian = sector == null || sector.planet != DetunedPlanets.chorda || sector.tile == null
+            || sector.preset == DetunedSectors.skyRingHub ? homeLongitude() : longitude(sector);
+        double turns = currentEpochDays() * SOLAR_TURNS - meridian + 1e-10;
+        return (int)((turns - Math.floor(turns)) * 1440d);
     }
 
     public static float orbitAngleDeg(double epochDays, float initialOffsetDeg, double periodDays) {
-        double phase = (epochDays / periodDays) * 360.0 + initialOffsetDeg;
+        double phase = (epochDays % periodDays) / periodDays * 360.0 + initialOffsetDeg;
         double wrapped = phase % 360.0;
         if (wrapped < 0.0) wrapped += 360.0;
         return (float) wrapped;
@@ -68,6 +107,16 @@ public final class TidalEphemeris {
 
     public static float frostMoonAngleDeg(double epochDays) {
         return orbitAngleDeg(epochDays, 210f, FROST_MOON_PERIOD_DAYS);
+    }
+
+    /** Both flood and ebb drive the turbines. Each moon has two tides per local lunar day. */
+    public static float currentMultiplier(Sector sector, double days) {
+        double meridian = sector != null && sector.planet == DetunedPlanets.chorda && sector.tile != null
+            ? longitude(sector) : homeLongitude();
+        double rotation = chordaRotationDeg(days) - 360d * meridian;
+        double tide = Math.toRadians(rotation + tideMoonAngleDeg(days));
+        double frost = Math.toRadians(rotation + frostMoonAngleDeg(days));
+        return (float)(1d - .4d * Math.cos(4d * tide) - .1d * Math.cos(4d * frost));
     }
 
     public static float skyRingAngleDeg(double epochDays) {

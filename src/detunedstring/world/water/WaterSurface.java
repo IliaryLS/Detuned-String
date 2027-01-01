@@ -3,6 +3,7 @@ package detunedstring.world.water;
 import arc.Events;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
+import detunedstring.entities.abilities.DiveAbility;
 import detunedstring.type.StealthAircraftType;
 import detunedstring.type.StealthAircraftType.Airframe;
 import detunedstring.type.SubmarineUnitType;
@@ -90,7 +91,11 @@ public final class WaterSurface {
         next.id = old.id;
         Reads in = new Reads(new DataInputStream(new ByteArrayInputStream(bytes.toByteArray())));
         if (next instanceof Airframe air) air.readLegacy(in);
-        else next.read(in);
+        else {
+            next.read(in);
+            // Old player submarines could be saved inside a non-solid marine core.
+            DiveAbility.launch(next);
+        }
         return next;
     }
 

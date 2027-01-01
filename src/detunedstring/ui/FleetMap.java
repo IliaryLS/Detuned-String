@@ -12,6 +12,7 @@ import arc.scene.Element;
 import arc.scene.event.ElementGestureListener;
 import arc.scene.event.InputEvent;
 import detunedstring.world.campaign.SeaChart;
+import detunedstring.world.campaign.SeaRaids;
 import mindustry.gen.Icon;
 import mindustry.graphics.Pal;
 import mindustry.graphics.g3d.PlanetParams;
@@ -28,7 +29,6 @@ final class FleetMap extends Element implements PlanetRenderer.PlanetInterfaceRe
     private final PlanetRenderer planets = renderer.planets;
     private final PlanetParams view = new PlanetParams();
     private final Color tint = new Color();
-    private final Vec3 axis = new Vec3();
     final SeaChart chart;
     Sector target, hover, stop;
     boolean fixed;
@@ -55,9 +55,7 @@ final class FleetMap extends Element implements PlanetRenderer.PlanetInterfaceRe
 
             @Override public void pan(InputEvent event, float x, float y, float dx, float dy) {
                 if (Core.input.getTouches() > 1) return;
-                float angle = view.camPos.angle(Vec3.Y);
-                view.camPos.rotate(Vec3.Y, dx * .1f);
-                view.camPos.rotate(axis.set(Vec3.Y).crs(view.camPos).nor(), Mathf.clamp(dy * .1f, 1f - angle, 179f - angle));
+                orbit(dx, dy);
             }
 
             @Override public void tap(InputEvent event, float x, float y, int count, KeyCode button) {
@@ -73,8 +71,21 @@ final class FleetMap extends Element implements PlanetRenderer.PlanetInterfaceRe
         view.zoom = Mathf.clamp(zoom, view.planet.minZoom, Math.min(1.6f, view.planet.maxZoom));
     }
 
+    private void orbit(float dx, float dy) {
+        // Dragging the globe up moves the camera south. Keep a degree of clearance
+        // from the renderer's Y-up axis, even when focusing a polar sector.
+        Vec3 pos = view.camPos;
+        double longitude = Math.atan2(pos.z, pos.x) + Math.toRadians(dx * .1f);
+        float latitude = (float)Math.toDegrees(Math.atan2(pos.y, Math.hypot(pos.x, pos.z)));
+        double pitch = Math.toRadians(Mathf.clamp(latitude - dy * .1f, -89f, 89f));
+        double radius = Math.cos(pitch);
+        pos.set((float)(radius * Math.cos(longitude)), (float)Math.sin(pitch), (float)(radius * Math.sin(longitude)));
+    }
+
     void focus(Sector sector) {
-        if (sector != null && sector.tile.tiles.length > 0) view.planet.lookAt(sector, view.camPos);
+        if (sector == null || sector.tile.tiles.length == 0) return;
+        view.planet.lookAt(sector, view.camPos);
+        orbit(0f, 0f);
     }
 
     void select(Sector sector) {
@@ -124,11 +135,12 @@ final class FleetMap extends Element implements PlanetRenderer.PlanetInterfaceRe
     @Override public void renderProjections(Planet planet) {
         for (Sector s : planet.sectors) {
             if (chart.kind(s) == SeaChart.Kind.orbital) continue;
-            var icon = s == chart.origin ? Icon.units : chart.kind(s) == SeaChart.Kind.locked ? Icon.lock :
+            boolean threatened = SeaRaids.threatened(s);
+            var icon = threatened ? Icon.warningSmall : s == chart.origin ? Icon.units : chart.kind(s) == SeaChart.Kind.locked ? Icon.lock :
                 s == stop ? Icon.commandRally : s == target && !path.isEmpty() ? Icon.map :
                 s.hasBase() ? Icon.home : null;
             if (icon != null) planets.drawPlane(s, () -> {
-                Draw.color(s == chart.origin || s == stop ? Pal.accent : Color.white);
+                Draw.color(threatened ? Pal.remove : s == chart.origin || s == stop ? Pal.accent : Color.white);
                 Draw.rect(icon.getRegion(), 0f, 0f, 17f, 17f);
                 Draw.reset();
             });

@@ -1,0 +1,6 @@
+{
+  "type": "OreBlock",
+  "itemDrop": "detuned-string-chromium",
+  "saveData": true,
+  "buildVisibility": "editorOnly"
+}

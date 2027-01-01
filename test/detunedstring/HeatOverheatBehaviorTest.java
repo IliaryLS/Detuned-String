@@ -22,6 +22,7 @@ import mindustry.world.Block;
 import mindustry.world.Tile;
 import mindustry.world.blocks.Attributes;
 import mindustry.world.blocks.heat.HeatBlock;
+import mindustry.world.blocks.power.ConsumeGenerator;
 import mindustry.world.blocks.power.ThermalGenerator;
 import mindustry.world.blocks.power.VariableReactor;
 import mindustry.world.blocks.production.AttributeCrafter;
@@ -81,6 +82,7 @@ public class HeatOverheatBehaviorTest {
         isOverheatedMethod = overheatClass.getMethod("isOverheated", Building.class);
         getOverheatRatioMethod = overheatClass.getMethod("getOverheatRatio", Building.class);
 
+        testSteamTurbineGenerator();
         testExchanger(exchangerBlock, 8f, 32f);
         testExchanger(infiniteExchangerBlock, 10f, 400f);
         testExchangerLimits(exchangerBlock, 32f);
@@ -105,6 +107,7 @@ public class HeatOverheatBehaviorTest {
         testVanillaWeatherAttributes();
         testOverlappingRainAndSnow();
         testGeothermalSource();
+        testMantleDrilling();
         testGeothermalCrafter(Vars.content.block("detuned-string-mantle-drill"), steamWater, Liquids.slag);
         testGeothermalCrafter(Blocks.siliconCrucible, null, null);
         testProductionFloor();
@@ -112,7 +115,48 @@ public class HeatOverheatBehaviorTest {
         testMeltdownWeather(true);
         testMeltdownReload();
 
-        System.out.println("ALL 30 HEAT & OVERHEAT BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 32 HEAT & OVERHEAT BEHAVIORAL TESTS PASSED!");
+    }
+
+    private static void testSteamTurbineGenerator() throws Exception {
+        resetWorld();
+        var original = (ConsumeGenerator)Blocks.steamGenerator;
+        var turbine = (ConsumeGenerator)Vars.content.block("detuned-string-steam-turbine-generator");
+        assertTrue(turbine != null && turbine != original && turbine.size == 2 && !turbine.alwaysUnlocked
+            && turbine.techNode != null && turbine.techNode.parent.content == exchangerBlock
+            && turbine.techNode.requirements.length > 0, "Missing independent research after the heat exchanger");
+        assertTrue(Vars.content.block("steam-generator") == original && original.techNode.content == original
+            && original.consumesLiquid(Liquids.water) && original.consumesItem(Items.coal)
+            && !original.consumesLiquid(steamWater), "Original steam generator recipe changed");
+        Building old = place(original, 7, 12, Team.sharded, 0);
+        old.items.add(Items.coal, 1);
+        old.liquids.add(Liquids.water, 1f);
+        old.update();
+        assertNear(old.getPowerProduction(), 5.5f, .001f, "Original turbine cannot run on coal and water");
+        assertTrue(turbine.consumers.length == 1 && turbine.consumesLiquid(steamWater)
+            && !turbine.consumesLiquid(Liquids.water) && !turbine.consumesItem(Items.coal),
+            "Expected only critical steam in the turbine recipe");
+        Building gen = place(turbine, 12, 12, Team.sharded, 0);
+        assertTrue(!gen.acceptLiquid(gen, Liquids.water) && gen.acceptLiquid(gen, steamWater)
+            && !gen.acceptItem(gen, Items.coal), "Turbine input filters did not refresh");
+        gen.liquids.add(Liquids.water, 1f);
+        if (gen.items != null) gen.items.add(Items.coal, 1);
+        gen.update();
+        assertNear(gen.getPowerProduction(), 0f, .001f, "Legacy water and coal should not generate power");
+        gen.liquids.clear();
+        if (gen.items != null) gen.items.clear();
+        gen.liquids.add(steamWater, 7f);
+        float power = 0f;
+        for (int i = 0; i < 60; i++) {
+            gen.update();
+            power += gen.getPowerProduction();
+        }
+        assertNear(gen.liquids.get(steamWater), 1f, .001f, "Expected 6 critical steam per second");
+        assertNear(power, 330f, .01f, "Expected 330 power per second without fuel");
+        gen.liquids.clear();
+        gen.update();
+        assertNear(gen.getPowerProduction(), 0f, .001f, "Generator kept running without steam");
+        System.out.println("[PASS] Vanilla generator unchanged, steam turbine converts 6 steam to 330 power per second");
     }
 
     private static void resetWorld() throws Exception {
@@ -336,6 +380,78 @@ public class HeatOverheatBehaviorTest {
         System.out.println("[PASS] Geothermal collection, one-sided heat, weather, floor, logic and legacy liquids");
     }
 
+    private static void finishBore(Building drill) {
+        drill.power.status = 1f;
+        for (int i = 0; i < drill.block.buildTime * 3.5f; i++) drill.update();
+        assertTrue(drill.acceptLiquid(drill, steamWater), "Completed drill does not accept critical steam");
+    }
+
+    private static void testMantleDrilling() throws Exception {
+        resetWorld();
+        Block block = Vars.content.block("detuned-string-mantle-drill");
+        float normalTicks = 0f;
+        for (var stack : block.requirements) normalTicks += stack.item.cost * stack.amount;
+        assertNear(block.buildCostMultiplier, 1f, 0f, "Mantle drill construction multiplier");
+        assertNear(block.buildTime, normalTicks, .001f, "Mantle drill construction time");
+        float boreTicks = normalTicks * 3.5f;
+
+        Building drill = place(block, 8, 8, Team.sharded, 0);
+        drill.power.status = 0f;
+        drill.update();
+        assertTrue(!drill.acceptLiquid(drill, steamWater), "Unfinished bore accepted steam");
+        assertTrue(drill.shouldConsumePower, "Missing steam blocked drilling power demand");
+        assertNear(block.consPower.requestedPower(drill), 7.5f, 0f, "Drilling power demand");
+        assertNear(drill.progress(), 0f, 0f, "Drilled without power");
+        drill.power.status = .5f;
+        for (int i = 0; i < 60; i++) drill.update();
+        assertNear((float)drill.sense(LAccess.progress), 30f / boreTicks, .000001f, "Half-power drilling");
+        drill.enabled = false;
+        drill.update();
+        assertNear(drill.progress(), 30f / boreTicks, .000001f, "Disabled drill advanced");
+        assertNear(block.consPower.requestedPower(drill), 0f, 0f, "Disabled drill demanded power");
+        drill.enabled = true;
+
+        // Even steam injected directly into the module must wait for breakthrough.
+        drill.liquids.set(steamWater, 2f);
+        var bytes = new ByteArrayOutputStream();
+        try (var out = new DataOutputStream(bytes)) {
+            drill.writeAll(new Writes(out));
+        }
+        Building resumed = place(block, 16, 8, Team.sharded, 0);
+        try (var in = new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+            resumed.readAll(new Reads(in), drill.version());
+            assertTrue(in.available() == 0, "Unread drilling data");
+        }
+        assertNear(resumed.progress(), drill.progress(), .000001f, "Drilling progress lost on reload");
+        resumed.power.status = 1f;
+        for (int tick = 30; tick < Math.ceil(boreTicks) - 1; tick++) resumed.update();
+        assertTrue(!resumed.acceptLiquid(resumed, steamWater), "Bore finished early");
+        resumed.update();
+        assertTrue(resumed.acceptLiquid(resumed, steamWater) && !resumed.acceptLiquid(resumed, Liquids.water),
+            "Wrong post-drilling input filter");
+        assertNear(resumed.liquids.get(steamWater), 2f, .001f, "Drilling consumed steam");
+        assertNear(resumed.liquids.get(Liquids.slag), 0f, 0f, "Drilling produced slag");
+        resumed.update();
+        assertNear(resumed.liquids.get(steamWater), 1.9f, .001f, "Steam recipe did not start");
+        assertNear(resumed.liquids.get(Liquids.slag), .3f, .001f, "Slag recipe did not start");
+
+        // Revision 0 wrote only the ordinary AttributeCrafter progress and warmup.
+        bytes.reset();
+        try (var out = new DataOutputStream(bytes)) {
+            out.writeFloat(.4f);
+            out.writeFloat(.7f);
+        }
+        Building legacy = place(block, 24, 8, Team.sharded, 0);
+        try (var in = new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+            legacy.read(new Reads(in), (byte)0);
+            assertTrue(in.available() == 0, "Legacy drill data not fully read");
+        }
+        assertTrue(legacy.acceptLiquid(legacy, steamWater), "Legacy drill must already be bored");
+        assertNear(legacy.progress(), .4f, 0f, "Legacy production progress");
+        assertNear(legacy.warmup(), .7f, 0f, "Legacy production warmup");
+        System.out.println("[PASS] Mantle drill construction, powered bore, breakthrough, save and old recipe state");
+    }
+
     private static void testGeothermalCrafter(Block block, Liquid input, Liquid output) throws Exception {
         resetWorld();
         var previousEnv = Vars.state.envAttrs;
@@ -347,6 +463,7 @@ public class HeatOverheatBehaviorTest {
             float clear = recipe.baseEfficiency + Math.min(recipe.maxBoost, recipe.boostScale * 0.5f);
             if (crafter.power != null) crafter.power.status = 1f;
             if (input != null) {
+                finishBore(crafter);
                 crafter.liquids.set(input, block.liquidCapacity);
             } else {
                 crafter.items.add(Items.coal, 4);
@@ -425,7 +542,7 @@ public class HeatOverheatBehaviorTest {
                 assertNear(b.efficiencyMultiplier(), 0.25f, 0f, "Configured multiplier on " + block.name);
                 assertNear(b.outputMultiplier(), 0.25f, 0f, "Configured output on " + block.name);
                 if (block == mantle) {
-                    b.power.status = 1f;
+                    finishBore(b);
                     b.update();
                     assertNear(b.liquids.get(Liquids.slag), 0f, 0f, "Production without steam");
                     b.liquids.set(steamWater, 2f);

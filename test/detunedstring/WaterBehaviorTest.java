@@ -9,6 +9,7 @@ import arc.util.Time;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
 import detunedstring.graphics.WaterRippleTest;
+import mindustry.Vars;
 import mindustry.ai.UnitStance;
 import mindustry.ai.types.LogicAI;
 import mindustry.async.PhysicsProcess;
@@ -27,6 +28,8 @@ import mindustry.net.Net;
 import mindustry.type.UnitType;
 import mindustry.type.weapons.RepairBeamWeapon;
 import mindustry.world.Block;
+import mindustry.world.Tile;
+import mindustry.world.blocks.storage.CoreBlock;
 import mindustry.world.blocks.defense.Radar.RadarBuild;
 import mindustry.world.blocks.payloads.UnitPayload;
 import mindustry.world.blocks.units.Reconstructor.ReconstructorBuild;
@@ -68,6 +71,10 @@ public final class WaterBehaviorTest {
         if (args.length > 1) oldSave(new Fi(args[1]));
         deaths();
         surfacedWeapons();
+        pilotAttackDive();
+        coreLaunch(false);
+        coreLaunch(true);
+        coreLaunchSave();
         submarinePhysics();
         submarine();
         flight();
@@ -236,6 +243,103 @@ public final class WaterBehaviorTest {
         mirror.readSync(Reads.get(new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()))));
     }
 
+    private static void coreLaunch(boolean deep) {
+        reset();
+        var core = (CoreBlock)content.block(prefix + "core-marine");
+        for (int x = 18; x < 31; x++) for (int y = 26; y < 38; y++) {
+            world.tile(x, y).setFloor((deep ? Blocks.deepwater : Blocks.water).asFloor());
+        }
+        var tile = world.tile(22, 30);
+        tile.setBlock(core, own);
+        world.tile(25, 30).setBlock(core, own);
+        world.tile(20, 30).setBlock(Blocks.copperWall, own);
+        world.tile(21, 32).setFloor(Blocks.stone.asFloor());
+        check(core.solid && !UnitTypes.risso.create(own).canPass(22, 30)
+            && !type("cyanonorm").create(own).canPass(23, 31)
+            && !type("cyano").create(own).canPass(22, 31), "ordinary vessels crossed the foundation");
+        Player p = player(own);
+        p.add();
+        // Drive a local pilot. A remote player interpolates back to their last input snapshot.
+        var previous = Vars.player;
+        Vars.player = p;
+        try {
+            launchChecks(p, tile, deep);
+        } finally {
+            Vars.player = previous;
+        }
+    }
+
+    private static void launchChecks(Player p, Tile tile, boolean deep) {
+        CoreBlock.playerSpawn(tile, p);
+        Unit boat = p.unit();
+        check(boat.type == type("cyano") && boat.spawnedByCore && boat.canPassOn()
+            && boat.collisionLayer() == PhysicsProcess.layerUnderwater, "Cyano did not launch submerged");
+        check(!boat.canPass(25, 30) && !boat.canPass(20, 30) && !boat.canPass(21, 32), "launch bypassed obstacles");
+        // Read the launch packet after driving. In one JVM readController otherwise
+        // transfers the same player to the mirror and orphaned core units despawn.
+        var launch = new ByteArrayOutputStream();
+        boat.writeSync(Writes.get(new DataOutputStream(launch)));
+        boat.vel.setZero();
+        boat.update();
+        check(boat.isValid() && boat.collisionLayer() == PhysicsProcess.layerUnderwater
+            && boat.getDuration(content.statusEffect(prefix + "diving")) == 0f, "launch killed or buffed Cyano");
+        boat.move(0f, 9f);
+        boat.update();
+        check(boat.isValid() && boat.collisionLayer() == PhysicsProcess.layerUnderwater,
+            "surfaced while the stern was still in the core");
+        boat.move(0f, 6f);
+        boat.update();
+        check(boat.isValid() && boat.collisionLayer() != PhysicsProcess.layerUnderwater
+            && !boat.canPass(22, 31), "exit stayed open after surfacing");
+        boat.controlWeapons(true, true);
+        ticks(boat, 1);
+        check(boat.collisionLayer() != PhysicsProcess.layerUnderwater, "Cyano re-entered launch mode on attack");
+        boat.controlWeapons(false, false);
+        for (int i = 0; i < 12; i++) boat.move(0f, -2f);
+        check(boat.y >= tile.build.y + tilesize && boat.canPassOn(), "surfaced boat entered core");
+        Unit mirror = (Unit)EntityMapping.map(boat.classId()).get();
+        mirror.readSync(Reads.get(new DataInputStream(new ByteArrayInputStream(launch.toByteArray()))));
+        mirror.snapSync();
+        check(mirror.collisionLayer() == PhysicsProcess.layerUnderwater && mirror.canPass(22, 30)
+            && !mirror.canPass(25, 30), "launch snapshot lost its origin");
+        sync(boat, mirror);
+        check(mirror.collisionLayer() != PhysicsProcess.layerUnderwater && !mirror.canPass(22, 31),
+            "launch permission persisted on mirror");
+        System.out.println("[PASS] Submerged Cyano launch, exit, collision and sync on " + (deep ? "deep" : "shallow") + " water");
+    }
+
+    private static void coreLaunchSave() {
+        reset();
+        var tile = world.tile(22, 30);
+        tile.setBlock(content.block(prefix + "core-marine"), own);
+        UnitType cyano = type("cyano");
+        // Simulate the previous one-slot UnitWaterMove layout at the core and in open water.
+        for (int i = 0; i < 3; i++) {
+            Unit boat = i == 0 ? cyano.create(own) : UnitWaterMove.create();
+            boat.team(own);
+            boat.setType(cyano);
+            boat.resetController();
+            boat.set(tile.build.x + (i == 2 ? 36f : 0f), tile.build.y);
+            boat.spawnedByCore(true);
+            boat.flag = 100 + i;
+            boat.add();
+        }
+        var file = saveDirectory.child("marine-launch.msav");
+        SaveIO.write(file);
+        logic.reset();
+        SaveIO.load(file);
+        state.set(GameState.State.playing);
+        for (int i = 0; i < 3; i++) {
+            int flag = 100 + i;
+            Unit boat = Groups.unit.find(u -> u.type == cyano && u.flag == flag);
+            check(boat != null && boat.getClass() != UnitWaterMove.class && boat.canPassOn(),
+                "save lost or trapped Cyano " + i);
+            check((boat.collisionLayer() == PhysicsProcess.layerUnderwater) == (i != 2),
+                "save restored incorrect launch state " + i);
+        }
+        System.out.println("[PASS] Cyano launch SaveIO and migration from the previous naval entity");
+    }
+
     private static void surfacedWeapons() {
         reset();
         var diving = content.statusEffect(prefix + "diving");
@@ -254,12 +358,64 @@ public final class WaterBehaviorTest {
         boat.aim(224f, 256f);
         boat.controlWeapons(true, true);
         for (int i = 0; i < 60; i++) {
+            ticks(boat, 1);
             for (var m : boat.mounts) m.weapon.update(boat, m);
             check(boat.getDuration(diving) == 0f && !boat.command().hasStance(dive) && boat.targetable(enemy),
                 "surface launch triggered a dive at tick " + i);
         }
         check(Groups.bullet.contains(b -> b.owner == boat && b.type.underwater), "surface torpedo missing");
         System.out.println("[PASS] Surface torpedoes preserve visibility, no firing tint on either hull, repair beam retained");
+    }
+
+    private static void pilotAttackDive() {
+        reset();
+        var pilot = player(own);
+        var previous = Vars.player;
+        Vars.player = pilot;
+        pilot.add();
+        try {
+            Unit boat = type("cyanonorm").spawn(own, 160, 256);
+            pilot.unit(boat);
+            boat.rotation = 0f;
+            boat.aim(224f, 256f);
+            boat.controlWeapons(true, false);
+            boat.update();
+            check(boat.targetable(enemy), "aiming without firing triggered a dive");
+
+            boat.controlWeapons(true, true);
+            for (int i = 0; i < 65; i++) {
+                boat.update();
+                check(!boat.targetable(enemy) && boat.collisionLayer() == PhysicsProcess.layerUnderwater,
+                    "pilot surfaced while firing or reloading at tick " + i);
+            }
+            check(Groups.bullet.contains(b -> b.owner == boat && b.type.underwater)
+                && boat.healthMultiplier == 5f && boat.speedMultiplier == .5f, "pilot dive or torpedo suppressed");
+            var echo = content.statusEffect(prefix + "echoing");
+            boat.apply(echo, 120f);
+            boat.update();
+            check(boat.targetable(enemy) && boat.collisionLayer() == PhysicsProcess.layerUnderwater
+                && boat.healthMultiplier == 1f, "pilot attack bypassed sonar");
+            boat.unapply(echo);
+            boat.controlWeapons(true, false);
+            boat.update();
+            check(boat.collisionLayer() == PhysicsProcess.layerGround && boat.getDuration(content.statusEffect(prefix + "diving")) == 0f,
+                "pilot stayed submerged after releasing fire");
+
+            boat.controlWeapons(true, true);
+            boat.tileOn().setFloor(Blocks.water.asFloor());
+            boat.update();
+            check(boat.targetable(enemy), "pilot dived in shallow water");
+            boat.tileOn().setFloor(Blocks.deepwater.asFloor());
+            boat.update();
+            check(!boat.targetable(enemy), "pilot did not resume diving over deep water");
+            pilot.clearUnit();
+            ticks(boat, 1);
+            check(boat.targetable(enemy) && !boat.command().hasStance(dive), "pilot's dive leaked into RTS control");
+            System.out.println("[PASS] Pilot attack dive through reload, sonar, release, shallows and RTS handoff");
+        } finally {
+            pilot.remove();
+            Vars.player = previous;
+        }
     }
 
     // v160.8 applies the previous asynchronous step at the next begin().

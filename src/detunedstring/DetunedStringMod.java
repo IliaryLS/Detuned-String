@@ -9,6 +9,7 @@ import detunedstring.content.DetunedPlanets;
 import detunedstring.content.DetunedSectors;
 import detunedstring.content.DetunedTechTree;
 import detunedstring.content.Embrittlement;
+import detunedstring.content.UnsurveyedOre;
 import detunedstring.core.VanillaPatchLoader;
 import detunedstring.entities.abilities.DoraliaDissolveAbility;
 import detunedstring.entities.abilities.DiveAbility;
@@ -19,6 +20,7 @@ import detunedstring.entities.bullet.DetunedSpawnBulletType;
 import detunedstring.entities.units.DetunedMcvUnit;
 import detunedstring.graphics.InterplanetaryWarpFx;
 import detunedstring.graphics.MeltdownFx;
+import detunedstring.graphics.ParadoxLens;
 import detunedstring.graphics.SubmergedHull;
 import detunedstring.graphics.WaterRenderer;
 import detunedstring.input.McvDeployPlacement;
@@ -29,12 +31,16 @@ import detunedstring.type.SonarWeapon;
 import detunedstring.type.StealthAircraftType;
 import detunedstring.type.SubmarineUnitType;
 import detunedstring.type.WarpDamageStatus;
+import detunedstring.ui.ChordaClock;
 import detunedstring.ui.FleetDialog;
 import detunedstring.world.blocks.defense.PeregrineTurretBlock;
 import detunedstring.world.blocks.entangle.EntangleAnchorBlock;
 import detunedstring.world.blocks.entangle.EntangleNetwork;
 import detunedstring.world.blocks.entangle.EntangleVaultBlock;
 import detunedstring.world.blocks.entangle.OperatorSynthesizerBlock;
+import detunedstring.world.blocks.heat.MantleDrill;
+import detunedstring.world.blocks.liquid.LiquidUnloader;
+import detunedstring.world.blocks.storage.MarineCoreBlock;
 import detunedstring.world.campaign.CampaignStorySystem;
 import detunedstring.world.campaign.FleetVoyages;
 import detunedstring.world.campaign.SkyRingMission;
@@ -47,6 +53,7 @@ import detunedstring.world.heat.HeatProduction;
 import detunedstring.world.heat.OverheatSystem;
 import detunedstring.world.mcv.McvSystem;
 import detunedstring.world.planet.SkyRingLayout;
+import detunedstring.world.planet.TidalEphemeris;
 import detunedstring.world.radar.AirRadar;
 import detunedstring.world.radar.RadarStats;
 import detunedstring.world.water.WaterSurface;
@@ -78,10 +85,12 @@ public class DetunedStringMod extends Mod {
             if (!Vars.headless) {
                 RadarStats.install();
                 SubmergedHull.load();
+                ParadoxLens.install();
             }
             if (!Vars.headless && Vars.ui != null && Vars.ui.hudfrag != null) {
                 McvDeployCommand.loadIcons();
                 FleetDialog.install();
+                ChordaClock.install();
                 DetunedBlockOrder.install(Vars.ui.hudfrag.blockfrag);
             }
         });
@@ -89,6 +98,7 @@ public class DetunedStringMod extends Mod {
         detunedstring.world.blocks.payloads.WarpGateBlock.registerEvents();
         McvSystem.registerEvents();
         DoraliaSystem.registerEvents();
+        TidalEphemeris.registerEvents();
         CampaignStorySystem.registerEvents();
         SkyRingMission.registerEvents();
         InterplanetaryWarpFx.registerEvents();
@@ -114,6 +124,7 @@ public class DetunedStringMod extends Mod {
         detunedstring.graphics.WarpPortal.load();
         MeltdownFx.load();
         McvDeployCommand.load();
+        new UnsurveyedOre();
         DetunedPlanets.load();
         DetunedSectors.load();
         Log.info("[@] Registered native Java content classes and unit commands.", MOD_NAME);
@@ -131,6 +142,9 @@ public class DetunedStringMod extends Mod {
         ClassMap.classes.put("DetunedEntangleAnchor", EntangleAnchorBlock.class);
         ClassMap.classes.put("DetunedEntangleVault", EntangleVaultBlock.class);
         ClassMap.classes.put("DetunedOperatorSynthesizer", OperatorSynthesizerBlock.class);
+        ClassMap.classes.put("DetunedMarineCore", MarineCoreBlock.class);
+        ClassMap.classes.put("DetunedMantleDrill", MantleDrill.class);
+        ClassMap.classes.put("DetunedLiquidUnloader", LiquidUnloader.class);
         ClassMap.classes.put("DetunedHeatReleaser", DetunedHeatReleaserBlock.class);
         ClassMap.classes.put("DetunedHeatExchanger", DetunedHeatExchanger.class);
         ClassMap.classes.put("DetunedGeothermalCollector", GeothermalCollector.class);

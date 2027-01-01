@@ -19,6 +19,8 @@ public final class DetunedStats {
     public static final Stat powChallenge = new Stat("detuned-string-pow-challenge", StatCat.crafting);
     public static final Stat warpCost = new Stat("detuned-string-warp-cost", StatCat.function);
     public static final Stat heatMode = new Stat("detuned-string-heat-mode", StatCat.crafting);
+    public static final Stat mantleDrillTime = new Stat("detuned-string-mantle-drill-time", StatCat.crafting);
+    public static final Stat liquidTransfer = new Stat("detuned-string-liquid-transfer", StatCat.liquids);
     public static final Stat meltdownHeat = new Stat("detuned-string-meltdown-heat", StatCat.crafting);
     public static final Stat logicPorts = new Stat("detuned-string-logic-ports", StatCat.function);
     public static final Stat interceptTargets = new Stat("detuned-string-intercept-targets", StatCat.function);

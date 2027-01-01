@@ -1,7 +1,5 @@
 package detunedstring.world.heat;
 
-import detunedstring.DetunedStringMod;
-import mindustry.Vars;
 import mindustry.content.Blocks;
 import mindustry.world.Block;
 import mindustry.world.blocks.power.ThermalGenerator;
@@ -35,31 +33,36 @@ public final class HeatProduction {
             };
         }
 
-        protect(Blocks.siliconCrucible);
-        protect(Vars.content.block(DetunedStringMod.name("mantle-drill")));
+        if (Blocks.siliconCrucible instanceof AttributeCrafter crafter && crafter.attribute == Attribute.heat
+            && crafter.buildType.get().getClass() == AttributeCrafter.AttributeCrafterBuild.class) {
+            crafter.buildType = () -> new CrafterBuild(crafter);
+        }
     }
 
-    private static void protect(Block block) {
-        if (!(block instanceof AttributeCrafter crafter) || crafter.attribute != Attribute.heat
-            || crafter.buildType.get().getClass() != AttributeCrafter.AttributeCrafterBuild.class) return;
+    /** Keep the same signed-weather floor for the vanilla crucible and custom heat recipes. */
+    public static class CrafterBuild extends AttributeCrafter.AttributeCrafterBuild {
+        private final AttributeCrafter recipe;
 
-        crafter.buildType = () -> crafter.new AttributeCrafterBuild() {
-            @Override
-            public float efficiencyMultiplier() {
-                return Math.max(minimum(crafter), super.efficiencyMultiplier());
-            }
+        protected CrafterBuild(AttributeCrafter recipe) {
+            recipe.super();
+            this.recipe = recipe;
+        }
 
-            @Override
-            public float outputMultiplier() {
-                return Math.max(minimum(crafter), super.outputMultiplier());
-            }
+        @Override
+        public float efficiencyMultiplier() {
+            return Math.max(minimum(recipe), super.efficiencyMultiplier());
+        }
 
-            @Override
-            public boolean shouldConsume() {
-                // Without this gate a stopped crafter can still request power or consume liquid.
-                return efficiencyMultiplier() > 0f && (crafter.outputScale <= 0f || outputMultiplier() > 0f)
-                    && super.shouldConsume();
-            }
-        };
+        @Override
+        public float outputMultiplier() {
+            return Math.max(minimum(recipe), super.outputMultiplier());
+        }
+
+        @Override
+        public boolean shouldConsume() {
+            // Without this gate a stopped crafter can still request power or consume liquid.
+            return efficiencyMultiplier() > 0f && (recipe.outputScale <= 0f || outputMultiplier() > 0f)
+                && super.shouldConsume();
+        }
     }
 }

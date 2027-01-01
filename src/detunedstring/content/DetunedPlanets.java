@@ -145,7 +145,10 @@ public class DetunedPlanets {
                 allowLaunchLoadout = true;
                 allowLaunchSchematics = true;
                 allowWaves = true;
-                clearSectorOnLose = true;
+                allowCampaignRules = true;
+                allowSectorInvasion = true;
+                showRtsAIRule = true;
+                campaignRuleDefaults.clearSectorOnLose = true;
                 defaultCore = Blocks.coreShard;
                 startSector = 41;
                 sectorSeed = 42;

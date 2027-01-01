@@ -6,11 +6,16 @@ import arc.backend.sdl.SdlApplication;
 import arc.backend.sdl.SdlConfig;
 import arc.files.Fi;
 import arc.math.geom.Vec2;
+import arc.scene.event.Touchable;
 import arc.scene.ui.Button;
+import arc.scene.ui.Label;
 import arc.scene.ui.ScrollPane;
 import arc.scene.ui.TextButton;
+import arc.scene.ui.layout.Scl;
+import arc.scene.ui.layout.Table;
 import arc.struct.StringMap;
 import arc.util.ScreenUtils;
+import arc.util.Strings;
 import arc.util.Time;
 import mindustry.ClientLauncher;
 import mindustry.content.Blocks;
@@ -28,11 +33,16 @@ import mindustry.world.blocks.campaign.Accelerator;
 import mindustry.world.blocks.campaign.Accelerator.AcceleratorBuild;
 
 import java.lang.reflect.Method;
+import java.util.Locale;
+import java.util.Properties;
 
 import static mindustry.Vars.*;
 
 /** Exercise the actual v160.8 dialog, launch callback, core loadout and sector saves in an isolated profile. */
 public class AcceleratorUiTest extends ClientLauncher {
+    private static final String forecast = "detuned-string.achievement.forecast";
+    private static final String yesterday = "detuned-string.achievement.yesterday";
+    private static final String pending = "detuned-string.call.pending";
     private static Fi dir;
     private int frame, step;
     private long opened;
@@ -41,7 +51,8 @@ public class AcceleratorUiTest extends ClientLauncher {
     private Sector origin, first;
     private Accelerator block;
     private AcceleratorBuild accelerator;
-    private Method canSelect;
+    private Method canSelect, campaignDay, localMinute;
+    private int savedMinute;
 
     public static void main(String[] args) {
         dir = new Fi(args[0]);
@@ -62,6 +73,9 @@ public class AcceleratorUiTest extends ClientLauncher {
         check(dataDirectory.file().getCanonicalFile().equals(dir.child("game").file().getCanonicalFile()),
             "accelerator test requires an isolated campaign profile");
         chorda = content.planet("detuned-string-chorda");
+        var sky = mods.locateMod("detuned-string").loader.loadClass("detunedstring.world.planet.TidalEphemeris");
+        campaignDay = sky.getMethod("campaignDay");
+        localMinute = sky.getMethod("localMinute", Sector.class);
         dialog = ui.planet;
         canSelect = PlanetDialog.class.getDeclaredMethod("canSelect", Sector.class);
         canSelect.setAccessible(true);
@@ -77,6 +91,13 @@ public class AcceleratorUiTest extends ClientLauncher {
             sector.save = null; // SaveSlot.delete() does not unlink the Sector on repeated test runs.
             sector.clearInfo();
         }
+        Core.settings.remove("detuned-string-chorda-epoch");
+        Core.settings.remove("detuned-string-chorda-epoch-seconds");
+        Core.settings.remove("detuned-string-astronomical-clock");
+        Core.settings.remove("detuned-string.achievement.times");
+        Core.settings.remove(forecast);
+        Core.settings.remove(yesterday);
+        Core.settings.remove(pending);
         first.preset.clearUnlock();
         for (var b : content.blocks()) if (b.name.startsWith("detuned-string-")) b.clearUnlock();
         content.unit("detuned-string-frontier").clearUnlock();
@@ -181,6 +202,147 @@ public class AcceleratorUiTest extends ClientLauncher {
             !content.block("detuned-string-current-generator").isBanned(), "landing generator");
     }
 
+    private int minute(Sector sector) throws Exception {
+        return (int)localMinute.invoke(null, sector);
+    }
+
+    private long day() throws Exception {
+        return (long)campaignDay.invoke(null);
+    }
+
+    private Table clock() {
+        Table clock = dialog.find("detuned-string-chorda-clock");
+        check(clock != null && clock.parent == dialog, "clock missing after PlanetDialog rebuild");
+        return clock;
+    }
+
+    private void checkClock(Sector sector) throws Exception {
+        Table clock = clock();
+        Label label = clock.find(e -> e instanceof Label);
+        String text = Strings.stripColors(label.getText());
+        int minute = minute(sector);
+        String time = String.format(Locale.ROOT, "%02d:%02d", minute / 60, minute % 60);
+        check(clock.visible && text.contains(Core.bundle.format("detuned-string.clock.day", day()))
+            && text.contains(time) && text.contains(Strings.stripColors(sector.name())), "wrong planet clock: " + text);
+        float top = dialog.getHeight() - clock.y - clock.getHeight();
+        check(top >= 0 && top <= Scl.scl(60f)
+            && Math.abs(clock.x + (clock.getWidth() - dialog.getWidth()) / 2f) <= 1f, "clock not top centre");
+        if (dialog.mode == PlanetDialog.Mode.planetLaunch) {
+            check(top >= label.getStyle().font.getLineHeight(), "clock overlaps launch prompt");
+        }
+        Vec2 center = clock.localToStageCoordinates(new Vec2(clock.getWidth() / 2f, clock.getHeight() / 2f));
+        var hit = Core.scene.hit(center.x, center.y, true);
+        check(clock.touchable == Touchable.enabled && hit != null && hit.isDescendantOf(clock),
+            "clock face is not clickable at " + center + ", hit " + hit);
+    }
+
+    private void checkClockSelection() throws Exception {
+        var selected = dialog.selected;
+        var hovered = dialog.hovered;
+        Table clock = clock();
+        float w = dialog.getWidth(), h = dialog.getHeight();
+        try {
+            dialog.selected = dialog.hovered = null;
+            clock.act(0f);
+            checkClock(first);
+            Button fleets = dialog.find("detuned-string-fleets");
+            check(fleets != null, "missing fleet management on the campaign map");
+            Vec2 fleetOrigin = fleets.localToStageCoordinates(new Vec2());
+            Vec2 clockOrigin = clock.localToStageCoordinates(new Vec2());
+            check(fleetOrigin.x + fleets.getWidth() <= clockOrigin.x || clockOrigin.x + clock.getWidth() <= fleetOrigin.x
+                || fleetOrigin.y + fleets.getHeight() <= clockOrigin.y || clockOrigin.y + clock.getHeight() <= fleetOrigin.y,
+                "clock overlaps fleet management");
+            dialog.selected = chorda.sectors.get(15);
+            clock.act(0f);
+            checkClock(dialog.selected);
+            dialog.hovered = chorda.sectors.get(2);
+            clock.act(0f);
+            checkClock(dialog.hovered);
+            dialog.hovered = chorda.sectors.get(92);
+            clock.act(0f);
+            checkClock(first);
+            dialog.setSize(Scl.scl(640f), Scl.scl(360f));
+            clock.act(0f);
+            TextButton difficulty = dialog.find(e -> e instanceof TextButton button
+                && Core.bundle.get("campaign.difficulty").contentEquals(button.getText()));
+            Table list = dialog.expandTable;
+            float top = dialog.getHeight() - clock.y - clock.getHeight();
+            boolean belowHeader = list.getChildren().size > 0 && list.getChildren().first() instanceof TextButton header
+                && !header.isChecked() && top >= header.getHeight();
+            check(Math.abs(clock.x + (clock.getWidth() - dialog.getWidth()) / 2f) <= 1f
+                && clock.x >= difficulty.parent.getPrefWidth() && clock.y >= 0 && top <= Scl.scl(72f)
+                && (!list.visible || belowHeader || clock.x + clock.getWidth() <= dialog.getWidth() - list.getPrefWidth()),
+                "clock not clear of native panels at small width: " + clock.x + ", " + top
+                    + " width=" + clock.getWidth() + " panels=" + difficulty.parent.getPrefWidth() + ", " + list.getPrefWidth());
+        } finally {
+            dialog.setSize(w, h);
+            dialog.selected = selected;
+            dialog.hovered = hovered;
+            clock.act(0f);
+        }
+    }
+
+    private void checkAchievements(int done) {
+        boolean revealed = done >= 2;
+        Label total = dialog.find("chorda-achievement-total");
+        var row = dialog.find("chorda-achievement-forecast");
+        String expected = Core.bundle.format("detuned-string.achievement.title", done, Math.max(1, done));
+        check(total != null && expected.equals(Strings.stripColors(total.getText())), "expected " + expected);
+        check(Core.settings.getBool(forecast) == revealed && (row != null && row.visible) == revealed,
+            "wrong hidden achievement state at " + expected);
+        check(Core.settings.getBool(yesterday) == (done == 3)
+            && (dialog.find("chorda-achievement-yesterday") != null) == (done == 3), "yesterday row " + done);
+        if (revealed) {
+            for (String key : new String[]{forecast, forecast + ".info"}) {
+                String text = Strings.stripColors(Core.bundle.get(key));
+                check(dialog.find(e -> e instanceof Label label && e.isDescendantOf(row)
+                    && text.equals(Strings.stripColors(label.getText()))) != null, "missing achievement text " + key);
+            }
+        }
+    }
+
+    private void simulateClockChange() throws Exception {
+        var mod = mods.locateMod("detuned-string");
+        for (String file : new String[]{"bundle.properties", "bundle_zh_CN.properties"}) {
+            var bundle = new Properties();
+            try (var reader = mod.root.child("bundles").child(file).reader("UTF-8")) {
+                bundle.load(reader);
+            }
+            for (String key : new String[]{forecast, forecast + ".info", yesterday, yesterday + ".info",
+                "detuned-string.call.message", "detuned-string.call.missed", "detuned-string.call.sent",
+                "detuned-string.call.log"}) {
+                check(!bundle.getProperty(key, "").isBlank(), "missing " + key + " in " + file);
+            }
+        }
+        var achievements = mod.loader.loadClass("detunedstring.ui.ChordaAchievement");
+        Method sample = achievements.getDeclaredMethod("sampleClock", long.class, long.class);
+        sample.setAccessible(true);
+        // Use the live detector's time base. Feed all synthetic samples before the next client frame.
+        long wall = System.currentTimeMillis(), nanos = System.nanoTime();
+        for (long ms : new long[]{0, 1000, 7_201_000, 7_202_000}) {
+            sample.invoke(null, wall + ms, nanos + ms * 1_000_000L);
+            check(!Core.settings.getBool(forecast), "ordinary elapsed time unlocked forecast at " + ms);
+        }
+        long elapsed = 7_203_000L;
+        sample.invoke(null, wall + elapsed - 3_600_000L, nanos + elapsed * 1_000_000L);
+        check(Core.settings.getBool(forecast), "one-hour rollback was not detected");
+        check(!Core.settings.getBool(pending), "ordinary clock jump caused a call");
+    }
+
+    private void callFromYesterday() throws Exception {
+        var achievements = mods.locateMod("detuned-string").loader.loadClass("detunedstring.ui.ChordaAchievement");
+        Method sample = achievements.getDeclaredMethod("sampleClock", long.class, long.class);
+        sample.setAccessible(true);
+        long tower = java.time.Instant.parse("2026-01-01T22:04:00Z").toEpochMilli(), nanos = System.nanoTime();
+        sample.invoke(null, tower - 1_000L, nanos);
+        sample.invoke(null, tower, nanos + 1_000_000_000L);
+        check(!Core.settings.getBool(pending), "ordinary passage through 22:04 triggered call");
+        sample.invoke(null, tower + 86_400_000L, nanos + 2_000_000_000L);
+        check(!Core.settings.getBool(pending), "wrong day triggered call");
+        sample.invoke(null, tower + 59_999L, nanos + 3_000_000_000L);
+        check(Core.settings.getBool(pending) != Core.settings.getBool(yesterday), "missing or repeated call");
+    }
+
     private static void press(String name) {
         var el = Core.scene.find(name);
         check(el instanceof Button && el.visible, "button missing: " + name);
@@ -211,10 +373,14 @@ public class AcceleratorUiTest extends ClientLauncher {
                 case 1 -> {
                     launchButton();
                     if (Time.timeSinceMillis(opened) < 1300L) return;
+                    checkClock(first);
                     ScreenUtils.saveScreenshot(dir.child("serpulo-chorda.png"));
                     dialog.viewPlanet(Planets.serpulo, false);
                 }
-                case 2 -> dialog.viewPlanet(chorda, false);
+                case 2 -> {
+                    check(!clock().visible, "Chorda clock appeared on Serpulo");
+                    dialog.viewPlanet(chorda, false);
+                }
                 case 3 -> rejectedLaunches();
                 case 4 -> {
                     if (dialog.isShown()) return;
@@ -235,6 +401,13 @@ public class AcceleratorUiTest extends ClientLauncher {
                 case 7 -> {
                     if (state.getSector() != first || first.save == null) return;
                     checkArrival();
+                    int dawn = minute(first);
+                    check(day() == 1 && dawn >= 359 && dawn <= 366, "initial landing not at dawn: " + dawn);
+                    // Advance the isolated campaign clock, without waiting for a real day or reading the system clock.
+                    universe.setSeconds(universe.seconds() + 1800f);
+                    savedMinute = minute(first);
+                    check(day() > 1 && savedMinute > dawn + 60, "campaign time did not advance");
+                    check(!Core.settings.getBool(forecast), "campaign time jump unlocked forecast");
                     first.save.save();
                     origin.save.load();
                     check(state.getSector() == origin && world.build(40, 40).items.total() == 0,
@@ -258,6 +431,8 @@ public class AcceleratorUiTest extends ClientLauncher {
                     if (dialog.isShown()) return;
                     first.save.load();
                     checkArrival();
+                    check(day() > 1 && Math.abs(minute(first) - savedMinute) < 10, "reload reset local time to dawn");
+                    System.out.println("[PASS] First landing at 06:00 and campaign time retained on return");
                     dialog.state.planet = origin.planet;
                     dialog.showPlanetLaunch(first, chorda.launchCandidates, s -> {
                         throw new AssertionError("empty destination list left a stale route");
@@ -333,7 +508,128 @@ public class AcceleratorUiTest extends ClientLauncher {
                         && Groups.unit.count(u -> u.team == Team.crux && u.type == ship) == before,
                         "trial did not withdraw peacefully");
                     System.out.println("[PASS] Host sea trial button, immediate withdrawal and preserved peace");
-                    Core.scene.getDialog().hide();
+                    Core.scene.getDialog().hide(null);
+                    dialog.show();
+                    opened = Time.millis();
+                }
+                case 18 -> {
+                    if (frame < 40 || Time.timeSinceMillis(opened) < 3500L) return;
+                    // The capture and unlock toasts queue up on a fresh profile. They still cover
+                    // the clock for a second after hasToast() clears, while sliding off the map.
+                    if (Time.timeSinceMillis(opened) < 30_000L && (ui.hudfrag.hasToast() ||
+                        Core.scene.find(e -> e instanceof Label label &&
+                            (Core.bundle.get("unlocked").contentEquals(label.getText()) ||
+                             Core.bundle.get("detuned-string.moon.victory").contentEquals(label.getText()))) != null)) return;
+                    check(dialog.mode == PlanetDialog.Mode.look && dialog.state.planet == chorda, "wrong campaign view");
+                    checkClockSelection();
+                    checkAchievements(0);
+                    ScreenUtils.saveScreenshot(dir.child("campaign-clock.png"));
+                    check(Core.scene.find("chorda-clock-options") == null, "unrequested clock options");
+                    savedMinute = minute(first);
+                    press("detuned-string-chorda-clock");
+                }
+                case 19 -> {
+                    if (frame < 40) return;
+                    check(Core.scene.getDialog().find("chorda-achievement-total") == null,
+                        "achievements duplicated in clock options");
+                    ScreenUtils.saveScreenshot(dir.child("clock-options.png"));
+                    press("chorda-clock-astronomical");
+                }
+                case 20 -> {
+                    if (frame < 40) return;
+                    ScreenUtils.saveScreenshot(dir.child("clock-warning.png"));
+                    press("chorda-clock-cancel");
+                }
+                case 21 -> {
+                    if (frame < 40) return;
+                    checkAchievements(0);
+                    check(!Core.settings.getBool("detuned-string.achievement.times") && minute(first) == savedMinute,
+                        "cancel changed the clock or awarded the achievement");
+                    press("chorda-clock-astronomical");
+                }
+                case 22 -> {
+                    if (frame < 40) return;
+                    Vec2 oldPosition = new Vec2(chorda.position.x, chorda.position.z);
+                    press("chorda-clock-apply");
+                    check(oldPosition.dst(chorda.position.x, chorda.position.z) > 0.001f, "stale star system");
+                    check(Core.settings.getBool("detuned-string.achievement.times") &&
+                        Core.settings.getBool("detuned-string-astronomical-clock"), "missing clock achievement");
+                }
+                case 23 -> {
+                    if (frame < 40) return;
+                    checkAchievements(1);
+                    ScreenUtils.saveScreenshot(dir.child("clock-achievement.png"));
+                    press("detuned-string-chorda-clock");
+                }
+                case 24 -> {
+                    if (frame < 40) return;
+                    simulateClockChange();
+                    Core.scene.getDialog().hide(null);
+                    opened = Time.millis();
+                }
+                case 25 -> {
+                    if (Time.timeSinceMillis(opened) < 4500L) return;
+                    checkAchievements(2);
+                    ScreenUtils.saveScreenshot(dir.child("clock-forecast.png"));
+                    callFromYesterday();
+                    opened = Time.millis();
+                }
+                case 26 -> {
+                    if (Time.timeSinceMillis(opened) < 1550L) return;
+                    checkAchievements(3);
+                    Label line = dialog.find("chorda-call-message");
+                    check(line != null && Core.bundle.get("detuned-string.call.message").contentEquals(line.getText())
+                        && Core.atlas.has("detuned-string-Yumu-confused"), "missing call message or portrait");
+                    ScreenUtils.saveScreenshot(dir.child("yesterday.png"));
+                }
+                case 27 -> {
+                    if (Time.timeSinceMillis(opened) < 7000L || dialog.find("chorda-call") != null && frame < 900) return;
+                    check(dialog.find("chorda-call") == null, "call failed to fade");
+                    callFromYesterday();
+                    press("chorda-call-log");
+                }
+                case 28 -> {
+                    if (frame < 40) return;
+                    var list = Core.scene.getDialog();
+                    check("chorda-call-history".equals(list.name)
+                        && list.find(el -> el instanceof Label l && "202601012204".contentEquals(l.getText())) != null
+                        && list.find("chorda-call-sent") == null && list.find("chorda-call-message") == null,
+                        "log should only show the numeric entry");
+                    ScreenUtils.saveScreenshot(dir.child("yesterday-log.png"));
+                    press("chorda-replay-yesterday");
+                    opened = Time.millis();
+                }
+                case 29 -> {
+                    if (Time.timeSinceMillis(opened) < 3000L) return;
+                    check(dialog.find("chorda-call") != null && !Core.settings.getBool(pending), "manual replay missing");
+                    Label sent = dialog.find("chorda-call-sent");
+                    check(sent != null && sent.getText().toString().contains("2026-01-02 22:04 UTC"), "wrong missed call date");
+                    ScreenUtils.saveScreenshot(dir.child("yesterday-replay.png"));
+                    System.out.println("[PASS] Yesterday call, numeric record, manual replay and tomorrow's UTC timestamp");
+                    checkAchievements(3);
+                    check(Core.settings.getBool("detuned-string-astronomical-clock"), "replay changed the clock");
+                    press("detuned-string-chorda-clock");
+                }
+                case 30 -> {
+                    if (frame < 40) return;
+                    press("chorda-clock-campaign");
+                }
+                case 31 -> {
+                    if (frame < 40) return;
+                    checkAchievements(3);
+                    press("chorda-clock-apply");
+                    check(Core.settings.getBool("detuned-string.achievement.times") && minute(first) == savedMinute,
+                        "clock switch lost progress");
+                    System.out.println("[PASS] Clock modes, warning, reloading the sky and achievement");
+                    opened = Time.millis();
+                }
+                case 32 -> {
+                    if (Time.timeSinceMillis(opened) < 1200L) return;
+                    check(Core.scene.getDialog() == dialog, "switch did not return to the planet map");
+                    checkAchievements(3);
+                    check(!Core.settings.getBool(pending), "duplicate call");
+                    System.out.println("[PASS] Hidden forecast achievement, live planet list and retained progress");
+                    dialog.hide(null);
                     origin.save.load();
                     for (String name : new String[]{"emagnetic-concentrator", "combustion-boiler", "lead-wall"}) {
                         var reward = content.block("detuned-string-" + name);

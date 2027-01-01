@@ -24,8 +24,6 @@ import mindustry.type.Planet;
 import mindustry.type.Sector;
 import mindustry.ui.dialogs.PlanetDialog;
 
-import java.lang.reflect.Field;
-
 import static mindustry.Vars.*;
 
 /** A completed city in a private profile, followed by the stock launch dialogs and a real power grid. */
@@ -37,8 +35,7 @@ public class SkyRingHubUiTest extends ClientLauncher {
     private PlanetDialog dialog;
     private int frame, landed, captures;
     private Mat3D orbit;
-    private Field timeScale;
-    private long epoch;
+    private UiEphemeris sky;
     private FrameBuffer unlit;
     private byte[] before;
     private boolean closeup;
@@ -74,13 +71,12 @@ public class SkyRingHubUiTest extends ClientLauncher {
         Core.settings.put("fpscap", 0);
         Time.setDeltaProvider(() -> 1f);
         var loader = mods.locateMod("detuned-string").loader;
-        var sky = loader.loadClass("detunedstring.world.planet.TidalEphemeris");
-        timeScale = sky.getField("timeScale");
-        epoch = sky.getField("EPOCH_MILLIS").getLong(null);
-        timeScale.setDouble(null, 0d);
+        sky = new UiEphemeris();
+        sky.setDay(0d);
+        // Keep the orbit fixed while the native power grid and repair timer continue to tick.
+        Events.run(EventType.Trigger.preDraw, sky::apply);
         orbit = (Mat3D)loader.loadClass("detunedstring.world.planet.SkyRingLayout")
             .getMethod("orientation", double.class, Mat3D.class).invoke(null, 0d, new Mat3D());
-        universe.updateGlobal();
         dialog = ui.planet;
         hub = content.sector("detuned-string-sky-ring-hub").sector;
         city = content.sector("detuned-string-everlasting-city").sector;
@@ -183,6 +179,7 @@ public class SkyRingHubUiTest extends ClientLauncher {
         check(hub.isCaptured(), "campaign lost restoration after leaving");
         hub.save.load();
         check(state.getSector() == hub && hub.isCaptured() && captures == 1, "lost hub on reload");
+        sky.setDay(0d);
         byte[] after = detail("online");
         int hubPixels = 0, feederPixels = 0;
         for (int i = 0; i < after.length; i += 4) {
@@ -211,8 +208,7 @@ public class SkyRingHubUiTest extends ClientLauncher {
             }
             if (frame == 110) {
                 // Observe a bright side transit during gameplay, then return to the original orbit.
-                timeScale.setDouble(null, .055d * 86400000d / (System.currentTimeMillis() - epoch));
-                universe.updateGlobal();
+                sky.setDay(.055d);
                 click(dialog.loadouts.buttons, "launch.text");
             }
             check(frame < 1000, "timed out waiting for orbital landing");
@@ -222,9 +218,9 @@ public class SkyRingHubUiTest extends ClientLauncher {
             if (landed == 105) {
                 check(!hub.isCaptured() && world.build(84, 72).power.status < .99f, "already powered on landing");
                 unlit = renderer.backgroundBuffer;
-                var sky = state.rules.planetBackground;
-                check(sky.planet == planet && sky.camPos.len() < 1.6f && sky.camPos.len() > 1.4f &&
-                    Math.abs(sky.camDir.dot(sky.camPos)) < 1.25f, "camera must look along the ring from above the hub");
+                var background = state.rules.planetBackground;
+                check(background.planet == planet && background.camPos.len() < 1.6f && background.camPos.len() > 1.4f &&
+                    Math.abs(background.camDir.dot(background.camPos)) < 1.25f, "camera must look along the ring from above the hub");
                 ui.hudfrag.shown = false;
             }
             if (landed == 215) {
@@ -246,8 +242,6 @@ public class SkyRingHubUiTest extends ClientLauncher {
             }
             if (landed == 565) {
                 ScreenUtils.saveScreenshot(dir.child("restored.png"));
-                timeScale.setDouble(null, 0d);
-                universe.updateGlobal();
                 reload();
             }
             if (landed == 650) {

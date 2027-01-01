@@ -5,6 +5,7 @@ import arc.Events;
 import arc.graphics.Color;
 import arc.struct.ObjectMap;
 import arc.util.Time;
+import detunedstring.entities.abilities.DiveAbility;
 import detunedstring.graphics.McvFx;
 import mindustry.Vars;
 import mindustry.content.Fx;
@@ -143,6 +144,7 @@ public final class McvRespawn {
         unit.rotation(90f);
         unit.impulse(0f, 3f);
         unit.spawnedByCore(true);
+        DiveAbility.launchFromMcv(unit, mcv);
         unit.controller(player);
         unit.add();
         McvFx.playEffect(Fx.spawn, mcv.x, mcv.y, Color.white);

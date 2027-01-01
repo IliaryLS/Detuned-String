@@ -6,12 +6,17 @@ import arc.math.geom.Vec2;
 import detunedstring.world.water.WaterSurface;
 import mindustry.ai.UnitCommand;
 import mindustry.ai.UnitStance;
+import mindustry.gen.Groups;
 import mindustry.gen.Unit;
 import mindustry.type.Sector;
+import mindustry.type.UnitType;
 import mindustry.world.Tile;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
 
 import static mindustry.Vars.*;
 
@@ -83,6 +88,35 @@ public record SeaExit(int side, int x, int y) {
 
     static boolean open(Tile tile) {
         return WaterSurface.water(tile) && !tile.solid() && world.isInMapArea(tile.x, tile.y);
+    }
+
+    /** Reserve non-overlapping positions in the water connected to this edge. */
+    List<Tile> landingSites(List<UnitType> hulls) {
+        var queue = new ArrayDeque<Tile>();
+        var visited = new HashSet<Integer>();
+        var positions = new ArrayList<Tile>();
+        var inward = new Vec2().trns(side() * 60f + 180f, 1f);
+        Tile edge = world.tile(x(), y());
+        if (!SeaExit.open(edge)) return List.of();
+        queue.add(edge);
+        visited.add(edge.pos());
+        while (!queue.isEmpty() && positions.size() < hulls.size()) {
+            Tile t = queue.remove();
+            if (t.dst(edge) > 40f * tilesize) continue;
+            float distance = inward.dot(t.worldx() - wx(), t.worldy() - wy());
+            float radius = hulls.get(positions.size()).hitSize / 2f;
+            boolean free = distance >= radius + tilesize && !Groups.unit.contains(u ->
+                !u.isFlying() && u.within(t.worldx(), t.worldy(), radius + u.hitSize / 2f));
+            for (int i = 0; free && i < positions.size(); i++) {
+                free = !t.within(positions.get(i), radius + hulls.get(i).hitSize / 2f);
+            }
+            if (free) positions.add(t);
+            for (int i = 0; i < 4; i++) {
+                Tile near = t.nearby(i);
+                if (SeaExit.open(near) && visited.add(near.pos())) queue.add(near);
+            }
+        }
+        return positions.size() == hulls.size() ? positions : List.of();
     }
 
     public boolean reached(Unit unit) {

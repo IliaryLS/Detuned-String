@@ -1,13 +1,17 @@
 {
   "requiresWater": true,
   "size": "2",
+  "health": 1800,
+  "powerProduction": 1,
+  "consumes": {
+    "powerBuffered": 3000
+  },
+  "liquidCapacity": 1000,
   "unitType": "detuned-string-cyano",
-  "solid": false,
+  "solid": true,
   "buildVisibility": "sandboxOnly",
   "category": "effect",
   "databaseTag": "effect",
-  "type": "CoreBlock",
-  "customShadow": true,
-  "customShadowRegion": "detuned-string-core-marine-team",
+  "type": "DetunedMarineCore",
   "hideDetails": false
 }

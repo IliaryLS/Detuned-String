@@ -12,15 +12,17 @@ import arc.struct.IntMap;
 import arc.struct.IntSeq;
 import arc.struct.Seq;
 import arc.util.Log;
+import arc.util.Time;
 import detunedstring.DetunedStringMod;
 import detunedstring.world.blocks.payloads.WarpGateBlock.WarpGateBuild;
-import detunedstring.world.mcv.McvRespawn;
+import detunedstring.world.blocks.storage.MarineCoreBlock;
+import detunedstring.world.mcv.McvCoreBuild;
 import detunedstring.world.mcv.McvSystem;
-import detunedstring.world.mcv.McvVictory;
 import mindustry.Vars;
 import mindustry.game.EventType;
 import mindustry.game.Team;
 import mindustry.gen.Building;
+import mindustry.gen.Call;
 import mindustry.gen.Groups;
 import mindustry.gen.Player;
 import mindustry.gen.Unit;
@@ -30,6 +32,8 @@ import mindustry.input.InputHandler;
 import mindustry.world.Block;
 import mindustry.world.blocks.defense.turrets.Turret;
 import mindustry.world.blocks.storage.CoreBlock;
+
+import java.nio.ByteBuffer;
 
 /**
  * Native RTS command integration for Cores and Turrets.
@@ -100,6 +104,7 @@ public final class BuildingCommandSystem {
 
     private static final IntMap<TurretOrder> turretOrders = new IntMap<>();
     private static final IntSeq toRemove = new IntSeq();
+    private static final String packPacket = "detuned-string-packed-core";
 
     private static boolean eventsRegistered = false;
     private static boolean commandableApplied = false;
@@ -112,6 +117,14 @@ public final class BuildingCommandSystem {
 
         Events.on(EventType.WorldLoadEvent.class, e -> clearAll());
         Events.on(EventType.ResetEvent.class, e -> clearAll());
+        Events.on(EventType.ClientLoadEvent.class, e -> {
+            if (Vars.headless) return;
+            Vars.netClient.addBinaryPacketHandler(packPacket, data -> {
+                if (!Vars.net.client() || data.length != 8) return;
+                var in = ByteBuffer.wrap(data);
+                confirmPack(in.getInt(), in.getInt());
+            });
+        });
         Events.on(EventType.PlayerLeave.class, e -> {
             toRemove.clear();
             for (var entry : turretOrders.entries()) {
@@ -129,10 +142,30 @@ public final class BuildingCommandSystem {
                     input.commandBuildings = new CommandSelection(input);
                 }
                 input.commandBuildings.removeAll(b -> !selectable(b));
+                ((CommandSelection)input.commandBuildings).updatePacks();
                 BuildingCommandPanel.ensureAttached();
             }
         });
         Events.run(EventType.Trigger.drawOver, BuildingCommandSystem::drawOrders);
+    }
+
+    /** Only the authority knows which unit actually replaced this particular core. */
+    public static void packed(CoreBlock.CoreBuild core, Unit mcv, Player issuer) {
+        if (issuer == null || issuer.team() != mcv.team) return;
+        if (!Vars.headless && issuer == Vars.player) {
+            confirmPack(core.pos(), mcv.id);
+        } else if (Vars.net.server() && issuer.con != null) {
+            byte[] data = ByteBuffer.allocate(8).putInt(core.pos()).putInt(mcv.id).array();
+            Call.clientBinaryPacketReliable(issuer.con, packPacket, data);
+        }
+    }
+
+    private static void confirmPack(int pos, int id) {
+        if (Vars.control == null || Vars.control.input == null) return;
+        if (Vars.control.input.commandBuildings instanceof CommandSelection selection) {
+            var order = selection.packing.get(pos);
+            if (order != null) order.unitId = id;
+        }
     }
 
     /**
@@ -143,10 +176,70 @@ public final class BuildingCommandSystem {
      */
     private static final class CommandSelection extends Seq<Building> {
         private final InputHandler input;
+        private final IntMap<Pack> packing = new IntMap<>();
+        private final Seq<Unit> transferred = new Seq<>();
+        private float remaining;
+
+        private static final class Pack {
+            final Building core;
+            int unitId = -1;
+
+            Pack(Building core) {
+                this.core = core;
+            }
+        }
 
         CommandSelection(InputHandler input) {
             super(input.commandBuildings);
             this.input = input;
+        }
+
+        private void cancelPacks() {
+            packing.clear();
+            transferred.clear();
+        }
+
+        @Override
+        public Seq<Building> clear() {
+            // Explicit deselection can arrive after setTile, before the unit snapshot.
+            cancelPacks();
+            return super.clear();
+        }
+
+        private void updatePacks() {
+            if (packing.isEmpty()) return;
+            if (!Vars.state.isPaused()) remaining -= Time.delta;
+            // Releasing the command key hides the panel but preserves native selection.
+            // Allow invalid buildings to be pruned while waiting for the unit snapshot.
+            if (remaining <= 0f || Vars.player == null
+                || input.selectedUnits.size != transferred.size || !input.selectedUnits.containsAll(transferred, true)
+                || contains(b -> !packing.containsKey(b.pos()))) {
+                cancelPacks();
+                return;
+            }
+            for (var order : packing.values()) {
+                if (order.core.team != Vars.player.team() || order.core.isValid() && !contains(order.core, true)) {
+                    cancelPacks();
+                    return;
+                }
+            }
+            boolean changed = false;
+            var entries = packing.entries();
+            while (entries.hasNext()) {
+                var order = entries.next().value;
+                if (order.unitId == -1 || order.core.isValid()) continue;
+                Unit unit = Groups.unit.getByID(order.unitId);
+                if (unit == null) continue; // reliable confirmation may precede the entity snapshot
+                entries.remove();
+                if (unit.team != Vars.player.team() || unit.type != McvSystem.unitForCore(order.core.block)
+                    || !unit.isValid() || !unit.allowCommand()) continue;
+                remove(order.core, true);
+                input.selectedUnits.add(unit);
+                transferred.add(unit);
+                changed = true;
+            }
+            if (packing.isEmpty()) transferred.clear();
+            if (changed) Events.fire(EventType.Trigger.unitCommandChange);
         }
 
         @Override
@@ -166,6 +259,12 @@ public final class BuildingCommandSystem {
             if (input.commandMode && (input.selectedUnits.any()
                 || contains(b -> !(b instanceof CoreBlock.CoreBuild)) && contains(b -> !(b instanceof WarpGateBuild)))) {
                 return super.mapInt(mapper, b -> !(b instanceof CoreBlock.CoreBuild) && !(b instanceof WarpGateBuild));
+            }
+            if (input.commandMode && any() && allMatch(b -> b instanceof CoreBlock.CoreBuild)) {
+                // Snapshot the exact gesture now. A remote command echo may arrive after a new selection.
+                cancelPacks();
+                remaining = McvSystem.PACK_HOLD_TICKS + 5f * Time.toSeconds;
+                for (Building core : this) packing.put(core.pos(), new Pack(core));
             }
             return super.mapInt(mapper);
         }
@@ -188,36 +287,7 @@ public final class BuildingCommandSystem {
             }
             if (b instanceof CoreBlock cb && McvSystem.unitForCore(cb) != null) {
                 cb.commandable = true;
-                cb.buildType = () -> cb.new CoreBuild() {
-                    private boolean explicitlySelected;
-
-                    @Override
-                    public void onControlSelect(Unit unit) {
-                        // Selecting a specific core must still spawn the player at that building.
-                        explicitlySelected = true;
-                        try {
-                            super.onControlSelect(unit);
-                        } finally {
-                            explicitlySelected = false;
-                        }
-                    }
-
-                    @Override
-                    public void requestSpawn(Player player) {
-                        if (explicitlySelected || !McvRespawn.request(player, this)) super.requestSpawn(player);
-                    }
-
-                    @Override
-                    public void onDestroyed() {
-                        McvVictory.onCoreDestroyed(team, super::onDestroyed);
-                    }
-
-                    @Override
-                    public boolean isCommandable() {
-                        // InputHandler validates the issuing player's team. Vars.player belongs to the host.
-                        return true;
-                    }
-                };
+                if (!(cb instanceof MarineCoreBlock)) cb.buildType = () -> new McvCoreBuild(cb);
                 coreCount++;
             }
         }
@@ -227,6 +297,8 @@ public final class BuildingCommandSystem {
     public static void clearAll() {
         turretOrders.clear();
         toRemove.clear();
+        if (!Vars.headless && Vars.control != null && Vars.control.input != null
+            && Vars.control.input.commandBuildings instanceof CommandSelection selection) selection.cancelPacks();
     }
 
     public static boolean isForceAttackEnabled(Turret.TurretBuild turret) {
@@ -278,7 +350,8 @@ public final class BuildingCommandSystem {
         // Core pack command
         if (building instanceof CoreBlock.CoreBuild core) {
             if (McvSystem.unitForCore(core.block) == null) return;
-            if (!McvSystem.commandPack(core, pos) && !Vars.headless && Vars.ui != null && Vars.ui.hudfrag != null
+            Player issuer = Vars.world.buildWorld(pos.x, pos.y) == null ? player : null;
+            if (!McvSystem.commandPack(core, pos, issuer) && !Vars.headless && Vars.ui != null && Vars.ui.hudfrag != null
                 && Vars.player != null && player == Vars.player) {
                 Vars.ui.hudfrag.showToast(Core.bundle.get("ui.detuned-string-core-pack-locked"));
             }

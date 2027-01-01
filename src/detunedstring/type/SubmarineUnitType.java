@@ -14,6 +14,7 @@ import detunedstring.world.water.WaterSurface;
 import mindustry.Vars;
 import mindustry.ai.UnitStance;
 import mindustry.async.PhysicsProcess;
+import mindustry.entities.EntityCollisions;
 import mindustry.game.Team;
 import mindustry.gen.EntityMapping;
 import mindustry.gen.Unit;
@@ -26,6 +27,7 @@ import static detunedstring.DetunedStringMod.name;
 
 public class SubmarineUnitType extends UnitType {
     public static UnitStance dive;
+    public boolean diveOnLaunch;
     private static int entityId = -1;
 
     public static void register() {
@@ -41,7 +43,7 @@ public class SubmarineUnitType extends UnitType {
     @Override
     public void init() {
         super.init();
-        stances.addUnique(dive);
+        if (!diveOnLaunch) stances.addUnique(dive);
     }
 
     @Override
@@ -102,6 +104,19 @@ public class SubmarineUnitType extends UnitType {
 
         @Override public void contact(WaterInteraction water) {
             SubmergedHull.contact(this, water);
+        }
+
+        // Both CoreBlock.playerSpawn and McvRespawn position the boat before this call.
+        // Native read/readSync restore the field directly without restarting a launch.
+        @Override public void spawnedByCore(boolean value) {
+            super.spawnedByCore(value);
+            if (value) DiveAbility.launch(this);
+        }
+
+        @Override public EntityCollisions.SolidPred solidity() {
+            var home = DiveAbility.launchCore(this);
+            if (home == null) return super.solidity();
+            return (x, y) -> Vars.world.build(x, y) != home && EntityCollisions.waterSolid(x, y);
         }
 
         @Override public void add() {
