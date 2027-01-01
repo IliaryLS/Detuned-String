@@ -2,6 +2,7 @@
 varying vec3 v_wake;
 varying vec3 v_water;
 varying vec2 v_uv;
+varying vec2 v_sun;
 
 float rim(float x, float width){
     return 1.0 - smoothstep(0.0, width, abs(x));
@@ -19,8 +20,11 @@ void main(){
     float bow = 1.0 - smoothstep(0.12, 0.81, y);
     float crest = rim(lip, 0.082 + 0.044 * d) * (0.37 + 0.31 * bow);
     float echo = rim(lip + 0.165, 0.043) * smoothstep(0.38, 0.72, y) * 0.26;
-    float shadow = rim(lip - 0.095, 0.133 + 0.04 * d) * 0.15;
-    float value = crest + echo - shadow;
+    // The outward slope turns forward at the bow. Only the face away from the sun is dark.
+    vec2 outward = normalize(vec2(sign(v_uv.x), mix(0.14, 0.48, bow)));
+    float facing = dot(outward, v_sun);
+    float shadow = rim(abs(lip) - 0.095, 0.133 + 0.04 * d) * 0.15 * max(0.0, -sign(lip) * facing);
+    float value = crest * (1.0 + 0.10 * facing) + echo - shadow;
     vec3 color = value > 0.0 ? mix(v_water, vec3(1.0), 0.54) : v_water * 0.30;
     gl_FragColor = vec4(color, clamp(abs(value) * life * smoothstep(-0.014, 0.059, y), 0.0, 1.0));
 }

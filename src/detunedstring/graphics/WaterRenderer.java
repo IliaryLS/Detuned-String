@@ -19,7 +19,6 @@ import detunedstring.world.water.WaterSurface;
 import mindustry.content.Fx;
 import mindustry.game.EventType;
 import mindustry.game.Team;
-import mindustry.gen.Building;
 import mindustry.gen.Groups;
 import mindustry.gen.Icon;
 import mindustry.gen.Unit;
@@ -33,6 +32,7 @@ public final class WaterRenderer {
     private static final String setting = "detuned-string-reflections";
     private final Color tint = new Color();
     private Shader wake;
+    private final Sunlight sunlight = new Sunlight(WaterSurface::water);
     private final Rect view = new Rect();
     private final WaterProjection surface = new WaterProjection();
     private final Seq<Pulse> pulses = new Seq<>();
@@ -51,14 +51,19 @@ public final class WaterRenderer {
             } catch (RuntimeException ex) {
                 Log.warn("[detuned-string] Using simple wakes: @", ex.getMessage());
             }
+            sunlight.load();
             ui.settings.addCategory(Core.bundle.get("ui.detuned-string-lighting"), Icon.image,
-                table -> table.checkPref(setting, true));
+                table -> {
+                    table.checkPref(setting, true);
+                    table.checkPref(Sunlight.setting, true);
+                });
         });
         Events.on(EventType.UnitDestroyEvent.class, e -> impact(e.unit));
         Events.on(EventType.ResetEvent.class, e -> clear());
         Events.on(EventType.WorldLoadEvent.class, e -> clear());
         Events.on(EventType.DisposeEvent.class, e -> {
             clear();
+            sunlight.dispose();
             if (wake != null) wake.dispose();
         });
         Events.run(EventType.Trigger.afterGameUpdate, () -> now += Time.delta);
@@ -66,6 +71,7 @@ public final class WaterRenderer {
     }
 
     private void clear() {
+        sunlight.clear();
         tracks.clear();
         wrecks.clear();
         pulses.clear();
@@ -135,10 +141,7 @@ public final class WaterRenderer {
         reflect = Core.settings.getBool(setting, true);
         float z = Draw.z(), stroke = Lines.getStroke();
         Draw.z(Layer.debris - 1.2f);
-        if (reflect) {
-            indexer.allBuildings(Core.camera.position.x, Core.camera.position.y,
-                Mathf.dst(view.width, view.height) / 2f, this::building);
-        }
+        sunlight.schedule(viewer, reflect);
         Groups.unit.intersect(view.x, view.y, view.width, view.height, this::unit);
         Draw.z(Layer.debris + 0.2f);
         var it = tracks.entries();
@@ -186,30 +189,6 @@ public final class WaterRenderer {
         }
     }
 
-    private void building(Building b) {
-        if (!view.contains(b.x, b.y) || !b.isValid() || b.inFogTo(viewer)
-            || !surface.visible(b.x, b.y) || b.block.privileged) return;
-        int size = b.block.size;
-        float x = b.x - size * tilesize / 2f, y = b.y - size * tilesize / 2f;
-        float height = 0.19f + size * 0.26f;
-        // Only the two sides facing the vanilla shadow direction can touch their reflection.
-        for (int face = 0; face < 2; face++) {
-            int start = -1;
-            for (int i = 0; i <= size; i++) {
-                float along = (i + 0.5f) * tilesize;
-                if (i < size && surface.waterAt(x + (face == 0 ? along : -tilesize / 2f),
-                    y + (face == 0 ? -tilesize / 2f : along))) {
-                    if (start < 0) start = i;
-                } else if (start >= 0) {
-                    float span = (i - start) * tilesize;
-                    if (face == 0) surface.facade(x + start * tilesize, y, span, 0, height);
-                    else surface.facade(x, y + start * tilesize, 0, span, height);
-                    start = -1;
-                }
-            }
-        }
-    }
-
     private void unit(Unit u) {
         if (!u.isValid() || u.isMissile() || !u.type.drawBody || !surface.visible(u.x, u.y)) return;
         boolean dived = DiveAbility.submerged(u);
@@ -224,8 +203,10 @@ public final class WaterRenderer {
             if (!u.type.emitWalkSound && u.floorOn().walkEffect == Fx.ripple && !state.isPaused()) u.splashTimer = 0f;
             track.sample();
         }
-        if (!reflect || dived || u.inFogTo(viewer)
+        if (dived || u.inFogTo(viewer)
             || (u.type instanceof StealthAircraftType air && air.concealed(u, viewer))) return;
+        sunlight.unit(u);
+        if (!reflect) return;
         TextureRegion r = u.type.fullIcon;
         if (r == null || !r.found()) return;
         float w = r.width * r.scl(), h = r.height * r.scl(), rot = u.rotation - 90f;

@@ -438,7 +438,150 @@ public class WaterUiTest extends ClientLauncher {
         }
     }
 
+    private static final String sideKey = "detuned-string-side-shadows";
+    private byte[] bare, cast;
+    private boolean chorda;
+    private mindustry.graphics.Shaders.DarknessShader stock;
+
+    private mindustry.world.Block coast(String name, mindustry.world.Block original) {
+        return chorda ? content.block("detuned-string-" + name) : original;
+    }
+
+    private void coast() {
+        logic.reset();
+        state.map = new mindustry.maps.Map(StringMap.of("name", "Breakwater"));
+        state.rules = new Rules();
+        state.rules.canGameOver = state.rules.waves = false;
+        chorda = content.block("detuned-string-deep-seawater") != null;
+        var deep = coast("deep-seawater", Blocks.deepwater);
+        var sea = coast("seawater", Blocks.water);
+        var sand = coast("sand-seawater", Blocks.sandWater);
+        var dark = coast("darksand-seawater", Blocks.darksandWater);
+        world.loadGenerator(128, 104, tiles -> {
+            for (int x = 0; x < tiles.width; x++) for (int y = 0; y < tiles.height; y++) {
+                int shore = x < 56 ? 54 - Math.min(4, 56 - x) : x < 61 ? 52 :
+                    x < 68 ? 54 : 53 - Math.min(4, (x - 68) / 2);
+                int d = y - shore;
+                var floor = d < -3 ? deep : d < -1 ? sea : d < 0 ? (x < 56 || x >= 70 ? dark : sand)
+                    : x < 56 || x >= 73 ? Blocks.darksand : d < 4 ? Blocks.sand : d < 6 ? Blocks.dacite : Blocks.grass;
+                tiles.set(x, y, new Tile(x, y, floor, Blocks.air, Blocks.air));
+            }
+            tiles.getn(19, 77).setBlock(Blocks.coreShard, own);
+        });
+        player.team(own);
+        logic.play();
+        renderer.setScale(5f);
+        Core.settings.put(key, false);
+        Core.settings.put(sideKey, true);
+        ui.hudfrag.shown = false;
+        stock = mindustry.graphics.Shaders.darkness;
+    }
+
+    private void breakwater() {
+        for (int x = 61; x <= 63; x++) world.tile(x, 54).setBlock(Blocks.titaniumWall, own);
+        world.tile(65, 55).setBlock(Blocks.ripple, own);
+        for (int x = 59; x <= 60; x++) world.tile(x, 52).setBlock(Blocks.titaniumWall, own);
+        for (int x = 51; x <= 54; x++) {
+            for (int y = 55; y <= 57 + x % 2; y++) world.tile(x, y).setBlock(Blocks.stoneWall);
+        }
+        for (int x = 70; x <= 75; x++) world.tile(x, 57).setBlock(Blocks.titaniumWall, own);
+        for (int y = 54; y < 57; y++) world.tile(75, y).setBlock(Blocks.titaniumWall, own);
+        world.tile(69, 53).setBlock(Blocks.titaniumWall, own);
+    }
+
+    // Read the exact same paused frame with and without the casters. Check each pixel of
+    // both seams, including the SW corner over dry land beside the first flooded tile.
+    private int darker(byte[] frame, float x0, float y0, float x1, float y1, boolean all) {
+        Vec2 lo = Core.camera.project(x0 * 8f, y0 * 8f).cpy();
+        Vec2 hi = Core.camera.project(x1 * 8f, y1 * 8f);
+        int changed = 0, count = 0;
+        for (int y = Mathf.ceil(lo.y); y < (int)hi.y; y++) for (int x = Mathf.ceil(lo.x); x < (int)hi.x; x++) {
+            int i = (y * 1280 + x) * 4;
+            int delta = 0;
+            for (int c = 0; c < 3; c++) delta += (bare[i + c] & 255) - (frame[i + c] & 255);
+            if (delta > 6) changed++;
+            count++;
+        }
+        check(count > 0 && (!all || changed == count), "shadow gap at " + x0 + "," + y0 + " pixels " + changed + "/" + count);
+        return changed;
+    }
+
+    private void lighting(int tick) {
+        if (tick > 0) check(stock == mindustry.graphics.Shaders.darkness, "stock darkness shader not restored");
+        switch (tick) {
+            case 0 -> coast();
+            case 26 -> state.set(State.paused);
+            case 30 -> {
+                bare = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                breakwater();
+            }
+            case 36 -> {
+                shot("shadows-only");
+                cast = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                int north = darker(cast, 60.65f, 54.55f, 62.28f, 54.94f, false);
+                north += darker(cast, 69.6f, 57.55f, 75.4f, 57.94f, false);
+                north += darker(cast, 63.6f, 56.55f, 66.4f, 56.94f, false);
+                // The neighbouring three-tile turret actually shades the right end of the row.
+                darker(cast, 62.68f, 54.55f, 63.4f, 54.94f, true);
+                int east = darker(cast, 69.55f, 52.65f, 69.94f, 53.3f, false);
+                east += darker(cast, 66.55f, 53.6f, 66.94f, 56.4f, false);
+                int rock = darker(cast, 54.55f, 55.1f, 54.94f, 56.9f, false);
+                darker(cast, 50f, 55.1f, 50.4f, 56.9f, true);
+                int west = darker(cast, 60.04f, 53.65f, 60.44f, 53.91f, true);
+                int south = darker(cast, 60.6f, 53.04f, 62.96f, 53.4f, true);
+                int land = darker(cast, 69.55f, 56.07f, 74.45f, 56.44f, true);
+                int corner = darker(cast, 74.05f, 54, 74.4f, 56.45f, true);
+                System.out.printf("[SUN] chorda=%s north=%d east=%d rock=%d west=%d south=%d land=%d corner=%d%n",
+                    chorda, north, east, rock, west, south, land, corner);
+                check(north + east + rock == 0, "sunlit edge darkened");
+                Core.settings.put(sideKey, false);
+            }
+            case 39 -> {
+                shot("shadows-stock");
+                var pixels = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                check(darker(pixels, 60.65f, 54.55f, 62.28f, 54.94f, false) > 40, "native fringe not restored");
+                Core.settings.put(sideKey, true);
+            }
+            case 42 -> {
+                check(Arrays.equals(cast, ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false)), "unstable shadow toggle");
+                Core.settings.put(key, true);
+                var tank = UnitTypes.fortress.spawn(own, 59 * 8, 57 * 8);
+                tank.rotation = 200f;
+                var guard = UnitTypes.dagger.spawn(own, 56 * 8, 55 * 8);
+                guard.rotation = 310f;
+                ship = spawn("momentum", own, 65 * 8, 46 * 8, 16);
+                escort = UnitTypes.risso.spawn(own, 55 * 8, 47 * 8);
+                escort.rotation = 335f;
+                plane = UnitTypes.zenith.spawn(own, 74 * 8, 46 * 8);
+                plane.rotation = 150f;
+                plane.command().setStance(UnitStance.holdFire);
+                state.set(State.playing);
+            }
+            case 65 -> state.set(State.paused);
+            case 69 -> {
+                shot(chorda ? "chorda-light" : "shore-light");
+                cast = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                Core.settings.put(sideKey, false);
+            }
+            case 72 -> {
+                shot(chorda ? "chorda-stock" : "shore-stock");
+                bare = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                int ground = darker(cast, 57, 55, 60, 58.9f, false);
+                int hull = darker(cast, 61, 43, 68, 48.5f, false);
+                int air = darker(cast, 70, 43, 76.5f, 48.5f, false);
+                System.out.printf("[SUN] ground=%d ship=%d aircraft=%d%n", ground, hull, air);
+                check(ground > 100 && hull > 100 && air == 0, "wrong unit shadow coverage");
+                System.out.println("[PASS] Directional shadows, native fringe removal, shoreline, inner corners and toggle recovery");
+                System.exit(0);
+            }
+        }
+    }
+
     private void maneuver(int t) {
+        if (t > 1060) {
+            lighting(t - 1061);
+            return;
+        }
         if (t == 0) {
             map();
             Core.settings.put("animatedwater", true);
@@ -494,7 +637,6 @@ public class WaterUiTest extends ClientLauncher {
                 check(!ship.isAdded() && escort.isValid(), "tainted-water wreck");
                 shot("tainted-calm");
                 System.out.println("[PASS] Tainted water, native trails and wave cleanup");
-                System.exit(0);
             }
         }
         if (t >= 600 && t < 740) {
@@ -523,7 +665,8 @@ public class WaterUiTest extends ClientLauncher {
                 case 24 -> ui.settings.show();
                 case 49 -> {
                     var cat = ui.settings.getCategories().find(c -> c.name.equals("光影"));
-                    check(cat != null && cat.table.getSettings().contains(s -> s.name.equals(key)), "settings category");
+                    check(cat != null && cat.table.getSettings().contains(s -> s.name.equals(key))
+                    && cat.table.getSettings().contains(s -> s.name.equals(sideKey)), "settings category");
                     toggle = (Button)cat.table.getChildren().first();
                     Table menu = Reflect.get(ui.settings, "menu");
                     click(menu.find(e -> e instanceof TextButton b && b.getText().toString().equals("光影")));

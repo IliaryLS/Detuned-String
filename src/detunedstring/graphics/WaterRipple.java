@@ -80,14 +80,15 @@ final class WaterRipple {
         current = swap;
     }
 
-    // Average the adjacent cell centres at shared vertices to keep the crest continuous.
+    // The horizontal normal is -grad(h). Dot with the light coming from opposite the shadow.
     private float corner(int i) {
-        return 0.25f * (current[i] + current[i - 1] + current[i - stride] + current[i - stride - 1]);
+        float ne = current[i], nw = current[i - 1], se = current[i - stride], sw = current[i - stride - 1];
+        return 0.5f * ((ne + se - nw - sw) * Sunlight.sx + (ne + nw - se - sw) * Sunlight.sy);
     }
 
-    private float tint(float h, float strength) {
-        return h > 0 ? light.a(Mathf.clamp(h * 7.4f) * strength).toFloatBits()
-            : shade.a(Mathf.clamp(-h * 3.6f) * strength).toFloatBits();
+    private float tint(float slope, float strength) {
+        return slope > 0 ? light.a(Mathf.clamp(slope * 10.5f) * strength).toFloatBits()
+            : shade.a(Mathf.clamp(-slope * 5f) * strength).toFloatBits();
     }
 
     void draw(float strength) {
@@ -102,7 +103,7 @@ final class WaterRipple {
                 float sw = corner(row), nw = corner(row + stride);
                 for (int i = 0; i < density; i++) {
                     float se = corner(row + i + 1), ne = corner(row + i + 1 + stride);
-                    if (Math.abs(sw) + Math.abs(nw) + Math.abs(se) + Math.abs(ne) > 0.016f) {
+                    if (Math.abs(sw) + Math.abs(nw) + Math.abs(se) + Math.abs(ne) > 0.01f) {
                         float px = left + (x * density + i) * spacing;
                         Fill.quad(px, py, tint(sw, strength), px, py + spacing, tint(nw, strength),
                             px + spacing, py + spacing, tint(ne, strength), px + spacing, py, tint(se, strength));
