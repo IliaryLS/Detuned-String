@@ -8,9 +8,12 @@ import arc.graphics.g2d.Draw;
 import arc.graphics.g2d.TextureRegion;
 import arc.graphics.gl.Shader;
 import arc.math.Mathf;
+import arc.math.geom.Geometry;
 import arc.math.geom.Rect;
+import arc.struct.FloatSeq;
 import arc.struct.Seq;
 import arc.util.Time;
+import detunedstring.world.water.WaterSurface;
 import mindustry.core.World;
 import mindustry.game.Team;
 import mindustry.gen.Unit;
@@ -29,6 +32,11 @@ final class WaterReflection extends Shader {
     private static final Blending unshadow = new Blending(Gl.dstColor, Gl.one, Gl.zero, Gl.one);
     private static final int bank = 0, lift = 1, silhouette = 2;
     private final Seq<ShadowLayer> layers = new Seq<>();
+    private final Seq<WaterRipple> waves = new Seq<>();
+    private final FloatSeq gains = new FloatSeq();
+    private final TextureRegion stencil;
+    private TextureRegion sprite;
+    private float landAlpha;
     private int pass;
     private final WaterProjection surface;
     private final Rect bounds = new Rect();
@@ -39,11 +47,21 @@ final class WaterReflection extends Shader {
     WaterReflection(WaterProjection surface) {
         super(tree.get("shaders/detuned-string-reflection.vert"), tree.get("shaders/detuned-string-reflection.frag"));
         this.surface = surface;
+        // Generated floor edges use the same alpha stencil regardless of their colour.
+        stencil = Core.atlas.find("edge-stencil", "stone-edge");
     }
 
     void clear() {
         for (var layer : layers) layer.members.clear();
+        waves.clear();
+        gains.clear();
         viewer = null;
+    }
+
+    // The sorted draw callbacks run after this frame's pulses have advanced.
+    void disturb(WaterRipple wave, float gain) {
+        waves.add(wave);
+        gains.add(gain);
     }
 
     boolean replaces(Tile tile) {
@@ -82,10 +100,22 @@ final class WaterReflection extends Shader {
     }
 
     @Override public void apply() {
-        setUniformf("u_phase", Time.time * 0.047f);
+        setUniformf("u_time", Time.time);
+        setUniformf("u_motion", renderer.animateWater ? 1f : 0f);
         setUniformf("u_slope", Sunlight.sx / Sunlight.sy);
         setUniformi("u_pass", pass);
-        setUniformf("u_gray", Pal.darkestGray.r, Pal.darkestGray.g, Pal.darkestGray.b);
+        if (pass != lift) {
+            stencil.texture.bind(1);
+            Gl.activeTexture(Gl.texture0);
+            setUniformi("u_stencil", 1);
+            setUniformf("u_edge", stencil.u, stencil.v, (stencil.u2 - stencil.u) / 3f, (stencil.v2 - stencil.v) / 3f);
+            setUniformf("u_tileScale", 1f / tilesize);
+        }
+        if (pass == silhouette && sprite != null) {
+            setUniformf("u_landAlpha", landAlpha);
+            setUniformf("u_icon", sprite.u, sprite.v, sprite.u2 - sprite.u, sprite.v2 - sprite.v);
+            setUniformf("u_invSize", 1f / (sprite.width * sprite.scl()), 1f / (sprite.height * sprite.scl()));
+        }
     }
 
     // Replace just the water pixels of the stock shadow. No global sprite or palette changes.
@@ -111,6 +141,7 @@ final class WaterReflection extends Shader {
                 Draw.flush();
             } finally {
                 Draw.shader();
+                sprite = null;
                 Draw.blend(original);
                 original.apply();
                 Draw.reset();
@@ -130,10 +161,82 @@ final class WaterReflection extends Shader {
             elevation = Math.max(elevation, sideShadows ? Sunlight.reach(u) : 0.11f * (1f - u.drownTime));
         }
         float x = u.x + UnitType.shadowTX * elevation, y = u.y + UnitType.shadowTY * elevation;
-        // Use the native full silhouette, including weapon outlines. No sprite RGB or cell tint.
         TextureRegion r = type.shadowRegion;
-        Draw.color(Color.white, (pass == lift ? Pal.shadow.a : 0.40f) * alpha);
-        surface.draw(r, x, y, r.width * r.scl(), r.height * r.scl(), u.rotation - 90f);
+        float w = r.width * r.scl(), h = r.height * r.scl();
+        if (w <= 0f || h <= 0f) return;
+        if (pass == lift) {
+            // Recover the original water before bending the replacement silhouette.
+            Draw.color(Color.white, Pal.shadow.a * alpha);
+            surface.draw(r, x, y, w, h, u.rotation - 90f);
+            return;
+        }
+
+        // Use the full shadow mask, including weapons. Colour is per unit even
+        // when several types share a region. Leave two world units for refraction.
+        Color outline = type.outlineColor;
+        float tint = Color.toFloatBits(outline.r, outline.g, outline.b, alpha);
+        float shade = stock ? Pal.shadow.a : sideShadows ? 0.28f * (1f - u.drownTime) : 0f;
+        float c = Mathf.cosDeg(u.rotation - 90f), s = Mathf.sinDeg(u.rotation - 90f);
+        int cos = 127 + Math.round(c * 127f), sin = 127 + Math.round(s * 127f);
+        float rx = (Math.abs(c) * w + Math.abs(s) * h) / 2f + 2f;
+        float ry = (Math.abs(s) * w + Math.abs(c) * h) / 2f;
+        int left = World.toTile(x - rx), right = World.toTile(x + rx);
+        int bottom = World.toTile(y - ry), top = World.toTile(y + ry);
+        for (int j = bottom; j <= top; j++) for (int i = left; i <= right; i++) {
+            if (!surface.water(i, j)) continue;
+            if (sprite != r || landAlpha != shade) {
+                Draw.flush();
+                sprite = r;
+                landAlpha = shade;
+            }
+            int n = density(i, j), shore = shore(i, j);
+            for (int cell = 0; cell < n * n; cell++) {
+                grid(i, j, n, cell, cos, sin, shore);
+                for (int q = 0; q < quad.length; q += 6) {
+                    float dx = quad[q] - x, dy = quad[q + 1] - y;
+                    quad[q + 2] = tint;
+                    quad[q + 3] = 0.5f + (dx * c + dy * s) / w;
+                    quad[q + 4] = 0.5f + (dx * s - dy * c) / h;
+                }
+                Draw.vert(r.texture, quad, 0, quad.length);
+            }
+        }
+    }
+
+    // Floor.drawNonLayer blends the eight surrounding land edges onto the water
+    // tile. Follow the actual floors, so two different water types never make a seam.
+    private int shore(int x, int y) {
+        int mask = 0;
+        for (int i = 0; i < Geometry.d8.length; i++) {
+            var offset = Geometry.d8[i];
+            Tile t = world.tile(x + offset.x, y + offset.y);
+            if (t != null && !WaterSurface.water(t)) mask |= 1 << i;
+        }
+        return mask;
+    }
+
+    private int density(int x, int y) {
+        for (int i = 0; i < waves.size; i++) if (waves.get(i).covers(x, y)) return WaterRipple.density;
+        return 1;
+    }
+
+    // Calm tiles cost one quad. Subdivide only near active impacts. Arc reserves
+    // the low alpha bit, so encode zero slope at 126 and step by two.
+    private void grid(int x, int y, int n, int cell, int red, int green, int blue) {
+        float step = (float)tilesize / n;
+        float left = (x - 0.5f) * tilesize + (cell % n) * step;
+        float bottom = (y - 0.5f) * tilesize + (cell / n) * step;
+        for (int k = 0; k < 4; k++) {
+            float px = k < 2 ? left : left + step;
+            float py = k == 1 || k == 2 ? bottom + step : bottom;
+            float slope = 0f;
+            if (n > 1) for (int i = 0; i < waves.size; i++) {
+                slope += waves.get(i).slope(px, py) * gains.get(i);
+            }
+            quad[k * 6] = px;
+            quad[k * 6 + 1] = py;
+            quad[k * 6 + 5] = Color.toFloatBits(red, green, blue, 126 + 2 * Math.round(63f * Mathf.clamp(slope * 10f, -1f, 1f)));
+        }
     }
 
     private void drawBanks() {
@@ -186,7 +289,7 @@ final class WaterReflection extends Shader {
             oy = size - 1 - prev;
         }
         float du = (r.u2 - r.u) / size, dv = (r.v2 - r.v) / size;
-        float spans = Color.toFloatBits(Math.min(255, Math.round(du * 4080)), Math.min(255, Math.round(dv * 4080)), rot, 254);
+        int spanU = Math.min(255, Math.round(du * 4080)), spanV = Math.min(255, Math.round(dv * 4080));
         // Each fragment traces back to exactly one half-open edge. Adjacent walls share the
         // same displaced boundary, even when the two faces belong to different sprites.
         int range = height <= 100 ? 1 : 2;
@@ -195,16 +298,18 @@ final class WaterReflection extends Shader {
             if (!surface.water(x, y)) continue;
             if (i == 2 && !open(x + 1, y) && !open(x + 1, y + 1)) continue;
             if (j == 2 && !open(x, y + 1) && !open(x + 1, y + 1)) continue;
-            for (int k = 0; k < 4; k++) {
-                int a = k < 2 ? 0 : 1, b = k == 1 || k == 2 ? 1 : 0, q = k * 6;
-                quad[q] = (x + a - 0.5f) * tilesize;
-                quad[q + 1] = (y + b - 0.5f) * tilesize;
-                quad[q + 2] = Color.toFloatBits(2 - i + a, 2 - j + b, west ? 255 : 0, height);
-                quad[q + 3] = r.u + ox * du;
-                quad[q + 4] = r.v2 - oy * dv;
-                quad[q + 5] = spans;
+            int n = density(x, y), shore = shore(x, y);
+            for (int cell = 0; cell < n * n; cell++) {
+                grid(x, y, n, cell, spanU, spanV, shore);
+                for (int q = 0; q < quad.length; q += 6) {
+                    int a = Math.round((quad[q] / tilesize - tile.x + 2.5f) * WaterRipple.density);
+                    int b = Math.round((quad[q + 1] / tilesize - tile.y + 2.5f) * WaterRipple.density);
+                    quad[q + 2] = Color.toFloatBits(a, b, rot + (west ? 4 : 0), height);
+                    quad[q + 3] = r.u + ox * du;
+                    quad[q + 4] = r.v2 - oy * dv;
+                }
+                Draw.vert(r.texture, quad, 0, quad.length);
             }
-            Draw.vert(r.texture, quad, 0, quad.length);
         }
     }
 }

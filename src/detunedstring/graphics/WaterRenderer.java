@@ -133,7 +133,9 @@ public final class WaterRenderer {
                 ripple.step();
                 steps++;
             }
-            ripple.draw(0.84f * Mathf.clamp((life - age) / (life * 0.42f)));
+            float gain = 0.84f * Mathf.clamp((life - age) / (life * 0.42f));
+            ripple.draw(gain);
+            if (reflect) reflection.disturb(ripple, gain);
             return true;
         }
     }

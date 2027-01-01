@@ -17,7 +17,7 @@ public final class WaterRippleTest {
         float peak, tail, crest, trough;
 
         void record(int tick, float height) {
-            check(Float.isFinite(height), "non-finite height at step " + tick);
+            check(Float.isFinite(height), "non-finite wave sample at step " + tick);
             crest = Math.max(crest, height);
             trough = Math.min(trough, height);
             amplitude[tick] = Math.abs(height);
@@ -32,7 +32,7 @@ public final class WaterRippleTest {
         }
     }
 
-    private record Trace(Probe near, Probe far) {
+    private record Trace(Probe near, Probe far, Probe slope) {
         void checkBlocked(String obstacle) {
             check(near.peak > 0f, "impact suppressed near " + obstacle);
             check(far.peak == 0f, "wave crossed " + obstacle + " at step " + far.arrival() + ", peak " + far.peak);
@@ -52,13 +52,16 @@ public final class WaterRippleTest {
         var disturb = ripple.getDeclaredMethod("disturb", float.class, float.class, float.class);
         var step = ripple.getDeclaredMethod("step");
         var height = ripple.getDeclaredMethod("height", float.class, float.class);
-        AccessibleObject.setAccessible(new AccessibleObject[]{projection, constructor, disturb, step, height}, true);
+        var slope = ripple.getDeclaredMethod("slope", float.class, float.class);
+        AccessibleObject.setAccessible(new AccessibleObject[]{projection, constructor, disturb, step, height, slope}, true);
         var field = constructor.newInstance(cx, cy, 30f, projection.newInstance());
-        var trace = new Trace(new Probe(), new Probe());
+        var trace = new Trace(new Probe(), new Probe(), new Probe());
         disturb.invoke(field, impactX, impactY, 1f);
+        check((float)slope.invoke(field, cx - 40 * tilesize, cy) == 0f, "slope outside wave field");
         for (int tick = 0; tick < steps; tick++) {
             trace.near.record(tick, (float)height.invoke(field, cx + 2 * tilesize, cy));
             trace.far.record(tick, (float)height.invoke(field, farX, farY));
+            trace.slope.record(tick, (float)slope.invoke(field, farX, farY));
             step.invoke(field);
         }
         return trace;
@@ -74,6 +77,10 @@ public final class WaterRippleTest {
         check(open.near.arrival() > 0 && delay >= 16 && delay <= 40, "incorrect travel time across four tiles " + delay);
         check(open.near.tail < open.near.peak * 0.5f && open.far.tail < open.far.peak * 0.5f,
             "wave did not subside");
+        check(open.slope.amplitude[0] == 0f && open.slope.arrival() > open.near.arrival(),
+            "reflection shifted before the wave arrived");
+        check(open.slope.crest > 0f && open.slope.trough < 0f, "reflection did not bend both ways");
+        check(open.slope.tail < open.slope.peak * 0.5f, "reflection distortion did not subside");
 
         // The source and both probes stay on water. Only the route between them changes.
         for (int row = y - 2; row <= y + 2; row++) world.tile(x + 3, row).setFloor(Blocks.stone.asFloor());
@@ -85,6 +92,7 @@ public final class WaterRippleTest {
         for (int row = 0; row < world.height(); row++) world.tile(x + 3, row).setFloor(Blocks.stone.asFloor());
         Trace blocked = observe(ripple);
         blocked.checkBlocked("continuous shore");
+        check(blocked.slope.peak == 0f, "reflection distorted beyond a continuous shore");
 
         // Hit just inside the last wet tile. Sample the first wet cell across the bank
         // before the first step as well as during propagation.

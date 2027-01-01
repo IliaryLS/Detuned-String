@@ -10,7 +10,7 @@ import static mindustry.Vars.*;
 /** Local damped wave. Cells are centred inside a tile, so a solid bank never
  * shares a sample with the water on its far side. No world-sized buffers. */
 final class WaterRipple {
-    private static final int density = 4;
+    static final int density = 4;
     private static final float spacing = (float)tilesize / density;
     private final int tx, ty, width, stride;
     private final float left, bottom, radius;
@@ -84,6 +84,18 @@ final class WaterRipple {
     private float corner(int i) {
         float ne = current[i], nw = current[i - 1], se = current[i - stride], sw = current[i - stride - 1];
         return 0.5f * ((ne + se - nw - sw) * Sunlight.sx + (ne + nw - se - sw) * Sunlight.sy);
+    }
+
+    boolean covers(int x, int y) {
+        return x >= tx && x < tx + width && y >= ty && y < ty + width;
+    }
+
+    // Sample the very same grid corners used by draw(). The shader interpolates
+    // between them on the same triangles, including at shared tile boundaries.
+    float slope(float x, float y) {
+        int i = Math.round((x - left) / spacing), j = Math.round((y - bottom) / spacing);
+        if (i < 0 || i > stride - 2 || j < 0 || j > stride - 2) return 0f;
+        return corner((j + 1) * stride + i + 1);
     }
 
     private float tint(float slope, float strength) {

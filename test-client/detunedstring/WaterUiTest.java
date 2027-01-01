@@ -5,6 +5,7 @@ import arc.Events;
 import arc.backend.sdl.SdlApplication;
 import arc.backend.sdl.SdlConfig;
 import arc.files.Fi;
+import arc.graphics.Color;
 import arc.input.KeyCode;
 import arc.math.Mathf;
 import arc.math.geom.Vec2;
@@ -441,6 +442,7 @@ public class WaterUiTest extends ClientLauncher {
 
     private static final String sideKey = "detuned-string-side-shadows";
     private byte[] bare, cast;
+    private Color planeOutline;
     private boolean chorda;
     private mindustry.graphics.Shaders.DarknessShader stock;
 
@@ -560,6 +562,38 @@ public class WaterUiTest extends ClientLauncher {
         }
     }
 
+    private void checkOutlineReflection() {
+        byte[] pixels = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+        int crossing = 0, land = 0;
+        for (int i = 0; i < pixels.length; i += 4) {
+            if (pixels[i] == cast[i] && pixels[i + 1] == cast[i + 1] && pixels[i + 2] == cast[i + 2]) continue;
+            Vec2 p = Core.camera.unproject(i / 4 % 1280 + 0.5f, i / 4 / 1280 + 0.5f);
+            if (!world.tileWorld(p.x, p.y).floor().isLiquid) land++;
+            else if (p.x < 53 * 8 && p.y > 48 * 8 && (pixels[i] & 255) > (cast[i] & 255) + 8
+                && (pixels[i + 2] & 255) > (cast[i + 2] & 255) + 8) crossing++;
+        }
+        check(crossing > 100 && land == 0, "plane outline tint at shore=" + crossing + " land=" + land);
+        System.out.printf("[PASS] Aircraft outline tint over water=%d land=%d%n", crossing, land);
+    }
+
+    // Compare the same paused frame to the unmodified land shadow. The first
+    // wet pixel should still match it, then pick up colour over several pixels.
+    private void checkGradient(byte[] dry, String name, float left, float right, float coast) {
+        int x0 = Math.round(Core.camera.project(left * 8f, coast * 8f).x);
+        int x1 = Math.round(Core.camera.project(right * 8f, coast * 8f).x);
+        int y = Math.round(Core.camera.project(left * 8f, coast * 8f).y) - 1;
+        int[] change = new int[3];
+        for (int row = 0; row < change.length; row++) {
+            for (int x = x0; x < x1; x++) {
+                int i = ((y - row * 4) * 1280 + x) * 4;
+                for (int c = i; c < i + 3; c++) change[row] += Math.abs((dry[c] & 255) - (cast[c] & 255));
+            }
+            change[row] /= x1 - x0;
+        }
+        System.out.println("[GRADIENT] " + name + " " + Arrays.toString(change));
+        check(change[0] <= 3 && change[1] > change[0] + 1 && change[2] > change[1] + 2, "sharp coast on " + name);
+    }
+
     private void lighting(int tick) {
         if (tick > 75) {
             materials(tick - 76);
@@ -624,6 +658,13 @@ public class WaterUiTest extends ClientLauncher {
             case 69 -> {
                 shot(chorda ? "chorda-light" : "shore-light");
                 cast = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                // Change only the shared Zenith outline for one unrecorded, paused frame.
+                planeOutline = plane.type.outlineColor;
+                plane.type.outlineColor = Color.magenta;
+            }
+            case 70 -> {
+                plane.type.outlineColor = planeOutline;
+                checkOutlineReflection();
                 Core.settings.put(sideKey, false);
             }
             case 72 -> {
@@ -643,6 +684,8 @@ public class WaterUiTest extends ClientLauncher {
                 int wall = 0, hull = 0, air = 0, land = 0, diagonal = 0;
                 int crossing = 0, naval = 0, mech = 0;
                 byte[] dry = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                checkGradient(dry, "Zenith", 50.5f, 51.875f, 49.5f);
+                checkGradient(dry, "titanium wall", 60.95f, 62.375f, 53.5f);
                 for (int i = 0; i < dry.length; i += 4) {
                     if (dry[i] == cast[i] && dry[i + 1] == cast[i + 1] && dry[i + 2] == cast[i + 2]) continue;
                     Vec2 p = Core.camera.unproject(i / 4 % 1280 + 0.5f, i / 4 / 1280 + 0.5f);
