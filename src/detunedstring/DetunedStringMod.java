@@ -107,7 +107,7 @@ public class DetunedStringMod extends Mod {
         FleetVoyages.registerEvents();
         if (!Vars.headless) new WaterRenderer(SubmarineUnitType::belowSurface,
             (u, viewer) -> u.type instanceof StealthAircraftType air && air.concealed(u, viewer),
-            SkyRingLayout::daylight);
+            SkyRingLayout::lighting);
         OverheatSystem.registerEvents();
         McvDeployPlacement.registerEvents();
         BuildingCommandSystem.registerEvents();

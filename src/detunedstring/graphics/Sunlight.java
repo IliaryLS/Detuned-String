@@ -2,7 +2,6 @@ package detunedstring.graphics;
 
 import arc.Core;
 import arc.func.Boolf;
-import arc.func.Cons3;
 import arc.graphics.Blending;
 import arc.graphics.Color;
 import arc.graphics.Gl;
@@ -16,6 +15,7 @@ import arc.math.Mat;
 import arc.math.Mathf;
 import arc.math.geom.Rect;
 import arc.math.geom.Vec2;
+import arc.math.geom.Vec3;
 import arc.struct.Seq;
 import arc.util.Log;
 import mindustry.content.Blocks;
@@ -29,7 +29,6 @@ import mindustry.type.Planet;
 import mindustry.type.Sector;
 import mindustry.type.UnitType;
 import mindustry.world.Tile;
-import mindustry.world.meta.Attribute;
 import mindustry.world.blocks.defense.AutoDoor;
 import mindustry.world.blocks.defense.Door;
 import mindustry.world.blocks.defense.Wall;
@@ -53,9 +52,12 @@ final class Sunlight {
     private static final Blending multiply = new Blending(Gl.dstColor, Gl.zero, Gl.zero, Gl.one);
     // Directions towards each star, in units of the vanilla vertical reach.
     final Vec2 primary = new Vec2(), secondary = new Vec2();
+    // Wave lighting needs unscaled directions, even when the shadows are long.
+    final Vec2 castA = new Vec2(), castB = new Vec2();
     // Shares of the *unobscured* light. Their sum can fall to zero behind the ring.
     final Vec2 shares = new Vec2(1f, 0f);
-    private final Cons3<Sector, Vec2, Vec2> sky;
+    private final WaterRenderer.Sky sky;
+    private final Vec3 tideMoon = new Vec3(), frostMoon = new Vec3();
     private final Vec2 transmission = new Vec2(), elevation = new Vec2();
     private final Color daylight = new Color();
     private final Color skyTint = new Color();
@@ -73,13 +75,13 @@ final class Sunlight {
     private final Seq<Unit> units = new Seq<>();
     private TextureRegion sprite;
     private ShadowPass replacement;
-    private boolean enabled;
+    private boolean enabled, lunar;
     boolean lightingPack;
     private float scale = 1f;
     private Team viewer;
     private Boolf<Tile> replaced;
 
-    Sunlight(Cons3<Sector, Vec2, Vec2> sky) {
+    Sunlight(WaterRenderer.Sky sky) {
         this.sky = sky;
     }
 
@@ -93,7 +95,7 @@ final class Sunlight {
         try {
             shader = new Shader(tree.get("shaders/detuned-string-sun.vert"), tree.get("shaders/detuned-string-sun.frag")) {
                 @Override public void apply() {
-                    setUniformf("u_rays", primary.x, primary.y, secondary.x, secondary.y);
+                    setUniformf("u_rays", castA.x, castA.y, castB.x, castB.y);
                     setUniformf("u_shares", shares);
                     setUniformf("u_length", scale);
                     setUniformi("u_unit", sprite == null ? 0 : 1);
@@ -155,15 +157,26 @@ final class Sunlight {
         shader = null;
     }
 
-    // SolarGeneratorBuild.updateTile for an enabled panel. Campaign daylight is
-    // already in ambientLight, and the environmental attribute includes weather.
-    private static float shadowScale() {
-        float base = Mathf.clamp(Core.settings.getInt(lengthSetting, 100), 50, 150) / 100f;
-        if (!Core.settings.getBool(solarSetting, false)) return base;
-        var rules = state.rules;
-        float daylight = rules.lighting ? 1f - rules.ambientLight.a : 1f;
-        float solar = rules.solarMultiplier * Mathf.maxZero(Attribute.light.env() + daylight);
-        return Mathf.clamp(base * (1.5f - 0.5f * Mathf.clamp(solar, 0f, 2f)), 0.5f, 1.5f);
+    private void cast(Vec2 out, Vec2 direction, float altitude, boolean dynamic) {
+        // Soften the horizon singularity and stay inside the three-row terrain mask.
+        float component = Math.max(direction.x, direction.y);
+        float factor = dynamic ? 1f + .65f * (1f - smooth(altitude)) : 1f;
+        if (lunar) factor *= .62f;
+        float limit = Math.max(1f, 3f / ((1.6f * scale + .18f) * component));
+        out.set(direction).scl(Math.min(factor, limit));
+        extent = Math.max(extent, Math.max(out.x, out.y));
+    }
+
+    private void project() {
+        scale = Mathf.clamp(Core.settings.getInt(lengthSetting, 100), 50, 150) / 100f;
+        boolean dynamic = Core.settings.getBool(solarSetting, true);
+        cast(castA, primary, lunar ? tideMoon.y : elevation.x, dynamic);
+        cast(castB, secondary, lunar ? frostMoon.y : elevation.y, dynamic);
+    }
+
+    private void lunarRay(Vec2 ray, Vec3 moon) {
+        // Keep the two bearings inside the same positive quadrant as the solar mask.
+        ray.set(sx / sy, 1f).rotate(17f * moon.x);
     }
 
     // Resolve content by name so the standalone jar needs no planet classes
@@ -175,9 +188,15 @@ final class Sunlight {
         shares.set(1f, 0f);
         transmission.set(1f, 1f);
         elevation.set(1f, 1f);
+        lunar = false;
         skyTint.a = 0f;
         var planet = state.rules.sector == null ? state.rules.planet : state.rules.sector.planet;
         boolean chorda = planet != null && planet.name.equals("detuned-string-chorda");
+        if (!chorda && enabled && state.rules.sector != null) {
+            // Vanilla Sector.getLight remaps the geometric dot product to [0, 1].
+            float altitude = state.rules.sector.getLight() * 2f - 1f;
+            elevation.set(altitude, altitude);
+        }
         boolean localSky = chorda && sky != null && state.rules.sector != null && Core.settings.getBool(ambientSetting, true);
         if (!enabled && !localSky) return;
         float a, b;
@@ -188,7 +207,7 @@ final class Sunlight {
             a = star(primary, planet.orbitRadius, first.orbitRadius, first.getOrbitAngle() - angle, 1.70f);
             b = star(secondary, planet.orbitRadius, second.orbitRadius, second.getOrbitAngle() - angle, 0.75f);
             if (sky != null && state.rules.sector != null) {
-                sky.get(state.rules.sector, transmission, elevation);
+                sky.sample(state.rules.sector, transmission, elevation, tideMoon, frostMoon);
             }
         } else if (lightingPack && Core.settings.getBool(binarySetting, false)) {
             // Standalone maps have no binary ephemeris. Use Chorda at quadrature.
@@ -206,7 +225,16 @@ final class Sunlight {
         if (localSky) {
             ambient(companion, sun * (1f - transmission.x), tide * (1f - transmission.y));
         }
-        extent = Math.max(Math.max(primary.x, primary.y), Math.max(secondary.x, secondary.y));
+        // Once both direct rays have faded, reuse their slots for weak moonlight.
+        // Ring eclipses during the day must never turn into moonlit nights.
+        float highest = Math.max(elevation.x, elevation.y);
+        if (enabled && chorda && highest < -.04f) {
+            lunar = true;
+            float night = smooth((-highest - .04f) / .18f);
+            shares.set(.18f * night * tideMoon.z, .12f * night * frostMoon.z);
+            lunarRay(primary, tideMoon);
+            lunarRay(secondary, frostMoon);
+        }
     }
 
     private static float smooth(float value) {
@@ -335,7 +363,7 @@ final class Sunlight {
         float z = Draw.z();
         scheduleAmbient();
         if (enabled) {
-            scale = shadowScale();
+            project();
             // SpriteBatch adds 16 before sorting. A single float step at z=29 rounds away.
             Draw.draw(Layer.debris - 1.2f, this::drawUnits);
             Draw.drawRange(stockLayer, 0.0001f, replacement::begin, replacement::restore);
@@ -402,12 +430,12 @@ final class Sunlight {
                 opacity *= 1f - unit.drownTime;
                 float offset = UnitType.shadowTY * reach;
                 float first = opacity * shares.x;
-                if (first > 0f) silhouette(unit.x + primary.x * offset, unit.y + primary.y * offset,
+                if (first > 0f) silhouette(unit.x + castA.x * offset, unit.y + castA.y * offset,
                     unit.rotation - 90f, first);
                 if (shares.y > 0f) {
                     // Source-over composition must retain the single-sun total
                     // opacity wherever both complete silhouettes coincide.
-                    silhouette(unit.x + secondary.x * offset, unit.y + secondary.y * offset,
+                    silhouette(unit.x + castB.x * offset, unit.y + castB.y * offset,
                         unit.rotation - 90f, opacity * shares.y / (1f - first));
                 }
             }

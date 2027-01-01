@@ -85,6 +85,7 @@ public final class SkyRingLayout {
         public final Vec3 primary = new Vec3(), secondary = new Vec3();
         public float companion;
         private final Vec3 observer = new Vec3();
+        private final Vec3 east = new Vec3(), moon = new Vec3();
         private final Mat3D spin = new Mat3D();
 
         public void set(double days) {
@@ -118,6 +119,15 @@ public final class SkyRingLayout {
             Mat3D.unrotate(observer, ring);
             out.set(transmission(observer, primary), transmission(observer, secondary));
             if (elevation != null) elevation.set(observer.dot(primary), observer.dot(secondary));
+        }
+
+        // Local east component, sine of altitude and reflected fraction of both suns.
+        private void moon(Vec3 out, float angle) {
+            moon.set(Mathf.cosDeg(angle), 0f, Mathf.sinDeg(angle));
+            Mat3D.unrotate(moon, ring);
+            float altitude = observer.dot(moon);
+            float phase = .5f - .5f * Mathf.lerp(moon.dot(primary), moon.dot(secondary), companion);
+            out.set(east.dot(moon), altitude, smooth(altitude / .28f) * Mathf.clamp(phase));
         }
 
         private float orbitalLight(Vec3 ray) {
@@ -155,6 +165,20 @@ public final class SkyRingLayout {
     /** Sample both stellar elevations (sine of altitude) and both transmission factors together. */
     public static void daylight(Sector sector, Vec2 out, Vec2 elevation) {
         sampleAt(sector, TidalEphemeris.currentEpochDays(), out, elevation);
+    }
+
+    /** Reuse the surface frame for lunar phase and position at the same clock instant. */
+    public static void lighting(Sector sector, Vec2 out, Vec2 elevation, Vec3 tide, Vec3 frost) {
+        double days = TidalEphemeris.currentEpochDays();
+        sampleAt(sector, days, out, elevation);
+        tide.setZero();
+        frost.setZero();
+        // The orbital hub and maps without a surface sky report both elevations as one.
+        if (Math.max(elevation.x, elevation.y) >= -.04f) return;
+        Mat3D.rot(surface.east.set(sector.tile.v).crs(Vec3.Y).nor(), surface.spin);
+        Mat3D.unrotate(surface.east, surface.ring);
+        surface.moon(tide, TidalEphemeris.tideMoonAngleDeg(days));
+        surface.moon(frost, TidalEphemeris.frostMoonAngleDeg(days));
     }
 
     public static void transmissionAt(Sector sector, double days, Vec2 out) {

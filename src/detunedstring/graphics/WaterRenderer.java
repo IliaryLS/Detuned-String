@@ -4,7 +4,6 @@ import arc.Core;
 import arc.Events;
 import arc.func.Boolf;
 import arc.func.Boolf2;
-import arc.func.Cons3;
 import arc.graphics.Color;
 import arc.graphics.g2d.Draw;
 import arc.graphics.g2d.Lines;
@@ -14,6 +13,7 @@ import arc.math.Mathf;
 import arc.math.Rand;
 import arc.math.geom.Rect;
 import arc.math.geom.Vec2;
+import arc.math.geom.Vec3;
 import arc.struct.IntMap;
 import arc.struct.ObjectFloatMap;
 import arc.struct.Seq;
@@ -71,7 +71,11 @@ public final class WaterRenderer {
         this(submerged, concealed, null);
     }
 
-    public WaterRenderer(Boolf<Unit> submerged, Boolf2<Unit, Team> concealed, Cons3<Sector, Vec2, Vec2> sky) {
+    public interface Sky {
+        void sample(Sector sector, Vec2 transmission, Vec2 elevation, Vec3 tide, Vec3 frost);
+    }
+
+    public WaterRenderer(Boolf<Unit> submerged, Boolf2<Unit, Team> concealed, Sky sky) {
         this.submerged = submerged;
         this.concealed = concealed;
         sunlight = new Sunlight(sky);
@@ -112,7 +116,7 @@ public final class WaterRenderer {
                     table.checkPref(Sunlight.setting, true);
                     if (sky != null) table.checkPref(Sunlight.ambientSetting, true);
                     table.sliderPref(Sunlight.lengthSetting, 100, 50, 150, 5, value -> value + "%");
-                    table.checkPref(Sunlight.solarSetting, false);
+                    table.checkPref(Sunlight.solarSetting, true);
                     if (sunlight.lightingPack) table.checkPref(Sunlight.binarySetting, false);
                 });
         });

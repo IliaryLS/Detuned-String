@@ -622,7 +622,7 @@ public class WaterUiTest extends ClientLauncher {
                 state.rules.solarMultiplier = 0f;
             }
             case 23 -> {
-                check(shadowPixels() == longShadow, "zero solar output");
+                check(shadowPixels() == normalShadow, "zero solar output changed shadow length");
                 state.rules.solarMultiplier = 1f;
             }
             case 24 -> {
@@ -630,7 +630,7 @@ public class WaterUiTest extends ClientLauncher {
                 state.rules.solarMultiplier = 3f;
             }
             case 25 -> {
-                check(shadowPixels() == shortShadow, "bright sun length limit");
+                check(shadowPixels() == normalShadow, "solar multiplier changed shadow length");
                 // Isolate the wall from the night overlay while keeping the solar rules active.
                 Core.settings.put("drawlight", false);
                 state.rules.lighting = true;
@@ -651,7 +651,7 @@ public class WaterUiTest extends ClientLauncher {
                 sectorLight(false);
             }
             case 28 -> {
-                check(shadowPixels() > normalShadow * 1.25f, "night shadow");
+                check(shadowPixels() == normalShadow, "ambient darkness changed shadow length without a sector");
                 Core.settings.put("drawlight", true);
                 Core.settings.put(solarKey, false);
                 state.rules.lighting = false;
@@ -1313,7 +1313,7 @@ public class WaterUiTest extends ClientLauncher {
                     solarToggle = option(solarKey);
                     check(shadowLength != null && shadowLength.getMinValue() == 50 && shadowLength.getMaxValue() == 150
                         && shadowLength.getStepSize() == 5 && Integer.valueOf(100).equals(Core.settings.getDefault(lengthKey))
-                        && Boolean.FALSE.equals(Core.settings.getDefault(solarKey)), "shadow controls and defaults");
+                        && Boolean.TRUE.equals(Core.settings.getDefault(solarKey)), "shadow controls and defaults");
                     shadowLength.setValue(100);
                     Core.settings.put(solarKey, false);
                     toggle = option(key);

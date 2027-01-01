@@ -168,8 +168,8 @@ final class WaterReflection extends Shader {
         setUniformi("u_pass", pass);
         setUniformf("u_shares", sun.shares);
         float x = UnitType.shadowTX, y = UnitType.shadowTY;
-        setUniformf("u_delta", x - y * sun.primary.x, y - y * sun.primary.y,
-            x - y * sun.secondary.x, y - y * sun.secondary.y);
+        setUniformf("u_delta", x - y * sun.castA.x, y - y * sun.castA.y,
+            x - y * sun.castB.x, y - y * sun.castB.y);
         stencil.texture.bind(1);
         Gl.activeTexture(Gl.texture0);
         setUniformi("u_stencil", 1);
@@ -332,7 +332,12 @@ final class WaterReflection extends Shader {
         // Allow space for both components of the normal and stretched lights.
         float pad = !frozen && !undo && (field.active() || !waves.isEmpty()) ? 5f : 0f;
         boolean split = undo && sun.binary();
-        if (split) pad = 2f + 4f * elevation;
+        if (split) {
+            float tx = UnitType.shadowTX, ty = UnitType.shadowTY;
+            float dx = Math.max(Math.abs(tx - ty * sun.castA.x), Math.abs(tx - ty * sun.castB.x));
+            float dy = Math.max(Math.abs(ty - ty * sun.castA.y), Math.abs(ty - ty * sun.castB.y));
+            pad = 2f + Math.max(dx, dy) * elevation;
+        }
         float rx = (Math.abs(c) * width + Math.abs(s) * height) / 2f + Math.max(2f, pad);
         float ry = (Math.abs(s) * width + Math.abs(c) * height) / 2f + pad;
         int left = World.toTile(x - rx), right = World.toTile(x + rx);
