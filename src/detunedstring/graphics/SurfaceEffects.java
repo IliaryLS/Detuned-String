@@ -20,8 +20,12 @@ public final class SurfaceEffects {
     }
 
     public static boolean impact(Unit unit) {
+        // Match UnitComp.killed/update. A ship is destroyed immediately, so apply
+        // the same overkill threshold to its hull without delaying its death.
+        if (!unit.type.createWreck || unit.health <= -unit.maxHealth * unit.type.wreckHealthMultiplier) return false;
+        if (!unit.type.naval && !(unit.type.flying && unit.dead && unit.isGrounded())) return false;
         Tile tile = unit.tileOn();
-        return (unit.type.naval || unit.type.flying) && !unit.isMissile()
-            && (unit.type.drawBody || unit.type.drawCell) && water(tile) && tile.block() == Blocks.air;
+        return !unit.isMissile() && (unit.type.drawBody || unit.type.drawCell)
+            && water(tile) && tile.block() == Blocks.air;
     }
 }

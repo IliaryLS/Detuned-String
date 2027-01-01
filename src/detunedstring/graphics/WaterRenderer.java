@@ -44,6 +44,7 @@ public final class WaterRenderer {
     private final WaterContacts contacts = new WaterContacts(surface, view);
     private final WaterWaves waves = new WaterWaves(surface, contacts);
     private final WaterCrash crash = new WaterCrash();
+    private WaterImpact.WreckShader wreckShader;
     private final WaterOrdnance ordnance = new WaterOrdnance();
     private final Seq<Pulse> pulses = new Seq<>(), footfalls = new Seq<>();
     private final IntMap<Track> tracks = new IntMap<>();
@@ -74,6 +75,11 @@ public final class WaterRenderer {
                 Log.warn("[detuned-string] Using simple wakes: @", ex.getMessage());
             }
             crash.load();
+            try {
+                wreckShader = new WaterImpact.WreckShader();
+            } catch (RuntimeException ex) {
+                Log.warn("[detuned-string] Using simple wreck fragments: @", ex.getMessage());
+            }
             sunlight.load();
             try {
                 reflection = new WaterReflection(surface, waves, sunlight);
@@ -97,6 +103,7 @@ public final class WaterRenderer {
             restoreTrails();
             clear();
             crash.dispose();
+            if (wreckShader != null) wreckShader.dispose();
             sunlight.dispose();
             waves.dispose();
             if (reflection != null) reflection.dispose();
@@ -151,6 +158,10 @@ public final class WaterRenderer {
     }
 
     private void impact(Unit u) {
+        // Keep the generic blast detector from turning an airburst back into a water impact.
+        if ((u.type.naval || u.type.flying) && !u.isMissile() && SurfaceEffects.water(u.tileOn())) {
+            ordnance.claim(u.x, u.y);
+        }
         crash.impact(u);
         if (player == null || !SurfaceEffects.impact(u) || (!submerged.get(u) && u.inFogTo(player.team()))
             || !Core.camera.bounds(view).grow(u.hitSize * 3f).contains(u.x, u.y)) return;
@@ -165,7 +176,6 @@ public final class WaterRenderer {
         if (wrecks.size >= 128) wrecks.remove(0);
         WaterImpact wreck = new WaterImpact(u, now);
         wrecks.add(wreck);
-        ordnance.claim(u.x, u.y);
         emit(wreck.x, wreck.y, wreck.size, 1f, WaterRipple.hullRadius(wreck.size), -1f);
     }
 
@@ -265,10 +275,12 @@ public final class WaterRenderer {
             WaterImpact w = wrecks.get(i);
             if (now - w.start >= w.life || !surface.visible(w.x, w.y)) wrecks.remove(i);
             else if (view.contains(w.x, w.y)) {
+                w.update(now);
                 if (Fx.ripple.shouldCreate()) w.contact(contacts);
-                w.draw(surface, now);
+                w.drawSplash(surface, now);
             }
         }
+        if (!wrecks.isEmpty()) Draw.draw(Layer.debris - 0.4f, this::drawWrecks);
         if (Fx.ripple.shouldCreate()) Events.fire(WaterInteraction.class, contacts);
         ordnance.flush(this);
         boolean gpu = waves.schedule(now, sailing);
@@ -309,6 +321,19 @@ public final class WaterRenderer {
             drawWakes();
         } finally {
             waves.mode = 0;
+        }
+    }
+
+    private void drawWrecks() {
+        if (wreckShader != null) Draw.shader(wreckShader);
+        try {
+            for (int i = wrecks.size - 1; i >= 0; i--) {
+                WaterImpact w = wrecks.get(i);
+                if (view.contains(w.x, w.y)) w.draw(surface, wreckShader);
+            }
+        } finally {
+            Draw.reset();
+            if (wreckShader != null) Draw.shader();
         }
     }
 

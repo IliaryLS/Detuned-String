@@ -209,6 +209,31 @@ public class LightingUiTest extends ClientLauncher {
         return (probe.type.naval ? 0.32f : 0.47f) * probe.hitSize + 9f * probe.elevation;
     }
 
+    // Compare the same paused frame with two isolated engine discs. Only the
+    // reflected positions are sampled, well below the real nozzles and hull.
+    private arc.struct.Seq<UnitType.UnitEngine> stockEngines;
+    private float heading;
+
+    private void checkExhaust(boolean enabled) {
+        byte[] pixels = shot(enabled ? "engine-on" : "engine-off");
+        float y = plane.y - 14f - 0.47f * plane.hitSize - 9f * plane.elevation;
+        for (int side : new int[]{-1, 1}) {
+            float x = plane.x + 8f * side;
+            var p = Core.camera.project(x, y);
+            int px = (int)p.x, py = (int)p.y;
+            int outer = 0, core = 0;
+            for (int j = py - 16; j <= py + 16; j++) for (int i = px - 16; i <= px + 16; i++) {
+                int k = (j * width + i) * 4;
+                int red = (pixels[k] & 255) - (baseline[k] & 255);
+                int green = (pixels[k + 1] & 255) - (baseline[k + 1] & 255);
+                if (side * (green - red) > 65) outer++;
+                if (Math.min(red, green) > 45) core++;
+            }
+            System.out.printf("[ENGINE] enabled=%s side=%d colour=%d core=%d%n", enabled, side, outer, core);
+            check(enabled ? outer > 40 && core > 15 : outer == 0 && core == 0, "engine reflection " + side);
+        }
+    }
+
     private void probeBody(Unit u) {
         probe = u;
         outline = u.type.outlineColor;
@@ -618,6 +643,32 @@ public class LightingUiTest extends ClientLauncher {
                     Core.settings.put("animatedwater", false);
                     ship = unit(UnitTypes.risso, 57, 23, 18);
                     plane = unit(UnitTypes.zenith, 71, 23, 205);
+                }
+                case 60 -> {
+                    state.set(State.paused);
+                    heading = plane.rotation;
+                    plane.rotation = 90f;
+                    stockEngines = plane.type.engines;
+                    plane.type.engines = new arc.struct.Seq<>();
+                }
+                case 62 -> {
+                    baseline = ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
+                    for (int side : new int[]{-1, 1}) {
+                        var e = new UnitType.UnitEngine(8f * side, -14f, 3f, -90f);
+                        e.color = side == -1 ? Color.red : Color.green;
+                        plane.type.engines.add(e);
+                    }
+                }
+                case 63 -> {
+                    checkExhaust(true);
+                    Core.settings.put("detuned-string-reflections", false);
+                }
+                case 64 -> {
+                    checkExhaust(false);
+                    Core.settings.put("detuned-string-reflections", true);
+                    plane.type.engines = stockEngines;
+                    plane.rotation = heading;
+                    state.set(State.playing);
                 }
                 case 68 -> state.set(State.paused);
                 case 69 -> probeBody(plane);

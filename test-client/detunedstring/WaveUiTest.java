@@ -437,7 +437,7 @@ public class WaveUiTest extends ClientLauncher {
         }
     }
 
-    // Exercise UnitComp.destroy directly after kill so both aircraft touch
+    // Finish the native fall on the next update so both aircraft touch
     // down on the same tick. A coincident explosion must retain its own ID.
     private void destroy(Unit u, boolean crash) {
         int original = -1;
@@ -448,7 +448,10 @@ public class WaveUiTest extends ClientLauncher {
             original = Groups.effect.index(Groups.effect.size() - 1).id;
         }
         u.kill();
-        if (u.isAdded()) u.destroy();
+        if (u.isAdded()) {
+            u.elevation = 0f;
+            u.update();
+        }
         int flashes = 0;
         for (var e : Groups.effect) {
             if (e.effect == Fx.dynamicExplosion && e.x == u.x && e.y == u.y) {
@@ -457,6 +460,202 @@ public class WaveUiTest extends ClientLauncher {
             }
         }
         check(!u.isAdded() && flashes == 1, "death explosion filtering for " + u.type.name);
+    }
+
+    private arc.graphics.Texture testHull;
+
+    // Use a magenta substitute for fullIcon. Neither native wreck should
+    // draw it, while a hull with no stock art must show distinct pieces.
+    private void breakProbe(UnitType type, int dx, boolean missing) {
+        var icon = type.fullIcon;
+        var parts = type.wreckRegions;
+        boolean lights = type.drawCell;
+        try {
+            Unit u = spawn(type, dx);
+            u.rotation = 90f;
+            type.fullIcon = new arc.graphics.g2d.TextureRegion(testHull);
+            if (missing) {
+                type.wreckRegions = new arc.graphics.g2d.TextureRegion[0];
+                type.drawCell = false;
+            }
+            u.kill();
+            if (u.isAdded()) {
+                u.elevation = 0f;
+                u.update();
+            }
+            check(!u.isAdded(), "no impact from " + type);
+        } finally {
+            type.fullIcon = icon;
+            type.wreckRegions = parts;
+            type.drawCell = lights;
+        }
+    }
+
+    private void firstFrame() {
+        shot("break-probe");
+        for (int dx : new int[]{-5, 0, 5}) {
+            var p = Core.camera.project(cx + dx * tilesize, cy);
+            byte[] rgba = ScreenUtils.getFrameBufferPixels((int)p.x - 120, (int)p.y - 120, 240, 240, false);
+            int marked = 0, hull = 0, bands = 0;
+            boolean inside = false;
+            for (int k = 0; k < rgba.length; k += 4) {
+                int r = rgba[k] & 255, g = rgba[k + 1] & 255, b = rgba[k + 2] & 255;
+                boolean marker = r > 105 && g < 45 && b > 105;
+                if (marker) marked++;
+                if (r > 80 && r + 40 > b) hull++;
+                if (k / 4 % 240 == 120) {
+                    if (marker && !inside) bands++;
+                    inside = marker;
+                }
+            }
+            if (dx < 5) check(marked == 0 && hull > 250, "first frame needs stock fragments at " + dx);
+            else check(marked > 1000 && bands >= 3, "uncut replacement hull, bands=" + bands);
+        }
+        System.out.println("[PASS] First rendered frame uses aircraft and ship fragments, three pieces without stock art");
+    }
+
+    // Run the same scene against either JAR with -Ddetuned.crashCells=true.
+    private final Team[] crashTeams = {Team.crux, Team.green, Team.blue};
+    private final Unit[] aircraft = new Unit[crashTeams.length];
+
+    private void crashCells(int t) {
+        if (t < 0) return;
+        if (t == 0) {
+            for (UnitType type : new UnitType[]{UnitTypes.zenith, UnitTypes.risso}) {
+                int n = 0;
+                for (var r : type.wreckRegions) if (r != null && r.found()) n++;
+                check(n == 3, "missing stock fragments for " + type);
+            }
+            Core.settings.put("detach-camera", true);
+            Core.settings.put("backgroundpause", false);
+            Core.settings.put("screenshake", 0);
+            Core.settings.put("animatedwater", true);
+            Core.settings.put("effects", true);
+            Time.setDeltaProvider(() -> 1f);
+            map(false, false);
+            renderer.maxZoom = renderer.maxZoomInGame = 10f;
+            renderer.setScale(10f);
+            renderer.camerascale = renderer.getScale();
+        }
+        Core.camera.position.set(cx, cy);
+        if (!player.dead()) player.unit().set(150, 650);
+        if (t == 2) {
+            renderer.enableEffects = false;
+            var pixels = new arc.graphics.Pixmap(64, 72);
+            pixels.fill(arc.graphics.Color.magenta);
+            testHull = new arc.graphics.Texture(pixels);
+            pixels.dispose();
+            breakProbe(UnitTypes.zenith, -5, false);
+            breakProbe(UnitTypes.risso, 0, false);
+            breakProbe(UnitTypes.risso, 5, true);
+        }
+        if (t == 3) {
+            firstFrame();
+            renderer.enableEffects = true;
+            map(false, false);
+            testHull.dispose();
+            renderer.setScale(10f);
+            renderer.camerascale = renderer.getScale();
+        }
+        if (t == 14) shot("air-contact");
+        if (t == 186) shot("naval-contact");
+        if (t >= 185) {
+            // The centre ship sinks. Both flanking units must keep their own flash.
+            if (t == 185) {
+                destroy(spawn(UnitTypes.risso, 0), false);
+                overkill(spawn(UnitTypes.zenith, -5));
+                overkill(spawn(UnitTypes.risso, 5));
+            }
+            if (t == 191 || t == 237 || t == 290) shot("crash-ships-" + t);
+            if (t >= 290 && mods.locateMod("detuned-string") != null) {
+                // Inspect the stock aircraft, stock ship and the mod's actual
+                // uncut hull side by side. Suppress the flash for this shot.
+                if (t == 290) {
+                    map(false, false);
+                    renderer.setScale(9f);
+                    renderer.camerascale = renderer.getScale();
+                }
+                if (t == 310) {
+                    renderer.enableEffects = false;
+                    UnitType wake = content.unit("detuned-string-wake");
+                    check(wake != null, "missing mod ship");
+                    for (var r : wake.wreckRegions) check(!r.found(), "expected a ship without native wrecks");
+                    int x = -5;
+                    for (UnitType type : new UnitType[]{UnitTypes.zenith, UnitTypes.risso, wake}) {
+                        Unit u = spawn(type, x);
+                        u.rotation = 60f;
+                        u.kill();
+                        if (u.isAdded()) {
+                            u.elevation = 0f;
+                            u.update();
+                        }
+                        x += 5;
+                    }
+                }
+                if (t == 311 || t == 332 || t == 404) shot("wreck-" + (t - 310));
+                if (t == 311) renderer.enableEffects = true;
+                if (t == 404) System.exit(0);
+                return;
+            }
+            if (t == 290) install();
+            if (t > 290) {
+                sinking(t - 291);
+                if (t == 515) System.exit(0);
+            }
+            return;
+        }
+        if (t != 4 && t != 12 && t != 42 && t != 90 && t != 184) return;
+        if (t == 12) shot("engines");
+        if (t > 12) shot("crash-cells-" + t);
+        for (int i = 0; i < crashTeams.length; i++) {
+            float x = cx + (i - 1) * 40f;
+            if (t == 4) {
+                Unit u = aircraft[i] = UnitTypes.zenith.spawn(crashTeams[i], x, cy + 9f);
+                u.rotation = 75f + i * 15f;
+                if (u.isCommandable()) u.command().setStance(UnitStance.holdFire);
+                continue;
+            }
+            if (t == 12) {
+                Unit u = aircraft[i];
+                u.set(x, cy);
+                u.rotation = 30f + i * 60f;
+                u.vel.set(0f, 0.2f);
+                u.kill();
+                check(u.isAdded() && u.dead, "missing native fall");
+                u.elevation = u.type.fallSpeed * 2f;
+                continue;
+            }
+            check(!aircraft[i].isAdded(), "aircraft still active");
+            // The lamp now travels with its individual fragment. Stay within
+            // this aircraft's lane while covering the whole debris field.
+            Vec2 p = Core.camera.project(x, cy + 2.8f);
+            byte[] rgba = ScreenUtils.getFrameBufferPixels((int)p.x - 160, (int)p.y - 160, 320, 320, false);
+            var c = crashTeams[i].color;
+            int count = 0;
+            for (int j = 0; j < rgba.length; j += 4) {
+                if (Math.abs((rgba[j] & 255) - c.r * 255) < 45 &&
+                    Math.abs((rgba[j+1] & 255) - c.g * 255) < 45 &&
+                    Math.abs((rgba[j+2] & 255) - c.b * 255) < 45) count++;
+            }
+            System.out.printf("[CELL] t=%d team=%s color=%s pixels=%d%n", t, crashTeams[i], c, count);
+            if (t == 42) check(count > 80, "missing crash lamp for " + crashTeams[i]);
+            if (t == 184) check(count == 0, "lingering lamp for " + crashTeams[i]);
+        }
+        if (t == 184) {
+            System.out.println("[PASS] Three teams retained their aircraft cell colours and sank without a residual lamp");
+        }
+    }
+
+    private void overkill(Unit u) {
+        u.rawDamage(u.health + u.maxHealth * u.type.wreckHealthMultiplier + 1f);
+        if (u.isAdded()) u.update();
+        check(!u.isAdded(), "overkill did not destroy " + u.type);
+        int flashes = 0;
+        for (var e : Groups.effect) {
+            if (e.effect == u.type.deathExplosionEffect && e.x == u.x && e.y == u.y) flashes++;
+        }
+        check(flashes == 1, "lost or duplicated overkill explosion " + u.type);
+        System.out.println("[PASS] Native overkill flash for " + u.type);
     }
 
     private void sinking(int t) {
@@ -864,6 +1063,10 @@ public class WaveUiTest extends ClientLauncher {
             if (!clientLoaded) return;
             frame++;
             if (frame >= 8 && frame < 22 && Core.scene.hasDialog()) Core.scene.getDialog().hide(null);
+            if (Boolean.getBoolean("detuned.crashCells")) {
+                crashCells(frame - 24);
+                return;
+            }
             if (frame == 8) {
                 install();
                 map(true, false);

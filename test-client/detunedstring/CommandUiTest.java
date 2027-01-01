@@ -403,11 +403,76 @@ public class CommandUiTest extends ClientLauncher {
         ScreenUtils.saveScreenshot(dir.child("operator-full.png"));
     }
 
+    // The testMcvAlerts task uses the regular HUD and a fixed game-time step.
+    private void mcvAlerts() {
+        if (frame == 8) {
+            start();
+            Core.settings.put("fpscap", 60);
+            Core.settings.put("screenshake", 0);
+        }
+        if (frame >= 8 && frame <= 20 && Core.scene.hasDialog()) Core.scene.getDialog().hide(null);
+        if (frame < 24) return;
+        Label alert = ui.hudGroup.find("detuned-string-mcv-alert");
+        require(alert != null && alert.isDescendantOf(ui.hudGroup.<Element>find("coreinfo")), "missing core HUD row");
+        var row = (arc.scene.ui.layout.Collapser)alert.parent.parent;
+        switch (frame) {
+            case 24 -> {
+                var type = content.unit("detuned-string-aleph");
+                Unit enemy = type.spawn(Team.crux, 500, 400);
+                enemy.rawDamage(20f);
+                enemy.kill();
+                mcv = type.spawn(player.team(), 260, 260);
+                mcv.shield = 100f;
+                mcv.rawDamage(10f);
+                mcv.shield = 0f;
+            }
+            case 34 -> {
+                require(row.isCollapsed(), "enemy destruction or shield-only hit triggered an alert");
+                mcv.rawDamage(30f);
+                Events.fire(EventType.Trigger.teamCoreDamage);
+            }
+            case 62 -> {
+                require(!row.isCollapsed() && alert.getText().toString().equals(Core.bundle.get("ui.detuned-string-mcv-attack")),
+                    "missing attack warning");
+                ScreenUtils.saveScreenshot(dir.child("mcv-attack.png"));
+                mcv.set(224f, 264f);
+                click(alert);
+                require(Core.camera.position.within(mcv, 0.1f), "alert did not follow the vehicle");
+                world.tile(24, 40).setAir();
+                world.tile(40, 40).setAir();
+            }
+            case 85 -> {
+                require(player.team().cores().isEmpty() && !row.isCollapsed(), "last mobile core lost its warning");
+                arc.struct.ObjectIntMap<mindustry.type.Item> cargo = Reflect.get(mcv, "carriedItems");
+                cargo.put(Items.copper, 37);
+                mcv.rawDamage(mcv.health + 10f);
+                require(!mcv.isAdded() && cargo.isEmpty(), "vehicle or its cargo survived");
+            }
+            case 112 -> {
+                require(!row.isCollapsed() && alert.getText().toString().contains("37"), "destroyed cargo not reported");
+                ScreenUtils.saveScreenshot(dir.child("mcv-destroyed.png"));
+                Core.camera.position.set(320f, 320f);
+                click(alert);
+                require(Core.camera.position.within(224f, 264f, 0.1f), "lost destruction location");
+            }
+            case 351 -> {
+                require(row.isCollapsed(), "HUD warning did not expire");
+                System.out.println("[PASS] Friendly MCV attack, last core, tracking, destruction, cargo and expiry");
+                System.exit(0);
+            }
+        }
+    }
+
     @Override
     public void update() {
         try {
             super.update();
             if (!clientLoaded) return;
+            if (Boolean.getBoolean("detuned.mcvAlerts")) {
+                frame++;
+                mcvAlerts();
+                return;
+            }
             // Arc's visual press lasts a fixed wall-clock interval, even with vSync disabled.
             // Capture the restored automatic state after the momentary press has faded.
             if (frame == 38 && button("auto-focus").isPressed()) {

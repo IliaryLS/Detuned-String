@@ -14,6 +14,10 @@ void main(){
     v_edge = u_pass == 0 ? vec4(0.25 * floor(a_color.rg * 255.0 + 0.5) - 2.0, floor(a_color.b * 255.0 + 0.5), a_color.a * 2.04) : a_color;
     v_surge = (a_mix_color.a * 255.0 - 126.0) / 126.0;
     v_region = vec4(a_texCoord0, u_pass == 0 ? a_mix_color.rg / 16.0 : (a_mix_color.rg * 255.0 - 127.0) / 127.0);
+    if(u_pass == 4){
+        float diameter = dot(floor(a_mix_color.rg * 255.0 + 0.5), vec2(1.0, 1.0 / 256.0));
+        v_region.z = 1.0 / diameter;
+    }
     v_point = vec4(a_position.xy, floor(a_mix_color.b * 255.0 + 0.5), a_color.a * (255.0 / 254.0));
     gl_Position = u_projTrans * a_position;
 }

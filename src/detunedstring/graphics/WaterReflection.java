@@ -41,13 +41,13 @@ final class WaterReflection extends Shader {
     }
 
     private static final Blending unshadow = new Blending(Gl.dstColor, Gl.oneMinusSrcAlpha, Gl.zero, Gl.one);
-    private static final int bank = 0, lift = 1, silhouette = 2, mirror = 3;
+    private static final int bank = 0, lift = 1, silhouette = 2, mirror = 3, exhaust = 4;
     private boolean water, ice;
     private final Seq<Unit> images = new Seq<>();
     private final Seq<ShadowLayer> layers = new Seq<>();
     private final Seq<WaterRipple> waves = new Seq<>();
     private final FloatSeq gains = new FloatSeq();
-    private final TextureRegion stencil;
+    private final TextureRegion stencil, circle;
     private TextureRegion sprite, cellSprite;
     private final Color cellTint = new Color();
     private Color iceOutline = Pal.darkerMetal;
@@ -67,6 +67,7 @@ final class WaterReflection extends Shader {
         this.surface = surface;
         // Generated floor edges use the same alpha stencil regardless of their colour.
         stencil = Core.atlas.find("edge-stencil", "stone-edge");
+        circle = Core.atlas.find("circle");
     }
 
     void clear() {
@@ -181,6 +182,12 @@ final class WaterReflection extends Shader {
         try {
             Draw.blend(restoreShadow ? unshadow : Blending.normal);
             if (water || restoreShadow) {
+                if (!restoreShadow && circle.found()) {
+                    pass = exhaust;
+                    sprite = circle;
+                    for (Unit u : units) if (!u.type.engines.isEmpty()) project(u);
+                    Draw.flush();
+                }
                 pass = restoreShadow ? lift : silhouette;
                 for (Unit u : units) project(u);
                 Draw.flush();
@@ -214,8 +221,11 @@ final class WaterReflection extends Shader {
         float drop = ((type.naval ? 0.32f : 0.47f) * u.hitSize + 9f * u.elevation) * (1f - u.drownTime);
         float x = undo ? u.x + UnitType.shadowTX * elevation : u.x;
         float y = undo ? u.y + UnitType.shadowTY * elevation : u.y - drop;
-        // Undo the assembled shadow with its original mask. From underneath
-        // use the hull and aircraft cell only. Never sample weapon regions.
+        if (pass == exhaust) {
+            engines(u, x, y, alpha);
+            return;
+        }
+        // Undo the assembled shadow with its original mask. Never sample weapon regions.
         TextureRegion r = undo ? type.shadowRegion : type.region;
         if (r == null || !r.found()) return;
         float w = r.width * r.scl(), h = r.height * r.scl();
@@ -277,6 +287,48 @@ final class WaterReflection extends Shader {
                     quad[q + 4] = 0.5f + (dx * s - dy * c) / h;
                 }
                 Draw.vert(r.texture, quad, 0, quad.length);
+            }
+        }
+    }
+
+    // UnitEngine.draw uses Fill.circle twice per nozzle. The centre engine,
+    // when present, is already included in type.engines by UnitType.init().
+    private void engines(Unit u, float x, float y, float alpha) {
+        UnitType type = u.type;
+        float scale = type.useEngineElevation ? u.elevation : 1f;
+        if (scale <= 0.0001f) return;
+        float angle = u.rotation - 90f, c = Mathf.cosDeg(angle), s = Mathf.sinDeg(angle);
+        Color outer = type.engineColor == null ? u.team.color : type.engineColor;
+        for (var e : type.engines) {
+            float radius = (e.radius + Mathf.absin(Time.time, 2f, e.radius / 4f)) * scale;
+            float px = x + c * e.x - s * e.y, py = y + s * e.x + c * e.y;
+            flame(px, py, radius, e.color == null ? outer : e.color, alpha);
+            flame(px - Mathf.cosDeg(angle + e.rotation) * radius / 4f,
+                py - Mathf.sinDeg(angle + e.rotation) * radius / 4f,
+                radius / 2f, type.engineColorInner, alpha);
+        }
+    }
+
+    private void flame(float x, float y, float radius, Color color, float alpha) {
+        if (radius < 0.02f || color == null || color.a <= 0f) return;
+        float extent = radius + (field.active() || !waves.isEmpty() ? 5f : 0.5f);
+        int left = World.toTile(x - extent), right = World.toTile(x + extent);
+        int bottom = World.toTile(y - extent), top = World.toTile(y + extent);
+        // Pass the diameter in 8.8 fixed point through the unused rotation
+        // channels. All sizes and colours share a single circle texture batch.
+        int diameter = Math.min(65535, Math.round(radius * 512f));
+        float tint = Color.toFloatBits(color.r, color.g, color.b, color.a * 0.66f * alpha);
+        for (int j = bottom; j <= top; j++) for (int i = left; i <= right; i++) {
+            if (!surface.water(i, j)) continue;
+            int n = density(i, j), shore = shore(i, j, false);
+            for (int cell = 0; cell < n * n; cell++) {
+                grid(i, j, n, cell, diameter >> 8, diameter & 255, shore);
+                for (int q = 0; q < quad.length; q += 6) {
+                    quad[q + 2] = tint;
+                    quad[q + 3] = quad[q] - x;
+                    quad[q + 4] = quad[q + 1] - y;
+                }
+                Draw.vert(circle.texture, quad, 0, quad.length);
             }
         }
     }

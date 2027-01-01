@@ -117,7 +117,7 @@ def lightingJar = tasks.register('lightingJar', Jar) {
         include 'detuned-string-reflection.vert', 'detuned-string-reflection.frag',
             'detuned-string-sun.vert', 'detuned-string-sun.frag', 'detuned-string-turret.vert',
             'detuned-string-water.vert', 'detuned-string-water.frag',
-            'detuned-string-field.glsl', 'detuned-string-step.frag'
+            'detuned-string-field.glsl', 'detuned-string-step.frag', 'detuned-string-wreck.frag'
     }
     from('assets/bundles') {
         into 'bundles'
@@ -142,7 +142,9 @@ tasks.register('verifyLighting') {
             def files = jar.entries().findAll { !it.directory }.collect { it.name }
             assert files.containsAll(['mod.hjson', 'detunedstring/lighting/LightingMod.class',
                 'detunedstring/lighting/graphics/WaterRenderer.class', 'detunedstring/lighting/graphics/SurfaceEffects.class'])
-            assert files.count { it.startsWith(lightingShaders + '/') } == 9
+            assert files.count { it.startsWith(lightingShaders + '/') } == 10
+            assert files.contains(lightingShaders + '/detuned-string-turret.vert')
+            assert files.contains(lightingShaders + '/detuned-string-wreck.frag')
             assert files.every { it in ['mod.hjson', 'META-INF/MANIFEST.MF'] ||
                 it.startsWith('detunedstring/lighting/') || it.startsWith('bundles/') || it.startsWith(lightingShaders + '/') }
             ['bundles/bundle.properties', 'bundles/bundle_zh_CN.properties'].each { path ->
@@ -284,6 +286,7 @@ tasks.register('testWater', JavaExec) {
     description = 'Exercises ship and aircraft impacts, diving, sonar, stealth, snapshots and saves'
     classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
     mainClass = 'detunedstring.WaterBehaviorTest'
+    systemProperty 'detuned.wrecksOnly', project.hasProperty('wrecksOnly')
     args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
     args file(project.findProperty('waterLegacySave') ?: 'test/fixtures/water-before-4.msav').absolutePath
 }
@@ -361,6 +364,14 @@ if (project.hasProperty('mindustryClientJar')) {
         }
     }
     def fullJar = tasks.named('jar')
+    registerUi('testMcvAlerts', 'mcv-alerts', 'detunedstring.CommandUiTest',
+        'Checks mobile core alerts and camera tracking', [fullJar]).configure {
+        systemProperty 'detuned.mcvAlerts', 'true'
+    }
+    registerUi('testWreckUi', 'wreck-ui', 'detunedstring.WaveUiTest',
+        'Checks team lamps, stock fragments and overkill explosions', [lightingJar]).configure {
+        systemProperty 'detuned.crashCells', 'true'
+    }
     def waterUi = registerUi('testWaterUi', 'water-ui', 'detunedstring.WaterUiTest',
         'Renders a coastal test map and exercises lighting, dives, wrecks and fleet rendering', [fullJar])
     registerUi('testWaveUi', 'wave-ui', 'detunedstring.WaveUiTest',

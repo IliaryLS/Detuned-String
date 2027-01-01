@@ -91,6 +91,7 @@ public final class McvSystem {
 
     public static void removed(DetunedMcvUnit vehicle) {
         vehicles.remove(vehicle, true);
+        McvAlert.removed(vehicle);
         clearDeployPreview(vehicle);
     }
 
@@ -100,6 +101,7 @@ public final class McvSystem {
 
         SaveVersion.addCustomChunk(DetunedStringMod.name("mcv-reserves"), new ReserveChunk());
         McvRespawn.registerEvents();
+        Events.on(EventType.ClientLoadEvent.class, e -> McvAlert.install());
         Events.on(EventType.ContentInitEvent.class, e -> resolveUnits());
         Events.on(EventType.ResetEvent.class, e -> clearAll());
         Events.on(EventType.WorldLoadEvent.class, e -> {

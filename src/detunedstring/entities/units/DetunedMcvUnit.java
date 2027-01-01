@@ -1,19 +1,18 @@
 package detunedstring.entities.units;
 
-import arc.Core;
 import arc.struct.IntSet;
 import arc.struct.ObjectIntMap;
 import arc.util.Time;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
 import detunedstring.type.DetunedMcvUnitType;
+import detunedstring.world.mcv.McvAlert;
 import detunedstring.world.mcv.McvSystem;
 import mindustry.Vars;
 import mindustry.content.Fx;
 import mindustry.entities.Effect;
 import mindustry.game.Team;
 import mindustry.gen.Building;
-import mindustry.gen.Call;
 import mindustry.gen.EntityMapping;
 import mindustry.gen.TankUnit;
 import mindustry.type.Item;
@@ -30,6 +29,7 @@ public class DetunedMcvUnit extends TankUnit {
 
     public final ObjectIntMap<Item> carriedItems = new ObjectIntMap<>();
     public transient boolean deploying = false;
+    private transient float alertCooldown;
     private transient boolean unitCapApplied = false;
     private transient Team unitCapTeam = null;
     private transient final IntSet crushedThisTick = new IntSet();
@@ -131,6 +131,7 @@ public class DetunedMcvUnit extends TankUnit {
 
     @Override
     public void update() {
+        if (alertCooldown > 0f) alertCooldown -= Time.delta;
         if (vel.len2() > 0.0025f) {
             updateCrushSize();
         }
@@ -138,6 +139,17 @@ public class DetunedMcvUnit extends TankUnit {
         if (added && Vars.net != null && Vars.net.client()) McvSystem.updateClientPreview(this);
         if (added && unitCapTeam != team) {
             syncUnitCap(true);
+        }
+    }
+
+    @Override
+    public void rawDamage(float amount) {
+        float before = health;
+        super.rawDamage(amount);
+        // The lethal hit already sent a destruction notice. Coalesce rapid fire.
+        if (added && !dead && !deploying && health < before && alertCooldown <= 0f) {
+            McvAlert.hit(this);
+            alertCooldown = 15f;
         }
     }
 
@@ -158,18 +170,7 @@ public class DetunedMcvUnit extends TankUnit {
                 Effect.shake(14f, 24f, x, y);
             }
 
-            String unitName = type != null ? type.localizedName : "MCV";
-            String msg = (loseCargo && lost > 0)
-                ? Core.bundle.format("ui.detuned-string-mcv-destroyed-items", unitName, lost)
-                : Core.bundle.format("ui.detuned-string-mcv-destroyed", unitName);
-
-            if (!Vars.headless && Vars.ui != null && Vars.ui.hudfrag != null
-                && Vars.player != null && Vars.player.team() == team) {
-                Vars.ui.hudfrag.showToast(msg);
-            }
-            if (Vars.net != null && Vars.net.server()) {
-                Call.infoToast(msg, 4.5f);
-            }
+            McvAlert.destroyed(this, loseCargo ? lost : 0);
         }
         super.destroy();
     }

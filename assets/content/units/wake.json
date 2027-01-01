@@ -311,7 +311,6 @@
   ],
   "type": "naval",
   "createScorch": false,
-  "createWreck": false,
   "deathExplosionEffect": {
     "type": "MultiEffect",
     "effects": [

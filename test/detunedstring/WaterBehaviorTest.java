@@ -59,6 +59,10 @@ public final class WaterBehaviorTest {
                 throw new AssertionError(exception);
             }
         });
+        if (Boolean.getBoolean("detuned.wrecksOnly")) {
+            deaths();
+            return;
+        }
         dive = content.unitStances().find(s -> s.name.equals(prefix + "dive"));
         check(dive != null && type("cyanonorm").stances.contains(dive), "dive stance registration");
         if (args.length > 1) oldSave(new Fi(args[1]));
@@ -172,7 +176,40 @@ public final class WaterBehaviorTest {
             check(!plane.isAdded() && destroyed == before + 1 && splashes == water + (end == Blocks.stone ? 0 : 1),
                 "wrong aircraft landing tile " + end);
         }
-        System.out.println("[PASS] 28 hull deaths, four actual landing tiles, no cap leak, carrier blast retained");
+        // Kill via native damage so UnitDestroyEvent observes the real negative
+        // health. Equality is the first hit which destroys the wreck.
+        for (UnitType type : new UnitType[]{UnitTypes.zenith, UnitTypes.risso, type("wake")}) {
+            for (int extra : new int[]{-1, 0, 1}) {
+                int before = destroyed, water = splashes;
+                Unit u = type.spawn(own, 256, 256);
+                u.rawDamage(u.health + u.maxHealth * type.wreckHealthMultiplier + extra);
+                if (u.isAdded()) {
+                    check(type.flying && u.dead, "unexpected survivors " + type);
+                    // Also exercise overkill on the tick a falling wreck touches down.
+                    if (extra <= 0) u.elevation = 0.0001f;
+                    u.update();
+                }
+                check(!u.isAdded() && destroyed == before + 1 && splashes == water + (extra < 0 ? 1 : 0),
+                    "wreck damage boundary " + type + "/" + extra);
+            }
+            boolean original = type.createWreck;
+            try {
+                type.createWreck = false;
+                int water = splashes;
+                Unit u = type.spawn(own, 256, 256);
+                u.kill();
+                check(!u.isAdded() && splashes == water, "disabled wreck " + type);
+            } finally {
+                type.createWreck = original;
+            }
+        }
+        int water = splashes;
+        Unit airburst = UnitTypes.zenith.spawn(own, 256, 256);
+        airburst.kill();
+        check(airburst.isAdded() && airburst.isFlying(), "missing falling aircraft");
+        airburst.destroy();
+        check(!airburst.isAdded() && splashes == water, "midair destruction triggered a splash");
+        System.out.println("[PASS] 28 hull deaths, four landing tiles, airburst, wreck thresholds and disabled wrecks");
     }
 
     private static Unit construct() {

@@ -191,12 +191,24 @@ void main(){
     float rough = smoothstep(0.055, 1.10, length(tilt) + 7.0 * field.w * wet);
     float broken = smoothstep(0.012, 0.114, field.w * wet);
     float visibility = 1.0 + rough * (1.65 * fresnel - 0.34) - 0.22 * broken;
-    if(u_pass == 2){
+    if(u_pass == 2 || u_pass == 4){
         vec2 drift = vec2(0.20 * swell + 0.06 * wave * u_motion, 0.0) * wet
             + vec2(1.34, 1.76) * tilt;
+        vec2 streak = vec2(0.48 * tilt.x, 0.76 + 0.86 * abs(tilt.y)) * rough;
+        if(u_pass == 4){
+            // Both layers of the engine use the same displaced surface as the hull.
+            vec2 p = .5 + (v_region.xy + drift) * v_region.z;
+            float flame = iconAlpha(p);
+            if(rough > 0.){
+                vec2 d = streak * v_region.z;
+                flame = .40 * flame + .20 * (iconAlpha(p - .5*d) + iconAlpha(p + .5*d))
+                    + .10 * (iconAlpha(p - d) + iconAlpha(p + d));
+            }
+            gl_FragColor = vec4(v_edge.rgb, flame * v_point.w * wet * visibility * reflectionStrength);
+            return;
+        }
         vec2 uv = v_region.xy + localShift(drift);
         float mask = softMask(uv, 0.42 + 0.23 * rough, 0.60 + 0.18 * rough);
-        vec2 streak = vec2(0.48 * tilt.x, 0.76 + 0.86 * abs(tilt.y)) * rough;
         gl_FragColor = underside(uv, mask, v_point.w * wet * visibility, streak);
         return;
     }
