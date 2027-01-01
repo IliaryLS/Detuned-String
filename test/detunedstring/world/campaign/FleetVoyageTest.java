@@ -55,6 +55,8 @@ public final class FleetVoyageTest {
         cancel();
         System.out.println("[PASS] Actual .msav handoff and repeated sector loads");
         SeaEncounterTest.run();
+        FleetRetreatTest.run();
+        SeaRaidTest.run();
     }
 
     private static void edges() {

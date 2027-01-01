@@ -6,12 +6,14 @@ import detunedstring.world.campaign.FleetPlans.Fleet;
 import detunedstring.world.campaign.FleetPlans.Ship;
 import mindustry.game.EventType;
 import mindustry.game.Team;
+import mindustry.gen.Groups;
 import mindustry.gen.Unit;
 import mindustry.io.SaveVersion;
 import mindustry.type.Sector;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -26,7 +28,8 @@ public final class FleetVoyages {
     final Team team;
     final List<Voyage> orders = new ArrayList<>();
     final Set<UUID> receipts = new HashSet<>();
-    final SeaEncounter encounter = new SeaEncounter();
+    final Set<UUID> declined = new HashSet<>();
+    final SeaEncounter encounter;
     private final List<Voyage> incoming = new ArrayList<>();
     private final Set<Sector> unavailable = new HashSet<>();
     private boolean scanned;
@@ -35,6 +38,7 @@ public final class FleetVoyages {
     FleetVoyages(Sector at, Team team) {
         this.team = team;
         plans = new FleetPlans(at, team);
+        encounter = plans.encounter;
     }
 
     public static void registerEvents() {
@@ -42,6 +46,8 @@ public final class FleetVoyages {
         Events.on(EventType.ResetEvent.class, e -> local = null);
         Events.on(EventType.WorldLoadEvent.class, e -> local = null);
         Events.on(EventType.SaveWriteEvent.class, e -> FleetSave.index());
+        Events.on(EventType.SaveWriteEvent.class, e -> SeaRaids.index());
+        Events.on(EventType.TurnEvent.class, e -> SeaRaids.turn());
         Events.run(EventType.Trigger.update, FleetSea::rules);
         Events.run(EventType.Trigger.afterGameUpdate, () -> {
             if (FleetPlans.currentBase() != null) current().update();
@@ -66,12 +72,17 @@ public final class FleetVoyages {
                 var remote = FleetSave.readOther(other, outbound);
                 if (remote == null || remote.team != team) continue;
                 orders.removeIf(v -> {
-                    if (v.stop() != other || !remote.receipts.contains(v.id)) return false;
+                    if (v.stop() != other) return false;
+                    if (!remote.receipts.contains(v.id)) {
+                        if (!v.returning && remote.declined.contains(v.id)) v.sail(true);
+                        return false;
+                    }
                     release(v);
                     return true;
                 });
                 for (Voyage v : remote.orders) {
-                    if (v.stop() == plans.origin && !v.assembling() && !v.returning && !receipts.contains(v.id)) incoming.add(v);
+                    if (v.stop() == plans.origin && !v.assembling() && !v.returning
+                        && !receipts.contains(v.id) && !declined.contains(v.id)) incoming.add(v);
                 }
             } catch (IOException | RuntimeException error) {
                 // Without the remote receipt it is unsafe to release a second copy at home.
@@ -100,6 +111,7 @@ public final class FleetVoyages {
         var chart = plans.chart();
         var path = chart.route(fleet.destination());
         if (path.size() < 2 || unavailable.contains(chart.firstStop(path))) return null;
+        if (fighting() && (path.size() != 2 || path.get(1) != encounter.via(fleet.members()))) return null;
         var exit = SeaExit.find(plans.origin, path.get(1));
         if (exit == null) return null;
         var order = new Voyage(UUID.randomUUID(), fleet.number(), fleet.destination(),
@@ -114,9 +126,19 @@ public final class FleetVoyages {
 
     public boolean departEarly(Voyage v) {
         if (!plans.active() || !orders.contains(v) || !v.assembling() || v.crossed.isEmpty()) return false;
-        release(v);
+        standDown(v);
         v.sail(false);
         return true;
+    }
+
+    private void standDown(Voyage v) {
+        // Keep ships that have not left the battle available in the fleet picker.
+        if (fighting()) {
+            var left = v.waiting.stream().filter(plans::live).toList();
+            if (!left.isEmpty()) plans.restore(v.crossed.isEmpty() ? v.number : plans.nextNumber,
+                left, null, encounter.via(left));
+        }
+        release(v);
     }
 
     private void release(Voyage v) {
@@ -128,12 +150,14 @@ public final class FleetVoyages {
     }
 
     public boolean canRecall(Voyage v) {
+        // A retreat across the edge is final, even while the slower ships are still gathering.
+        if (FleetSea.active() && !FleetSea.cleared(plans.origin) && !v.crossed.isEmpty()) return false;
         return orders.contains(v) && !v.returning && (v.assembling() || !unavailable.contains(v.stop()));
     }
 
     public void recall(Voyage v) {
         if (!plans.active() || !canRecall(v)) return;
-        release(v);
+        standDown(v);
         if (v.crossed.isEmpty()) orders.remove(v);
         else if (v.assembling()) {
             v.returning = true;
@@ -143,7 +167,8 @@ public final class FleetVoyages {
     }
 
     public boolean canEnter(Sector sector) {
-        return !unavailable.contains(sector) && !sector.hasBase() && sector.preset == null
+        return !unavailable.contains(sector) && !sector.hasBase()
+            && sector.preset == null && (sector.save == null || FleetSea.saved(sector))
             && orders.stream().anyMatch(v -> v.stop() == sector && !v.assembling() && !v.returning && v.remaining() == 0);
     }
 
@@ -176,6 +201,7 @@ public final class FleetVoyages {
         }
         if (checkLanding) receive();
         if (FleetSea.active()) encounter.update();
+        SeaRaids.update();
     }
 
     // Opening a sector can restore arrivals, but is not a tick of combat.
@@ -186,6 +212,8 @@ public final class FleetVoyages {
             receipts.add(v.id);
             return true;
         });
+        // FleetSea.enter saves immediately after this handoff, before the first tick.
+        SeaRaids.arrive(plans);
     }
 
     private boolean land(Voyage v, Sector via) {
@@ -203,7 +231,51 @@ public final class FleetVoyages {
         boolean taken = plans.fleets().stream().anyMatch(f -> f.number() == v.number)
             || orders.stream().anyMatch(o -> o != v && o.number == v.number);
         plans.restore(taken ? plans.nextNumber : v.number, members, null, via);
-        if (FleetSea.active()) encounter.landed(members, SeaExit.side(plans.origin, via));
+        if (FleetSea.active()) encounter.landed(members, via);
+        return true;
+    }
+
+    public boolean fighting() {
+        return encounter.phase == SeaEncounter.Phase.fighting && plans.active() && FleetSea.active() && local == this;
+    }
+
+    public Sector retreatVia(Collection<Ship> members) {
+        return fighting() ? encounter.via(members) : null;
+    }
+
+    public Voyage retreat(Fleet source, List<Ship> ships) {
+        Sector via = retreatVia(ships);
+        if (via == null || unavailable.contains(via) || SeaExit.find(plans.origin, via) == null) return null;
+        return dispatch(plans.plan(source, ships, via));
+    }
+
+    public int inBattle() {
+        return Groups.unit.count(u -> u.team == team && FleetPlans.oceanGoing(u.type) && u.isValid() && u.health > 0);
+    }
+
+    public int evacuated() {
+        return orders.stream().mapToInt(v -> v.crossed.size()).sum();
+    }
+
+    /** Only the active sea is mutated. Keep its receipts and outgoing UUIDs until
+     * each neighbour accepts the detached hulls in its own normal sector save. */
+    public boolean abandon() {
+        if (!fighting()) return false;
+        if (!headless && (plans.origin.save == null || control.saves.getCurrent() != plans.origin.save
+            || control.saves.isSaving())) return false;
+        for (Voyage v : orders) {
+            release(v);
+            if (!v.crossed.isEmpty() && (v.assembling() || v.returning)) v.sail(false);
+        }
+        orders.removeIf(v -> v.crossed.isEmpty());
+        // Unlanded reinforcements still belong to their source. Reject these offers
+        // by ID so revisiting the empty sea cannot start the same battle again.
+        for (Voyage v : incoming) declined.add(v.id);
+        incoming.clear();
+        if (!player.dead()) player.clearUnit();
+        for (Unit unit : Groups.unit.copy()) if (unit.team == team) unit.remove();
+        plans.refresh();
+        encounter.abandon();
         return true;
     }
 }

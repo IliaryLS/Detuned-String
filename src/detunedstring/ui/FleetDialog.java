@@ -8,14 +8,17 @@ import arc.scene.ui.TextButton;
 import arc.scene.ui.layout.Cell;
 import arc.scene.ui.layout.Table;
 import arc.util.Align;
+import arc.util.Reflect;
 import arc.util.Scaling;
 import arc.util.Strings;
+import detunedstring.content.DetunedPlanets;
 import detunedstring.world.campaign.FleetPlans;
 import detunedstring.world.campaign.FleetPlans.Fleet;
 import detunedstring.world.campaign.FleetPlans.Ship;
 import detunedstring.world.campaign.FleetSea;
 import detunedstring.world.campaign.FleetVoyages;
 import detunedstring.world.campaign.SeaExit;
+import detunedstring.world.campaign.SeaRaids;
 import detunedstring.world.campaign.Voyage;
 import mindustry.game.EventType;
 import mindustry.gen.Icon;
@@ -27,6 +30,7 @@ import mindustry.type.Sector;
 import mindustry.ui.Bar;
 import mindustry.ui.Styles;
 import mindustry.ui.dialogs.BaseDialog;
+import mindustry.ui.dialogs.CampaignRulesDialog;
 import mindustry.ui.dialogs.PlanetDialog;
 
 import java.util.LinkedHashSet;
@@ -50,6 +54,11 @@ public final class FleetDialog extends BaseDialog {
 
     public static void install() {
         Events.run(EventType.Trigger.drawOver, FleetDialog::drawExits);
+        ui.paused.shown(FleetDialog::replaceAbandon);
+        ui.campaignRules.shown(FleetDialog::addRaidRule);
+        Events.on(EventType.ResizeEvent.class, e -> {
+            if (ui.campaignRules.isShown()) addRaidRule();
+        });
         // PlanetDialog rebuilds the full-screen stack every time it opens.
         PlanetDialog dialog = ui.planet;
         dialog.shown(() -> {
@@ -67,6 +76,55 @@ public final class FleetDialog extends BaseDialog {
                     && dialog.state.planet == state.getPlanet() && FleetPlans.currentBase() != null).row();
             menu.add().height(64f);
         });
+    }
+
+    private static void addRaidRule() {
+        // CampaignRulesDialog rebuilds its scrollable table on show and resize,
+        // including when opened directly from the defeat dialog.
+        var dialog = ui.campaignRules;
+        if (Reflect.get(CampaignRulesDialog.class, dialog, "planet") != DetunedPlanets.chorda) return;
+        Table rows = Reflect.get(CampaignRulesDialog.class, dialog, "current");
+        if (rows.find("detuned-string-sea-raids") != null) return;
+        rows.check("@" + key + "raids", SeaRaids::setEnabled).name("detuned-string-sea-raids")
+            .checked(SeaRaids.enabled()).tooltip("@" + key + "raids.info").get().left();
+        rows.row();
+    }
+
+    // PausedDialog rebuilds this cell on every open. Native abandonment kills
+    // cores, which cannot resolve a coreless encounter or protect its voyages.
+    private static void replaceAbandon() {
+        if (!FleetSea.active()) return;
+        var data = FleetVoyages.current();
+        if (data == null) return;
+        for (Cell<?> cell : ui.paused.cont.getCells()) {
+            if (!(cell.get() instanceof TextButton original)
+                || !Core.bundle.get("abandon").contentEquals(original.getText())) continue;
+            var button = new TextButton(text("abandon"), original.getStyle());
+            button.name = "fleet-pause-abandon";
+            button.setDisabled(!data.fighting());
+            button.clicked(() -> confirmAbandon(data, ui.paused));
+            cell.setElement(button);
+            break;
+        }
+    }
+
+    private static void confirmAbandon(FleetVoyages data, BaseDialog owner) {
+        if (!data.fighting()) return;
+        var confirm = new BaseDialog(text("abandon"));
+        confirm.cont.add(text("losses", data.plans.origin.id, data.inBattle(), data.evacuated()))
+            .width(420f).wrap().pad(16f).row();
+        confirm.addCloseListener();
+        confirm.buttons.button("@cancel", Icon.left, confirm::hide).name("fleet-keep").size(190f, 54f);
+        confirm.buttons.button(text("abandon"), Icon.cancel, () -> {
+            if (!data.abandon()) {
+                ui.showInfoFade(text("busy"));
+                return;
+            }
+            confirm.hide();
+            owner.hide();
+            if (!ui.planet.isShown()) ui.planet.show();
+        }).name("fleet-confirm-abandon").size(210f, 54f);
+        confirm.show();
     }
 
     private static void drawExits() {
@@ -150,15 +208,31 @@ public final class FleetDialog extends BaseDialog {
                 }).right().padRight(10f).row();
             }
             right.add().grow().row();
+            if (campaign.fighting()) {
+                right.button(text("abandon"), Icon.cancel, Styles.flatt,
+                    () -> confirmAbandon(campaign, this)).name("fleet-abandon")
+                    .right().height(48f).padRight(10f).row();
+            }
             var seas = plans.origin.planet.sectors.select(s -> s != plans.origin && FleetSea.saved(s));
             if (seas.any()) {
                 right.button(text("seas"), Icon.map, () -> {
                     var list = new BaseDialog(text("seas"));
-                    list.cont.pane(rows -> seas.each(s -> rows.button(describe(s), Icon.map, () -> {
-                        list.hide();
-                        hide();
-                        FleetSea.enter(s);
-                    }).name("fleet-sea-" + s.id).size(320f, 54f).row()));
+                    list.cont.pane(rows -> seas.each(s -> {
+                        rows.button(describe(s), Icon.map, () -> {
+                            list.hide();
+                            hide();
+                            FleetSea.enter(s);
+                        }).name("fleet-sea-" + s.id).size(320f, 54f);
+                        if (!map.fixed && !selected.isEmpty() && "fighting".equals(FleetSea.status(s))
+                            && map.chart.firstStop(map.chart.route(s)) == s) {
+                            rows.button(text("reinforce"), Icon.units, () -> {
+                                list.hide();
+                                map.select(s);
+                                map.focus(s);
+                            }).name("fleet-reinforce-" + s.id).size(170f, 54f);
+                        }
+                        rows.row();
+                    }));
                     list.addCloseButton();
                     list.show();
                 }).name("fleet-seas").right().height(48f).padRight(10f).row();
@@ -180,9 +254,10 @@ public final class FleetDialog extends BaseDialog {
     }
 
     private String describe(Sector sector) {
+        if (SeaRaids.threatened(sector)) return text("sector", sector.name(), "[scarlet]" + text("raids") + "[]");
         String status = switch (FleetSea.status(sector)) {
             case "fighting" -> "[accent]" + text("fighting") + "[]";
-            case "lost" -> "[scarlet]" + text("lost") + "[]";
+            case "lost", "abandoned" -> "[scarlet]" + text("lost") + "[]";
             case "passage" -> "[green]" + text("passage") + "[]";
             default -> text(map.chart.kind(sector).name());
         };
@@ -251,19 +326,21 @@ public final class FleetDialog extends BaseDialog {
         editing = fleet;
         selected.clear();
         selected.addAll(members);
-        map.fixed = false;
-        map.select(fleet == null ? null : fleet.destination());
+        boolean retreat = campaign.fighting();
+        map.fixed = retreat;
+        map.select(retreat ? campaign.retreatVia(selected) : fleet == null ? null : fleet.destination());
         header(fleet == null ? -1 : plans.fleets().indexOf(fleet), members.isEmpty() ? -1 : fleet == null ? 0 : fleet.number());
         if (members.isEmpty()) return;
         panel.table(Tex.pane, route -> {
             route.margin(10f);
             route.button(Icon.home, Styles.clearNonei, () -> map.focus(map.chart.origin)).size(42f);
             route.add(text("from", map.chart.origin.name())).color(Pal.accent).growX().wrap().left().row();
-            if (fleet != null && fleet.via() != null) {
+            if (!retreat && fleet != null && fleet.via() != null) {
                 route.add(text("via", fleet.via().name())).colspan(2).color(Color.lightGray).growX().wrap().row();
             }
             route.button(Icon.map, Styles.clearNonei, () -> map.focus(map.target)).size(42f).disabled(b -> map.target == null);
-            route.label(() -> map.target == null ? text("pick") :
+            route.label(() -> retreat ? map.target == null ? text("onevia") : text("via", map.target.name()) :
+                map.target == null ? text("pick") :
                 (map.path.isEmpty() ? "[scarlet]" : "[sky]") + describe(map.target) + "[]")
                 .name("fleet-target").growX().wrap().color(Color.sky).row();
             route.label(this::summary).name("fleet-route").colspan(2).growX().wrap().color(Color.lightGray).pad(6f);
@@ -289,6 +366,20 @@ public final class FleetDialog extends BaseDialog {
                 browse(null);
             }).name("fleet-disband").height(44f).growX().row();
         }
+        if (retreat) {
+            panel.button(text("retreat"), Icon.left, () -> {
+                if (campaign.retreat(fleet, List.copyOf(selected)) == null) ui.showInfoFade(text("noexit"));
+                else {
+                    hide();
+                    ui.planet.hide();
+                }
+            }).name("fleet-retreat").height(54f).growX().padTop(6f).update(b -> {
+                Sector via = campaign.retreatVia(selected);
+                if (via != map.target) map.select(via);
+                b.setDisabled(map.path.isEmpty() || exit() == null);
+            });
+            return;
+        }
         panel.button(text("save"), Icon.ok, this::save).name("fleet-save").height(54f).growX().padTop(6f)
             .update(b -> {
                 boolean split = fleet != null && selected.size() < members.size();
@@ -308,7 +399,7 @@ public final class FleetDialog extends BaseDialog {
         boolean local = plans.origin == v.origin();
         Sector to = v.returning() ? v.origin() : v.stop();
         boolean enter = local && !v.returning() && !v.assembling() && v.remaining() == 0 &&
-            (v.stop().hasBase() || campaign.canEnter(v.stop()) && (v.stop().save == null || FleetSea.saved(v.stop())));
+            (v.stop().hasBase() || campaign.canEnter(v.stop()));
         hint = v.assembling() ? "waiting" : v.remaining() > 0 || enter ? "transit" :
             v.returning() || !local ? "landing" : "noentry";
         panel.table(Tex.pane, route -> {
@@ -369,6 +460,7 @@ public final class FleetDialog extends BaseDialog {
     }
 
     private String summary() {
+        if (map.target == null && campaign.fighting()) return "";
         if (map.target == null) return text(FleetSea.active() && !FleetSea.cleared(plans.origin) ? "choosebase" : "choose");
         if (map.target == map.chart.origin) return text("same");
         if (map.path.isEmpty()) return text("blocked");

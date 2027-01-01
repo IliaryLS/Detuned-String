@@ -47,12 +47,16 @@ final class FleetSave implements SaveFileReader.CustomChunk {
 
     @Override public void write(DataOutput out) throws IOException {
         boolean sea = FleetSea.active();
-        out.writeByte(sea ? 2 : 1);
+        out.writeByte(sea ? 3 : 1);
         out.writeInt(local.plans.origin.id);
         out.writeInt(local.team.id);
         out.writeInt(local.plans.nextNumber);
         out.writeInt(local.receipts.size());
         for (var id : local.receipts) writeId(out, id);
+        if (sea) {
+            out.writeInt(local.declined.size());
+            for (var id : local.declined) writeId(out, id);
+        }
         out.writeInt(local.orders.size());
         for (var v : local.orders) {
             writeId(out, v.id);
@@ -135,11 +139,14 @@ final class FleetSave implements SaveFileReader.CustomChunk {
 
     private static FleetVoyages decode(DataInput in, Sector at, boolean bind) throws IOException {
         int version = in.readUnsignedByte();
-        if ((version != 1 && version != 2) || in.readInt() != at.id) throw new IOException("Wrong fleet version or sector");
+        if (version < 1 || version > 3 || in.readInt() != at.id) throw new IOException("Wrong fleet version or sector");
         var data = new FleetVoyages(at, Team.get(in.readInt()));
         var sectors = at.planet.sectors;
         data.plans.nextNumber = in.readInt();
         for (int n = count(in, 1000000); n > 0; n--) data.receipts.add(readId(in));
+        if (version >= 3) {
+            for (int n = count(in, 1000000); n > 0; n--) data.declined.add(readId(in));
+        }
         for (int n = count(in, 65536); n > 0; n--) {
             UUID id = readId(in);
             int number = in.readInt();
@@ -175,9 +182,9 @@ final class FleetSave implements SaveFileReader.CustomChunk {
         // Foreign reads are bounded to this one chunk and only inspect orders and receipts.
         // Never bind a different sector's combat IDs to entities in the current world.
         if (bind) {
-            if (version == 2) {
+            if (version >= 2) {
                 if (!FleetSea.active()) throw new IOException("Unexpected sea encounter");
-                data.encounter.read(in);
+                data.encounter.read(in, data, version);
             } else if (FleetSea.active()) data.encounter.migrate(data);
         }
         return data;

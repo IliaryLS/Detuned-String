@@ -18,7 +18,7 @@ import static mindustry.Vars.*;
 public final class FleetPlans {
     // The Wake line, including both branches after Momentum. Carrier craft are separate types.
     private static final Set<String> oceanHulls = Set.of(
-        name("wake"), name("flux"), name("momentum"), name("apex"), name("frontier")
+        name("wake"), name("flux"), name("momentum"), name("apex"), name("frontier"), name("marine-mcv")
     );
 
     /** Capture both values. An ID alone may be reused, and pooled entities can receive a new ID. */
@@ -26,6 +26,7 @@ public final class FleetPlans {
     public record Fleet(int number, List<Ship> members, Sector destination, Sector via) {}
 
     public final Sector origin;
+    final SeaEncounter encounter = new SeaEncounter();
     private final Team team;
     private final List<Fleet> fleets = new ArrayList<>();
     final Set<Ship> reserved = new HashSet<>();
@@ -109,6 +110,8 @@ public final class FleetPlans {
     /** A proper subset splits off atomically. The rest keep their old number and orders. */
     public Fleet plan(Fleet source, List<Ship> selected, Sector destination) {
         if (!active() || selected.isEmpty() || chart().route(destination).isEmpty()) return null;
+        boolean retreat = encounter.phase == SeaEncounter.Phase.fighting;
+        if (retreat && destination != encounter.via(selected)) return null;
         int index = fleets.indexOf(source);
         if (source != null && (index < 0 || fleets.get(index) != source)) return null;
         Set<Integer> seen = new HashSet<>();
@@ -125,7 +128,8 @@ public final class FleetPlans {
             }
             fleets.set(index, new Fleet(source.number, List.copyOf(remaining), source.destination, source.via));
         }
-        return restore(nextNumber++, selected, destination, source == null ? null : source.via);
+        Sector via = retreat ? destination : source == null ? null : source.via;
+        return restore(nextNumber++, selected, destination, via);
     }
 
     Fleet restore(int number, List<Ship> members, Sector destination, Sector via) {

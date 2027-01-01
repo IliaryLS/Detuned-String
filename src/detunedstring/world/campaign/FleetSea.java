@@ -63,12 +63,11 @@ public final class FleetSea {
         state.rules.sector = sector;
         state.rules.planet = sector.planet;
         state.rules.env = sector.planet.defaultEnv;
-        sector.planet.applyRules(state.rules);
         state.rules.tags.put(tag, "1");
         state.rules.unitCap = Math.max(state.rules.unitCap, 100);
-        state.rules.fog = false;
         state.map = new mindustry.maps.Map(StringMap.of("name", sector.name()));
         rules();
+        sector.planet.applyRules(state.rules);
         world.loadGenerator(size, size, tiles -> {
             for (int x = 0; x < size; x++) for (int y = 0; y < size; y++) {
                 float dx = Math.abs(x - (size - 1) / 2f), dy = Math.abs(y - (size - 1) / 2f);

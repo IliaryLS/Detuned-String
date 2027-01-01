@@ -95,6 +95,15 @@ final class SeaEncounterTest {
         ticks(data, 1);
         check(enemies() == 1 && data.encounter.launched == 1, "first wave");
         int first = foe().id;
+        var rules = sea.planet.campaignRules;
+        rules.rtsAI = true;
+        rules.apply(sea.planet, state.rules);
+        ticks(data, 1);
+        check(foe().id == first && foe().controller().getClass().getName().endsWith("$AmbushAI"),
+            "RTS rule displaced the active ambush");
+        rules.rtsAI = false;
+        rules.apply(sea.planet, state.rules);
+        ticks(data, 1);
         foe().health = 91.75f;
         float x = foe().x, y = foe().y;
         for (int i = 0; i < 3; i++) {
@@ -166,8 +175,15 @@ final class SeaEncounterTest {
         save(sea);
         data = reload(sea);
         check(data.encounter.phase == fighting && data.encounter.launched == 3 && enemies() == 0, "last-wave reload");
+        // A final salvo can still be in flight when the last enemy is sunk.
+        var gun = UnitTypes.minke.weapons.peek().bullet;
+        var friendly = gun.create(wake(), Team.sharded, 400f, 400f, 0f);
+        for (int i = 0; i < 3; i++) gun.create(null, Team.crux, wake().x, wake().y, 0f);
         data.update();
         check(FleetSea.cleared(sea) && !sea.hasBase() && !sea.isCaptured() && !state.gameOver, "failed to secure passage");
+        check(!Groups.bullet.contains(b -> b.team == Team.crux) && friendly.isAdded() && wake().health == 127.25f,
+            "last salvo outlived the encounter or damaged a stationed ship");
+        friendly.absorb();
         var onward = home.planet.sectors.get(86);
         check(data.plans.chart().route(onward).size() == 2, "onward travel blocked after victory");
         for (int i = 0; i < 3; i++) {

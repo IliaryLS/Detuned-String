@@ -1,6 +1,5 @@
 package detunedstring.world.campaign;
 
-import arc.math.geom.Vec2;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
 import detunedstring.world.campaign.FleetPlans.Ship;
@@ -15,10 +14,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 
@@ -89,37 +86,15 @@ public final class Voyage {
     List<Ship> land(Team team, SeaExit gate) {
         if (gate == null || crossed.isEmpty()) return List.of();
         var counts = new HashMap<UnitType, Integer>();
+        int needed = 0;
         for (Hull hull : crossed) {
             var type = hull.type();
             if (type == null || !FleetPlans.oceanGoing(type)) return List.of();
-            if (type.useUnitCap && team.data().countType(type) + counts.merge(type, 1, Integer::sum) > Units.getCap(team)) {
-                return List.of();
-            }
+            if (type.useUnitCap) needed = Math.max(needed, team.data().countType(type) + counts.merge(type, 1, Integer::sum));
         }
-        var queue = new ArrayDeque<Tile>();
-        var visited = new HashSet<Integer>();
-        var positions = new ArrayList<Tile>();
-        var inward = new Vec2().trns(gate.side() * 60f + 180f, 1f);
-        Tile edge = world.tile(gate.x(), gate.y());
-        if (!SeaExit.open(edge)) return List.of();
-        queue.add(edge);
-        visited.add(edge.pos());
-        while (!queue.isEmpty() && positions.size() < crossed.size()) {
-            Tile t = queue.remove();
-            if (t.dst(edge) > 40f * tilesize) continue;
-            float distance = inward.dot(t.worldx() - gate.wx(), t.worldy() - gate.wy());
-            float radius = crossed.get(positions.size()).type().hitSize / 2f;
-            boolean free = distance >= radius + tilesize;
-            for (int i = 0; free && i < positions.size(); i++) {
-                free = !t.within(positions.get(i), radius + crossed.get(i).type().hitSize / 2f);
-            }
-            if (free) positions.add(t);
-            for (int i = 0; i < 4; i++) {
-                Tile near = t.nearby(i);
-                if (SeaExit.open(near) && visited.add(near.pos())) queue.add(near);
-            }
-        }
-        if (positions.size() != crossed.size()) return List.of();
+        if (needed > Units.getCap(team)) return List.of();
+        var positions = gate.landingSites(crossed.stream().map(Hull::type).toList());
+        if (positions.isEmpty()) return List.of();
         var members = new ArrayList<Ship>();
         for (int i = 0; i < crossed.size(); i++) {
             Unit u = crossed.get(i).restore(team, positions.get(i), gate);

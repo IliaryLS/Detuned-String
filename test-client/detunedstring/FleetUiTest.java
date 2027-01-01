@@ -11,6 +11,7 @@ import arc.math.geom.Vec3;
 import arc.scene.Element;
 import arc.scene.ui.Button;
 import arc.scene.ui.Label;
+import arc.scene.ui.TextButton;
 import arc.scene.ui.layout.Table;
 import arc.struct.StringMap;
 import arc.util.Reflect;
@@ -18,8 +19,10 @@ import arc.util.ScreenUtils;
 import arc.util.Time;
 import mindustry.ClientLauncher;
 import mindustry.content.Blocks;
+import mindustry.content.Planets;
 import mindustry.content.UnitTypes;
 import mindustry.game.EventType;
+import mindustry.game.Difficulty;
 import mindustry.game.Rules;
 import mindustry.game.Team;
 import mindustry.gen.Groups;
@@ -38,7 +41,11 @@ import static mindustry.Vars.*;
 public final class FleetUiTest extends ClientLauncher {
     private static Fi dir;
     private int frame;
+    private int rulesFrame;
+    private float raidDistance;
+    private Unit raider;
     private Sector origin, target;
+    private Vec3 dragStart;
     private Unit wake, flux, shortRange;
     private float hp;
     private final Unit[] sailing = new Unit[5];
@@ -69,6 +76,7 @@ public final class FleetUiTest extends ClientLauncher {
         Core.settings.put("backgroundpause", false);
         Core.settings.put("commandmodehold", false);
         Core.settings.put("campaignselect", true);
+        Core.settings.remove("detuned-string-chorda-sea-raids");
         Core.settings.put("fpscap", 0);
         Time.setDeltaProvider(() -> 1f);
         logic.reset();
@@ -138,14 +146,85 @@ public final class FleetUiTest extends ClientLauncher {
         Core.scene.touchUp(Math.round(x), Math.round(y), 0, KeyCode.mouseLeft);
     }
 
+    private void drag(int dx, int dy) {
+        int x = Core.graphics.getWidth() / 2, y = Core.graphics.getHeight() / 2;
+        Core.scene.touchDown(x, y, 0, KeyCode.mouseLeft);
+        Core.scene.touchDragged(x + dx, y + dy, 0);
+        Core.scene.touchUp(x + dx, y + dy, 0, KeyCode.mouseLeft);
+    }
+
+    private void dragToPole(int dy) {
+        for (int i = 0; i < 10; i++) drag(0, dy);
+    }
+
     private void click(String name) {
-        Element el = Core.scene.find(name);
+        click(Core.scene.find(name), name);
+    }
+
+    private void click(Element el, String name) {
         check(el instanceof Button b && !b.isDisabled(), "missing/disabled " + name);
         Vec2 p = el.localToStageCoordinates(new Vec2(el.getWidth() / 2f, el.getHeight() / 2f));
         Element hit = Core.scene.hit(p.x, p.y, true);
-        check(hit != null && hit.isDescendantOf(el), name + " obscured at " + p);
+        if (hit == null || !hit.isDescendantOf(el)) {
+            shot("obscured");
+            throw new AssertionError("Frame " + frame + " " + name + " obscured at " + p + " by " + hit);
+        }
         Core.scene.getViewport().project(p);
         tap(p.x, p.y);
+    }
+
+    private Button nativeButton(String text) {
+        Button button = Core.scene.getDialog().find(e -> e instanceof TextButton b && text.contentEquals(b.getText()));
+        check(button != null, "missing native button " + text);
+        return button;
+    }
+
+    private void difficulty() {
+        String option = "detuned-string-sea-raids";
+        switch (++rulesFrame) {
+            case 1 -> {
+                var button = nativeButton(Core.bundle.get("campaign.difficulty"));
+                Element fleets = Core.scene.find("detuned-string-fleets");
+                var a = button.localToStageCoordinates(new Vec2());
+                var b = fleets.localToStageCoordinates(new Vec2());
+                check(Math.abs(a.x - b.x) < 1 && b.y + fleets.getHeight() <= a.y && a.y - b.y < 1.5f * button.getHeight(),
+                    "fleet entry is not directly below difficulty " + a + " " + b);
+                shot("management");
+                click(button, "difficulty");
+            }
+            case 20 -> {
+                check(Core.scene.getDialog() == ui.campaignRules && !((Button)Core.scene.find(option)).isChecked(), "raid default");
+                click(nativeButton(Difficulty.hard.localized()), "hard");
+                click(option);
+            }
+            case 23 -> {
+                check(((Button)Core.scene.find(option)).isChecked(), "raid switch");
+                shot("difficulty");
+                ui.campaignRules.hide(null);
+            }
+            case 40 -> {
+                check(state.rules.waveTeam.rules().unitHealthMultiplier == Difficulty.hard.enemyHealthMultiplier, "difficulty unapplied");
+                origin.planet.loadRules();
+                check(origin.planet.campaignRules.difficulty == Difficulty.hard, "difficulty did not persist");
+                ui.campaignRules.show(Planets.serpulo);
+            }
+            case 55 -> {
+                check(ui.campaignRules.find(option) == null, "Chorda option leaked to Serpulo");
+                ui.campaignRules.hide(null);
+            }
+            case 72 -> click(nativeButton(Core.bundle.get("campaign.difficulty")), "reopen difficulty");
+            case 88 -> Events.fire(new EventType.ResizeEvent());
+            case 93 -> {
+                check(((Button)Core.scene.find(option)).isChecked(), "setting lost on resize or reopen");
+                click(option);
+                click(nativeButton(Difficulty.normal.localized()), "normal");
+                ui.campaignRules.hide(null);
+            }
+            case 110 -> {
+                check(state.rules.waveTeam.rules().unitHealthMultiplier == 1f, "failed to restore normal");
+                System.out.println("[PASS] Native difficulty, fleet entry, live rule change, resize, persistence and planet isolation");
+            }
+        }
     }
 
     private String label(String id) {
@@ -195,8 +274,13 @@ public final class FleetUiTest extends ClientLauncher {
                 shot("ambush");
             }
         }
-        if (!"passage".equals(phase) || ++securedFrames < 15) return;
-        survivors = stationed();
+        if (!"passage".equals(phase)) return;
+        if (++securedFrames == 1) {
+            survivors = stationed();
+            check(!Groups.bullet.contains(b -> b.team == Team.crux), "enemy shots still live after victory");
+        }
+        check(stationed() == survivors, "survivors changed after victory");
+        if (securedFrames < 15) return;
         check(survivors > 0 && foe == null && enemies.size() == 5 && closeShot, "bad victory " + enemies + " shot " + closeShot);
         check(sea.save.meta.rules.tags.get("detuned-string-sea-encounter", "").equals("passage"), "victory not saved");
         shot("secured");
@@ -210,6 +294,11 @@ public final class FleetUiTest extends ClientLauncher {
         try {
             super.update();
             if (!clientLoaded) return;
+            if (frame == 229 && rulesFrame < 110) {
+                difficulty();
+                return;
+            }
+            if (frame == 2534 && ui.hudfrag.hasToast()) return;
             if (firstWave || fighting) {
                 battle();
                 return;
@@ -289,7 +378,6 @@ public final class FleetUiTest extends ClientLauncher {
                     ui.planet.show();
                 }
                 case 230 -> {
-                    shot("management");
                     check(ui.planet.mode == PlanetDialog.Mode.look && ui.planet.selected == null, "native map changed");
                     click("detuned-string-fleets");
                 }
@@ -298,6 +386,39 @@ public final class FleetUiTest extends ClientLauncher {
                     check(label("fleet-count").contains("1/1") && label("fleet-target").contains("86")
                         && Core.scene.find("fleet-ship-" + wake.id) != null,
                         "missing remaining fleet");
+                    dragStart = origin.planet.project(origin, renderer.planets.cam, new Vec3());
+                    drag(100, 100);
+                }
+                case 251 -> {
+                    Vec3 moved = origin.planet.project(origin, renderer.planets.cam, new Vec3()).sub(dragStart);
+                    check(moved.x > 5f && moved.y > 5f, "sector did not follow upper-right drag " + moved);
+                    drag(-100, -100);
+                }
+                case 252 -> {
+                    Vec3 back = origin.planet.project(origin, renderer.planets.cam, new Vec3());
+                    check(back.dst(dragStart) < 3f, "opposite drag drifted " + back + " from " + dragStart);
+                    dragToPole(-240);
+                }
+                case 253 -> {
+                    float y = renderer.planets.cam.direction.y;
+                    check(y < -.999f && y > -1f, "north pole crossed or unreachable " + y);
+                    shot("north");
+                    drag(0, 120);
+                }
+                case 254 -> {
+                    check(renderer.planets.cam.direction.y > -.99f, "stuck at north pole");
+                    shot("north-return");
+                    dragToPole(240);
+                }
+                case 255 -> {
+                    float y = renderer.planets.cam.direction.y;
+                    check(y > .999f && y < 1f, "south pole crossed or unreachable " + y);
+                    drag(0, -120);
+                }
+                case 256 -> {
+                    check(renderer.planets.cam.direction.y < .99f, "stuck at south pole");
+                    check(label("fleet-target").contains("86"), "drag changed destination");
+                    System.out.println("[PASS] Fleet map follows the pointer and reverses from both poles");
                     click("fleet-next");
                 }
                 case 258 -> {
@@ -405,10 +526,20 @@ public final class FleetUiTest extends ClientLauncher {
                 case 950 -> {
                     check(state.getSector() == origin && Groups.unit.count(u -> u.type == content.unit("detuned-string-wake")) == 1,
                         "departure map duplicated units");
-                    ui.planet.show();
+                    control.input.commandMode = true;
+                    control.input.selectedUnits.clear().add(Groups.unit.find(u -> u.type == content.unit("detuned-string-wake")));
+                    Events.fire(EventType.Trigger.unitCommandChange);
                 }
-                case 975 -> click("detuned-string-fleets");
-                case 988 -> click("fleet-seas");
+                case 960 -> click("detuned-string-dispatch");
+                case 974 -> click("fleet-seas");
+                case 985 -> {
+                    shot("reinforce");
+                    click("fleet-reinforce-40");
+                }
+                case 996 -> {
+                    check(label("fleet-target").contains("40"), "reinforcement did not target the encounter");
+                    click("fleet-seas");
+                }
                 case 1000 -> click("fleet-sea-40");
                 case 1060 -> {
                     check(state.getSector() == sea && !state.gameOver && !sea.isCaptured() && !sea.hasBase()
@@ -444,6 +575,127 @@ public final class FleetUiTest extends ClientLauncher {
                     check(state.getSector() == origin && stationed() == survivors + 1,
                         "physical return failed");
                     System.out.println("[PASS] Every survivor sailed home across the hex edge with the straggler still present");
+                    ui.planet.show();
+                }
+                case 1440 -> click("detuned-string-fleets");
+                case 1455 -> click("fleet-disband");
+                case 1460 -> click("fleet-close");
+                case 1470 -> ui.planet.hide();
+                // Sail through the cleared sea. Retreat must go to 40, not all the way back to 41.
+                case 1495 -> {
+                    control.input.commandMode = true;
+                    control.input.selectedUnits.clear();
+                    for (int i = 0; i < 5; i++) {
+                        sailing[i] = ship("wake", 1030 - i * 14, 382 + i * 29);
+                        control.input.selectedUnits.add(sailing[i]);
+                    }
+                    Events.fire(EventType.Trigger.unitCommandChange);
+                }
+                case 1506 -> click("detuned-string-dispatch");
+                case 1522 -> pick(target);
+                case 1526 -> click("fleet-save");
+                case 1532 -> click("fleet-save");
+                case 1810 -> {
+                    for (Unit u : sailing) check(!u.isAdded(), "second fleet blocked");
+                    universe.setSeconds(universe.secondsf() + 61);
+                    ui.planet.show();
+                }
+                case 1834 -> click("detuned-string-fleets");
+                case 1849 -> click("fleet-enter");
+                case 1910 -> {
+                    check(state.getSector() == target && stationed() == 5, "wrong onward fleet");
+                    Unit last = Groups.unit.find(u -> u.type == content.unit("detuned-string-wake"));
+                    last.set(1024f, 1024f);
+                    ui.planet.show();
+                }
+                case 1935 -> click("detuned-string-fleets");
+                case 1950 -> {
+                    check(label("fleet-target").contains("40"), "retreat skipped last neighbour");
+                    shot("retreat");
+                    click("fleet-retreat");
+                }
+                case 2070 -> {
+                    check(stationed() == 1, "expected one straggler, got " + stationed());
+                    ui.paused.show();
+                }
+                case 2085 -> click("fleet-pause-abandon");
+                case 2100 -> click("fleet-keep");
+                case 2115 -> {
+                    check(stationed() == 1 && "fighting".equals(state.rules.tags.get("detuned-string-sea-encounter")),
+                        "cancel abandoned the fleet");
+                    ui.paused.hide();
+                    ui.planet.show();
+                }
+                case 2140 -> click("detuned-string-fleets");
+                case 2155 -> {
+                    check(label("fleet-status").contains("4/5"), "retreat progress");
+                    shot("partial-retreat");
+                    click("fleet-seas");
+                }
+                case 2170 -> click("fleet-sea-40");
+                case 2230 -> {
+                    check(state.getSector() == sea && stationed() == 0, "partial order was delivered early");
+                    ui.planet.show();
+                }
+                case 2255 -> click("detuned-string-fleets");
+                case 2270 -> click("fleet-seas");
+                case 2285 -> click("fleet-sea-86");
+                case 2345 -> {
+                    check(state.getSector() == target && stationed() == 1, "lost or copied the straggler on reload");
+                    ui.planet.show();
+                }
+                case 2370 -> click("detuned-string-fleets");
+                case 2385 -> {
+                    check(label("fleet-status").contains("4/5"), "lost partial retreat on reload");
+                    click("fleet-abandon");
+                }
+                case 2400 -> {
+                    shot("abandon");
+                    click("fleet-confirm-abandon");
+                }
+                case 2420 -> {
+                    check(stationed() == 0 && "abandoned".equals(target.save.meta.rules.tags.get("detuned-string-sea-encounter")),
+                        "abandon result not saved");
+                    universe.setSeconds(universe.secondsf() + 31);
+                    click("detuned-string-fleets");
+                }
+                case 2435 -> click("fleet-enter");
+                case 2495 -> {
+                    check(state.getSector() == sea && stationed() == 4
+                        && "passage".equals(state.rules.tags.get("detuned-string-sea-encounter")),
+                        "lost evacuees or revoked previous passage");
+                    System.out.println("[PASS] Reinforcement picker, retreat to previous sea, pause cancel and 4/5 reload before abandonment");
+                    ui.campaignRules.show(sea.planet);
+                }
+                case 2515 -> {
+                    check(!((Button)Core.scene.find("detuned-string-sea-raids")).isChecked(), "raid switch was not saved");
+                    click("detuned-string-sea-raids");
+                    ui.campaignRules.hide();
+                }
+                case 2535 -> {
+                    // Put the garrison in the centre so every possible edge has
+                    // enough approach distance to exercise the raid AI.
+                    int index = 0;
+                    for (Unit u : Groups.unit) if (u.team == Team.sharded) {
+                        u.set(960f + index++ * 32f, 1024f);
+                    }
+                    for (int t = 0; t < 100 && !Groups.unit.contains(u -> u.team == Team.crux); t++) universe.runTurn();
+                    raider = Groups.unit.find(u -> u.team == Team.crux && u.type == UnitTypes.minke);
+                    check(raider != null && Groups.unit.count(u -> u.team == Team.crux) == 2, "no isolated raid");
+                    raidDistance = raider.dst(Groups.unit.find(u -> u.team == Team.sharded));
+                    Core.camera.position.set(raider);
+                }
+                case 2665 -> {
+                    check(raider.isValid() && raider.dst(Groups.unit.find(u -> u.team == Team.sharded)) < raidDistance - 10f
+                        && "passage".equals(state.rules.tags.get("detuned-string-sea-encounter"))
+                        && state.rules.mission.contains(Core.bundle.get("detuned-string.fleet.raids")), "raid movement or passage");
+                    shot("raid");
+                    ui.planet.show();
+                }
+                case 2685 -> click("detuned-string-fleets");
+                case 2705 -> {
+                    shot("raid-map");
+                    System.out.println("[PASS] Live optional sea raid approaching the garrison without reopening passage combat");
                     System.exit(0);
                 }
             }
