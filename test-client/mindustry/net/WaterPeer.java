@@ -9,6 +9,7 @@ import arc.struct.StringMap;
 import arc.util.ScreenUtils;
 import mindustry.ClientLauncher;
 import mindustry.ai.UnitStance;
+import mindustry.async.PhysicsProcess;
 import mindustry.content.Blocks;
 import mindustry.content.UnitTypes;
 import mindustry.game.EventType;
@@ -28,6 +29,7 @@ import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 import static mindustry.Vars.*;
@@ -65,7 +67,9 @@ public class WaterPeer extends ClientLauncher {
     private static int loopbackPort() throws IOException {
         var address = InetAddress.getByName("127.0.0.1");
         for (int i = 0; i < 16; i++) {
-            try (var tcp = new ServerSocket(0, 1, address);
+            // Consecutive TCP ports can all belong to one UDP exclusion range on Windows.
+            int candidate = i == 0 ? 0 : ThreadLocalRandom.current().nextInt(49152, 65536);
+            try (var tcp = new ServerSocket(candidate, 1, address);
                  var udp = new DatagramSocket(tcp.getLocalPort(), address)) {
                 return udp.getLocalPort();
             } catch (BindException occupied) {
@@ -231,6 +235,7 @@ public class WaterPeer extends ClientLauncher {
         switch (stage) {
             case 1 -> {
                 if (boat.targetable(gold) || boat.healthMultiplier != 5f) return;
+                check(boat.collisionLayer() == PhysicsProcess.layerUnderwater, "host dive layer");
                 check(!other.command().hasStance(dive) && other.targetable(red), "foreign order");
                 boat.damage(50);
                 check(boat.health == 170, "diving damage " + boat.health);
@@ -249,6 +254,7 @@ public class WaterPeer extends ClientLauncher {
             case 3 -> {
                 if (ms < 400) return;
                 check(skim.targetable(red) && !skim.targetable(Team.green) && boat.targetable(gold), "host reveal");
+                check(boat.collisionLayer() == PhysicsProcess.layerUnderwater, "host sonar changed collision layer");
                 boat.damage(50);
                 check(boat.health == 120, "exposed damage");
                 next("host exposed, 120 HP");
@@ -261,6 +267,7 @@ public class WaterPeer extends ClientLauncher {
             case 5 -> {
                 if (ms < 500) return;
                 check(!boat.command().hasStance(dive) && boat.targetable(gold), "surface failed");
+                check(boat.collisionLayer() == PhysicsProcess.layerGround, "host shallow layer");
                 if (dir.parent().child("pass-" + port).exists()) {
                     System.out.println("[PASS] Host validated actions, damage and auto-surface");
                     System.exit(0);
@@ -294,6 +301,8 @@ public class WaterPeer extends ClientLauncher {
             }
             case 2 -> {
                 if (boat.health != 170 || !boat.command().hasStance(dive) || !other.inFogTo(red)) return;
+                check(boat.collisionLayer() == PhysicsProcess.layerUnderwater && other.collisionLayer() == boat.collisionLayer(),
+                    "client dive layers");
                 check(!boat.targetable(gold) && !other.targetable(red) && !skim.targetable(red)
                     && fogControl.isVisible(red, other.x, other.y), "wrong submerged state");
                 ScreenUtils.saveScreenshot(dir.child("submerged.png"));
@@ -302,12 +311,14 @@ public class WaterPeer extends ClientLauncher {
             case 3 -> {
                 if (boat.health != 120 || !other.targetable(red) || !skim.targetable(red)) return;
                 check(boat.targetable(gold) && !other.inFogTo(red) && boat.command().hasStance(dive), "sonar");
+                check(boat.collisionLayer() == PhysicsProcess.layerUnderwater, "client sonar changed collision layer");
                 ScreenUtils.saveScreenshot(dir.child("detected.png"));
                 next("guest matched contacts and 120 HP");
             }
             case 4 -> {
                 if (boat.command().hasStance(dive) || boat.tileX() != 50) return;
                 check(boat.targetable(gold) && boat.health == 120, "surface state");
+                check(boat.collisionLayer() == PhysicsProcess.layerGround, "client shallow layer");
                 dir.parent().child("pass-" + port).writeString("pass");
                 System.out.println("[PASS] Client received real snapshots, stealth, fog, HP and surfaced stance");
                 System.exit(0);

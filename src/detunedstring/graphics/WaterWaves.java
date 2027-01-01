@@ -144,7 +144,6 @@ final class WaterWaves {
         active = false;
         fresh = true;
         until = 0;
-        contacts.steps.clear();
         hitCount = 0;
         freeBuffers();
         width = height = 0;
@@ -203,7 +202,6 @@ final class WaterWaves {
         if (!active) {
             fresh = true;
             hitCount = 0;
-            contacts.steps.clear();
             return false;
         }
         // Snap to whole tiles. Scrolling copies the overlapping world area,
@@ -363,7 +361,7 @@ final class WaterWaves {
             ribbons.run();
             if (contacts.sources.size > 0) discs(contacts.sources.items, contacts.sources.size, 4);
             // Footfalls have a separate queue so even a large walker cannot
-            // consume the ordnance budget. The native walk effect is the fallback.
+            // consume the ordnance budget.
             if (contacts.steps.size > 0) {
                 discs(contacts.steps.items, contacts.steps.size, 2);
                 contacts.steps.clear();

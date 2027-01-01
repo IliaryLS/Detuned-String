@@ -1,7 +1,9 @@
 package detunedstring;
 
+import arc.Core;
 import arc.Events;
 import arc.files.Fi;
+import arc.mock.MockGraphics;
 import arc.struct.StringMap;
 import arc.util.Time;
 import arc.util.io.Reads;
@@ -9,6 +11,7 @@ import arc.util.io.Writes;
 import detunedstring.graphics.WaterRippleTest;
 import mindustry.ai.UnitStance;
 import mindustry.ai.types.LogicAI;
+import mindustry.async.PhysicsProcess;
 import mindustry.content.Blocks;
 import mindustry.content.UnitTypes;
 import mindustry.core.GameState;
@@ -61,6 +64,7 @@ public final class WaterBehaviorTest {
         if (args.length > 1) oldSave(new Fi(args[1]));
         deaths();
         surfacedWeapons();
+        submarinePhysics();
         submarine();
         flight();
         radar();
@@ -221,6 +225,54 @@ public final class WaterBehaviorTest {
         System.out.println("[PASS] Surface torpedoes preserve visibility, no firing tint on either hull, repair beam retained");
     }
 
+    // v160.8 applies the previous asynchronous step at the next begin().
+    private static void physicsStep() {
+        unitPhysics.begin();
+        unitPhysics.begin();
+    }
+
+    private static void submarinePhysics() {
+        reset();
+        var previous = unitPhysics;
+        var graphics = Core.graphics;
+        Core.graphics = new MockGraphics(); // PerfCounter reads the current frame number.
+        unitPhysics = new PhysicsProcess();
+        try {
+            var p = player(own);
+            Unit boat = type("cyanonorm").spawn(own, 160, 256);
+            Unit ship = UnitTypes.risso.spawn(enemy, 162, 256);
+            check(boat.collisionLayer() == ship.collisionLayer(), "surfaced submarine layer");
+            Call.setUnitStance(p, new int[]{boat.id}, dive, true);
+            boat.update();
+            check(boat.collisionLayer() == PhysicsProcess.layerUnderwater, "confirmed dive layer");
+            for (int dx = -12; dx <= 12; dx++) {
+                boat.set(162 + dx, 256);
+                physicsStep();
+                check(boat.within(162 + dx, 256, 0.01f) && ship.within(162, 256, 0.01f), "surface ship pushed at " + dx);
+            }
+            boat.set(160, 256);
+            boat.apply(content.statusEffect(prefix + "echoing"), 120f);
+            physicsStep();
+            check(boat.targetable(enemy) && boat.dst(ship) == 2f, "sonar forced surface collision");
+            Unit second = type("cyanonorm").spawn(own, 158, 256);
+            Call.setUnitStance(p, new int[]{second.id}, dive, true);
+            second.update();
+            physicsStep();
+            check(boat.dst(second) > 4f && ship.within(162, 256, 0.01f), "underwater hull separation");
+            second.remove();
+            physicsStep();
+            Call.setUnitStance(p, new int[]{boat.id}, dive, false);
+            boat.update();
+            boat.set(160, 256);
+            physicsStep();
+            check(boat.dst(ship) > 4f, "surfacing must restore ship collisions");
+            System.out.println("[PASS] Crossed under a ship, stayed submerged on sonar, separated on same layer and surfacing");
+        } finally {
+            unitPhysics = previous;
+            Core.graphics = graphics;
+        }
+    }
+
     private static void submarine() {
         reset();
         Unit boat = construct();
@@ -244,14 +296,16 @@ public final class WaterBehaviorTest {
         check(boat.speedMultiplier == 0.5f && boat.healthMultiplier == 5, "dive multipliers");
         Unit mirror = (Unit)EntityMapping.map(boat.classId()).get();
         sync(boat, mirror);
-        check(!mirror.targetable(enemy) && mirror.command().hasStance(dive), "dive snapshot");
+        check(!mirror.targetable(enemy) && mirror.command().hasStance(dive)
+            && mirror.collisionLayer() == PhysicsProcess.layerUnderwater, "dive snapshot");
         var file = saveDirectory.child("diving.msav");
         SaveIO.write(file);
         logic.reset();
         SaveIO.load(file);
         state.set(GameState.State.playing);
         boat = Groups.unit.find(u -> u.type == type("cyanonorm"));
-        check(boat != null && !boat.targetable(enemy) && boat.command().hasStance(dive), "dive save");
+        check(boat != null && !boat.targetable(enemy) && boat.command().hasStance(dive)
+            && boat.collisionLayer() == PhysicsProcess.layerUnderwater, "dive save");
         Unit target = type("wake").spawn(enemy, boat.x + 64f, boat.y);
         Groups.unit.updatePhysics();
         state.teams.updateTeamStats();
@@ -276,7 +330,7 @@ public final class WaterBehaviorTest {
         boat.update();
         check(boat.healthMultiplier == 1 && boat.speedMultiplier == 0.5f, "sonar damage and speed");
         sync(boat, mirror);
-        check(mirror.targetable(enemy), "sonar not synchronized");
+        check(mirror.targetable(enemy) && mirror.collisionLayer() == PhysicsProcess.layerUnderwater, "sonar not synchronized");
         boat.unapply(content.statusEffect(prefix + "echoing"));
         boat.update();
         check(!boat.targetable(enemy), "stealth did not recover");
@@ -285,6 +339,8 @@ public final class WaterBehaviorTest {
         boat.update();
         check(boat.targetable(enemy) && !boat.command().hasStance(dive), "automatic surface");
         sync(boat, mirror);
+        check(boat.collisionLayer() == PhysicsProcess.layerGround && mirror.collisionLayer() == boat.collisionLayer(),
+            "shallow water must restore the surface layer on both peers");
         Net previous = net;
         try {
             net = new Net(null) { @Override public boolean client() { return true; } };

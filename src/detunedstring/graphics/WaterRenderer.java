@@ -45,7 +45,7 @@ public final class WaterRenderer {
     private final WaterWaves waves = new WaterWaves(surface, contacts);
     private final WaterCrash crash = new WaterCrash();
     private final WaterOrdnance ordnance = new WaterOrdnance();
-    private final Seq<Pulse> pulses = new Seq<>();
+    private final Seq<Pulse> pulses = new Seq<>(), footfalls = new Seq<>();
     private final IntMap<Track> tracks = new IntMap<>();
     private final ObjectFloatMap<UnitType> trailWidths = new ObjectFloatMap<>();
     private final Seq<WaterImpact> wrecks = new Seq<>();
@@ -76,7 +76,7 @@ public final class WaterRenderer {
             crash.load();
             sunlight.load();
             try {
-                reflection = new WaterReflection(surface, waves);
+                reflection = new WaterReflection(surface, waves, sunlight);
             } catch (RuntimeException ex) {
                 Log.warn("[detuned-string] Reflections unavailable: @", ex.getMessage());
             }
@@ -87,6 +87,7 @@ public final class WaterRenderer {
                     table.checkPref(Sunlight.setting, true);
                     table.sliderPref(Sunlight.lengthSetting, 100, 50, 150, 5, value -> value + "%");
                     table.checkPref(Sunlight.solarSetting, false);
+                    if (sunlight.lightingPack) table.checkPref(Sunlight.binarySetting, false);
                 });
         });
         Events.on(EventType.UnitDestroyEvent.class, e -> impact(e.unit));
@@ -101,7 +102,10 @@ public final class WaterRenderer {
             if (reflection != null) reflection.dispose();
             if (wake != null) wake.dispose();
         });
-        Events.run(EventType.Trigger.afterGameUpdate, () -> now += Time.delta);
+        Events.run(EventType.Trigger.afterGameUpdate, () -> {
+            now += Time.delta;
+            contacts.afterUpdate();
+        });
         Events.run(EventType.Trigger.draw, this::draw);
         Events.run(EventType.Trigger.drawOver, this::hideTrails);
         Events.run(EventType.Trigger.postDraw, this::restoreTrails);
@@ -141,6 +145,7 @@ public final class WaterRenderer {
         tracks.clear();
         wrecks.clear();
         pulses.clear();
+        footfalls.clear();
         viewer = null;
         now = 0f;
     }
@@ -230,7 +235,7 @@ public final class WaterRenderer {
         float z = Draw.z(), stroke = Lines.getStroke();
         Draw.z(Layer.debris - 1.2f);
         sunlight.schedule(viewer, reflect ? reflection::replaces : null);
-        if (reflect || ice) reflection.schedule(viewer, reflect, ice);
+        if (reflection != null && (reflect || ice || sunlight.companion > 0f)) reflection.schedule(viewer, reflect, ice);
         contacts.begin(now);
         Groups.unit.intersect(view.x, view.y, view.width, view.height, this::unit);
         contacts.end();
@@ -251,7 +256,7 @@ public final class WaterRenderer {
             else if (t.dived || wake == null) t.draw();
             else {
                 t.breakFoam();
-                if (t.samples > 0 && (t.moving >= 0.035f || t.release > 0f)) sailing = true;
+                if (t.samples > 0 && t.moving >= 0.035f) sailing = true;
                 aerated |= t.wash() > 0f;
             }
         }
@@ -270,13 +275,32 @@ public final class WaterRenderer {
         if (!gpu && sailing && wake != null) Draw.draw(Layer.debris - 0.65f, this::drawWakes);
         if (aerated && wake != null) Draw.draw(Layer.debris - 0.66f, this::drawWash);
         Draw.z(Layer.debris - 0.54f);
-        if (!gpu) contacts.fallback();
-        for (int i = pulses.size - 1; i >= 0; i--) {
-            if (!pulses.get(i).draw(gpu)) pulses.remove(i);
+        if (!gpu) {
+            contacts.fallback();
+            // No animated water. Use the same local height solver as splashes,
+            // with a separate budget so a stampede cannot evict a shell hit.
+            var steps = contacts.steps;
+            for (int i = Math.max(0, steps.size - 12 * 4); i < steps.size; i += 4) {
+                if (footfalls.size >= 12) footfalls.remove(0);
+                float radius = steps.items[i + 2];
+                footfalls.add(new Pulse(steps.items[i], steps.items[i + 1], radius,
+                    steps.items[i + 3], radius, -1f));
+            }
+            steps.clear();
+            drawPulses(footfalls, false);
+        } else {
+            footfalls.clear();
         }
+        drawPulses(pulses, gpu);
         Lines.stroke(stroke);
         Draw.reset();
         Draw.z(z);
+    }
+
+    private void drawPulses(Seq<Pulse> list, boolean gpu) {
+        for (int i = list.size - 1; i >= 0; i--) {
+            if (!list.get(i).draw(gpu)) list.remove(i);
+        }
     }
 
     private void drawWash() {
@@ -325,7 +349,7 @@ public final class WaterRenderer {
         }
         if (dived || !visible) return;
         sunlight.unit(u);
-        if (reflect || ice) reflection.add(u);
+        if (reflection != null && (reflect || ice || sunlight.companion > 0f)) reflection.add(u);
     }
 
     /** Sample in world space. Old samples stay behind when a ship turns or stops. */
@@ -337,7 +361,8 @@ public final class WaterRenderer {
         final float[] xs = new float[count], ys = new float[count], headings = new float[count],
             turns = new float[count], strengths = new float[count], births = new float[count];
         int cursor, seen;
-        float last, angle, moving, bank, momentum, release, aeration;
+        float last, angle, moving, bank, aeration;
+        float prevX, prevY, measured;
         float foamX, foamY, foamStart = -60f;
         float lost = -1f, bowX, bowY, heading;
         int samples;
@@ -350,36 +375,36 @@ public final class WaterRenderer {
             halfBeam = hull == null ? unit.hitSize * 0.5f : Mathf.clamp(hull.width * hull.scl() * 0.5f, unit.hitSize * 0.29f, unit.hitSize * 0.72f);
             last = now - 4f;
             angle = unit.rotation;
+            prevX = unit.x;
+            prevY = unit.y;
+            measured = now;
         }
 
         void sample() {
             seen = pass;
-            if (state.isPaused() || now - last < 4f) return;
-            float speed = Mathf.clamp(unit.vel.len() / Math.max(0.1f, unit.type.speed));
+            if (state.isPaused()) return;
+            // Measure travel before the four-tick path sampler. Post-drag
+            // velocity underestimates cruise speed, and deltaLen lags a tick.
+            // speed() includes deep water, shallows and status modifiers.
+            float dt = now - measured;
+            if (dt <= 0f) return;
+            float fullSpeed = Math.max(0.1f, unit.speed());
+            float distance = Mathf.dst(prevX, prevY, unit.x, unit.y);
+            measured = now;
+            prevX = unit.x;
+            prevY = unit.y;
+            moving = Mathf.clamp(distance / (dt * fullSpeed));
+            if (moving < 0.06f) {
+                moving = 0f;
+                return;
+            }
+            if (now - last < 4f) return;
             float turn = Mathf.clamp(Mathf.mod(unit.rotation - angle + 180f, 360f) - 180f, -24f, 24f);
             angle = unit.rotation;
             last = now;
-            moving = Mathf.lerp(moving, speed, speed > moving ? 0.62f : 0.17f);
             bank = Mathf.lerp(bank, turn / 24f, 0.48f);
-            if (speed < 0.06f) {
-                // Detach the whole last V once. The field carries it away
-                // without repeatedly pressing down on the same patch of water.
-                if (samples > 0 && momentum > 0.12f && !dived) {
-                    if (waves.available() && wake != null) {
-                        release = Mathf.sqrt(momentum);
-                        bowX = unit.x;
-                        bowY = unit.y;
-                        heading = angle;
-                    } else {
-                        emit(unit.x, unit.y, unit.hitSize, momentum * 0.52f, WaterRipple.hullRadius(unit.hitSize), -1f);
-                    }
-                }
-                momentum = moving = 0f;
-                return;
-            }
             aeration = moving;
-            momentum = Math.max(speed, momentum * 0.93f);
-            if (!dived && speed > 0.55f && Math.abs(bank) > 0.055f && now - foamStart >= 32f) {
+            if (!dived && moving > 0.55f && Math.abs(bank) > 0.055f && now - foamStart >= 32f) {
                 // A small stock ripple breaks away on the outside of the turn.
                 float side = Mathf.sign(bank) * halfBeam;
                 foamX = unit.x + Mathf.sinDeg(angle) * side;
@@ -394,7 +419,7 @@ public final class WaterRenderer {
             ys[cursor] = unit.y - Mathf.sinDeg(angle) * stern;
             headings[cursor] = angle;
             turns[cursor] = turn / 24f;
-            strengths[cursor] = speed;
+            strengths[cursor] = moving;
             births[cursor] = now;
         }
 
@@ -417,14 +442,17 @@ public final class WaterRenderer {
         // A swept ribbon follows old stern positions. Hold the bow to the current
         // heading and let the outside wake fan out through the turn.
         void breakers() {
-            boolean detach = release > 0f && waves.mode == 1;
             boolean wash = waves.mode == 3;
-            if (samples == 0 || (!wash && !detach && moving < 0.035f)) return;
-            float strength = wash ? wash() : detach ? release : Mathf.sqrt(moving);
+            if (samples == 0 || (!wash && moving < 0.035f)) return;
+            // Dynamic pressure scales with speed squared. Ease the response
+            // toward saturation at cruise so moderate wakes remain visible.
+            // Never scale the existing height or velocity of free waves.
+            float pressure = moving * moving;
+            float strength = wash ? wash() : pressure * (2f - pressure);
             if (strength <= 0f) return;
             float fade = lost < 0f ? 1f : Mathf.clamp(1f - (now - lost) / 66f);
-            float rot = lost < 0f && !detach ? unit.rotation : heading;
-            float px = lost < 0f && !detach ? unit.x : bowX, py = lost < 0f && !detach ? unit.y : bowY;
+            float rot = lost < 0f ? unit.rotation : heading;
+            float px = lost < 0f ? unit.x : bowX, py = lost < 0f ? unit.y : bowY;
             float c = Mathf.cosDeg(rot), s = Mathf.sinDeg(rot);
             float x = px - c * length * 0.10f, y = py - s * length * 0.10f;
             float ax = x, ay = y, end = 0.60f;
@@ -437,9 +465,6 @@ public final class WaterRenderer {
                 ax = xs[i];
                 ay = ys[i];
             }
-            // In the GPU pass the spare mix colour carries a one-step
-            // release flag. In the fallback it still carries the floor colour.
-            surface.release(detach);
             Draw.color(strength * fade, 0.5f + bank * 0.5f, Mathf.clamp(end / 8f), 1f);
             if (!wash) surface.strip(px + c * length * 0.65f, py + s * length * 0.65f, -s, c, -0.15f,
                 x, y, -s, c, 0.60f, halfBeam);
@@ -456,7 +481,6 @@ public final class WaterRenderer {
                 x = xs[i];
                 y = ys[i];
             }
-            if (detach) release = 0f;
         }
 
         void draw() {

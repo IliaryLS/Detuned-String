@@ -1,6 +1,7 @@
 package detunedstring;
 
 import arc.Core;
+import arc.Events;
 import arc.backend.sdl.SdlApplication;
 import arc.backend.sdl.SdlConfig;
 import arc.files.Fi;
@@ -23,8 +24,10 @@ import mindustry.entities.Damage;
 import mindustry.entities.bullet.ArtilleryBulletType;
 import mindustry.entities.bullet.BasicBulletType;
 import mindustry.entities.bullet.ExplosionBulletType;
+import mindustry.game.EventType;
 import mindustry.game.Team;
 import mindustry.gen.Bullet;
+import mindustry.gen.EffectState;
 import mindustry.gen.Groups;
 import mindustry.gen.Legsc;
 import mindustry.gen.Unit;
@@ -47,7 +50,7 @@ public class WaveUiTest extends ClientLauncher {
     private Liquid water;
     private float originalViscosity;
     private int frame, density, half, spacing;
-    private Object waves;
+    private Object effects, waves;
     private Shader original;
     private Unit ship;
     private ByteBuffer pixels;
@@ -78,7 +81,7 @@ public class WaveUiTest extends ClientLauncher {
         var mod = mods.locateMod("detuned-string-lighting");
         check(mod != null && mod.meta.hidden && !mod.hasContentErrors()
             && mods.locateMod("detuned-string") == null, "expected standalone lighting");
-        Object effects = Reflect.get(mod.main, "renderer");
+        effects = Reflect.get(mod.main, "renderer");
         waves = Reflect.get(effects, "waves");
         density = Reflect.get(waves, "density");
         check(density > 0 && tilesize % density == 0, "invalid grid density");
@@ -213,8 +216,52 @@ public class WaveUiTest extends ClientLauncher {
     }
 
     private final float[] coastNear = new float[duration], coastFar = new float[duration];
-    private int forced, released;
-    private float stopX;
+    private float stopX, sailingPeak;
+    private final int[] crest = new int[3];
+
+    private int section;
+    private float runningReturn;
+
+    // Hold one world-space cross-section still while the stern moves away.
+    // Follow the two inner peaks until they meet at the centre of the wake.
+    private void returnFlow(int t) {
+        read("current");
+        if (t == 0) section = Math.round((ship.x - cx) / spacing) - 9;
+        for (int side : new int[]{1, -1}) {
+            int offset = 0;
+            float high = 0f;
+            for (int d = 0; d <= 4; d++) {
+                float h = height(section, side == 1 ? d : -1 - d);
+                if (h > high) {
+                    high = h;
+                    offset = d;
+                }
+            }
+            System.out.printf("[RETURN] sailing tick=%d side=%d offset=%d peak=%.5f%n", t, side, offset, high);
+            check(high > 0.003f && (t == 0 ? offset >= 2 : t == 4 ? offset <= 3 : offset <= 1),
+                "missing converging wake during motion");
+        }
+        if (t == 8) {
+            runningReturn = height(section, 0);
+            check(runningReturn > 0.007f, "return only appears after stop");
+        }
+    }
+
+    // Independently follow a crest on each of the three outward rays.
+    private void followCrest(int t, int ray, int x, int dx, int dy, int limit) {
+        int best = 0;
+        float high = 0f;
+        for (int d = Math.max(8, crest[ray] - 1); d < limit; d++) {
+            float h = height(x + d * dx, d * dy);
+            if (h > high) {
+                high = h;
+                best = d;
+            }
+        }
+        check(high > 0.003f && (t == 0 || best >= crest[ray] && best <= crest[ray] + 2),
+            "lost travelling crest " + ray + " at tick " + t + " (" + crest[ray] + " -> " + best + ")");
+        crest[ray] = best;
+    }
 
     private void stopping(int t) {
         if (t == 0) stopX = ship.x;
@@ -222,17 +269,36 @@ public class WaveUiTest extends ClientLauncher {
         check(Math.abs(ship.x - stopX) < 0.01f, "ship did not stop");
         if (Boolean.getBoolean("detuned.recordWater") && t < 100) shot("stop-%03d".formatted(40 + t));
         read("input");
-        int drive = 0, release = 0;
+        int drive = 0, impact = 0;
         for (int i = 0; i < pixels.limit(); i += 4) {
             drive += (pixels.get(i) & 255) + (pixels.get(i + 1) & 255);
-            release += pixels.get(i + 2) & 255;
+            impact += pixels.get(i + 2) & 255;
         }
-        if (drive > 0) forced++;
-        if (release > 0) released++;
+        // t=0 was rendered before velocity was cleared. From the next
+        // tick on the surface has neither a pressure source nor an impact.
+        check((t == 0 ? drive > 0 : drive == 0) && impact == 0, "unexpected wake source at " + t);
         read("current");
         int x = Math.round((stopX - cx) / spacing);
         coastNear[t] = height(x + 3 * density, 0);
         coastFar[t] = height(x + 7 * density, 0);
+        if (t <= 10) {
+            float peak = 0f;
+            for (int i = -half; i < half; i++) for (int j = -3 * density; j < 3 * density; j++) {
+                peak = Math.max(peak, Math.abs(height(i, j)));
+            }
+            if (t == 0) sailingPeak = peak;
+            check(peak <= sailingPeak * 1.05f, "stop generated a higher wave");
+            followCrest(t, 0, x, 1, 0, 4 * density);
+            followCrest(t, 1, x - 10, 0, 1, 3 * density);
+            followCrest(t, 2, x - 10, 0, -1, 3 * density);
+            System.out.printf("[GPU] Unforced wake tick=%d peak=%.5f crest=%s%n", t, peak, Arrays.toString(crest));
+            if (t == 10) for (int d : crest) check(d >= 18, "stalled wake");
+        }
+        if (t == 7) {
+            float centre = height(x - 10, 0);
+            System.out.printf("[RETURN] sailing=%.6f stopped=%.6f%n", runningReturn, centre);
+            check(centre > 0f && centre < 1.30f * runningReturn, "sudden centreline surge");
+        }
         if (t == 22) shot("wave-stop");
         if (t != duration - 1) return;
         float near = 0, far = 0, tail = 0;
@@ -242,11 +308,50 @@ public class WaveUiTest extends ClientLauncher {
             if (i > 90) tail = Math.max(tail, Math.abs(coastFar[i]));
         }
         int first = arrival(coastNear, near), second = arrival(coastFar, far);
-        System.out.printf("[GPU] stopped forced=%d release=%d near=%.6f at %d far=%.6f at %d tail=%.6f%n",
-            forced, released, near, first, far, second, tail);
-        check(forced <= 4 && released == 1, "stationary ship keeps driving the wave");
+        System.out.printf("[GPU] stopped near=%.6f at %d far=%.6f at %d tail=%.6f%n",
+            near, first, far, second, tail);
         check(near > far && far > 0.005f && first < second && second < 64 && tail < far * 0.2f,
             "wake did not travel and fade after stopping");
+    }
+
+    // Full speed in deep water, then brake linearly for 18 ticks. Track the
+    // strongest crest ahead of the hull and in a stationary stern section.
+    private int brakeBow, brakeSide, brakeSection;
+
+    private void braking(int tick) {
+        if (tick == 0) {
+            map(false, false);
+            ship = spawn(UnitTypes.minke, -8);
+        }
+        int t = tick - 48;
+        ship.rotation = 0f;
+        ship.vel.set(ship.speed() * Math.min(1f, Math.max(0f, 1f - (t + 1) / 18f)), 0f);
+        if (t != 0 && t != 9 && t != 16 && t != 18) return;
+        read("input");
+        int bow = source(1, 0), stern = source(-2, 1);
+        if (t == 0) check(bow > 220 && stern > 210, "missing full-speed pressure");
+        if (t == 9) check(bow > 80 && bow < 165 && stern > 70 && stern < 130, "half speed pressure");
+        if (t == 16) check(bow > 0 && bow < 16 && stern > 0 && stern < 16, "slow hull still drives a high wave");
+        if (t == 18) check(bow == 0 && stern == 0, "braking left a stationary source");
+        read("current");
+        int x = Math.round((ship.x - cx) / spacing);
+        if (t == 0) brakeSection = x - 12;
+        int front = 8, side = 6;
+        for (int d = front + 1; d < 4 * density; d++) {
+            if (height(x + d, 0) > height(x + front, 0)) front = d;
+        }
+        for (int d = side + 1; d < 3 * density; d++) {
+            if (height(brakeSection, d) > height(brakeSection, side)) side = d;
+        }
+        System.out.printf("[BRAKE] tick=%d pressure=%d/%d bow=%d side=%d%n", t, bow, stern, front, side);
+        if (t == 0) {
+            brakeBow = front;
+            brakeSide = side;
+        }
+        if (t == 16) {
+            check(front >= brakeBow + 6 && height(x + front, 0) > 0.01f, "bow crest pinned while braking");
+            check(side >= brakeSide + 6 && height(brakeSection, side) > 0.001f, "stern crest pinned while braking");
+        }
     }
 
     private void shot(String name) {
@@ -378,7 +483,24 @@ public class WaveUiTest extends ClientLauncher {
     }
 
     private boolean[] raised;
-    private int wetSteps, drySteps;
+    private int wetSteps, drySteps, independentId = -1;
+    private EffectState ring, dust;
+
+    // Observe the engine's own effects before the renderer replaces the ripple.
+    private void captureFootEffects() {
+        if (raised == null) return;
+        ring = Groups.effect.find(e -> e.effect == Fx.ripple && e.time == 0f && e.within(walker, 24f));
+        dust = Groups.effect.find(e -> e.effect == Fx.unitLandSmall && e.time == 0f && e.within(walker, 24f));
+    }
+
+    private void independentRipple() {
+        if (raised == null || wetSteps != 0 || ring == null || dust == null) return;
+        // Same frame, position, scale and colour, but created after game update.
+        int count = Groups.effect.size();
+        Fx.ripple.at(ring.x, ring.y, ring.rotation, ring.color);
+        check(Groups.effect.size() == count + 1, "missing independent ripple control");
+        independentId = Groups.effect.index(count).id;
+    }
 
     // Atrax walks parallel to the shore. Each diagonal pair lands one foot
     // on sand and one in water. Observe the real gait without setting leg state.
@@ -398,7 +520,11 @@ public class WaveUiTest extends ClientLauncher {
             if (t == 4) Damage.dynamicExplosion(cx, cy - 36 * tilesize, 0f, 0f, 0f, 8f, false);
             return;
         }
-        if (t == 6) return;
+        if (t == 6) {
+            Events.run(EventType.Trigger.afterGameUpdate, this::captureFootEffects);
+            Events.run(EventType.Trigger.preDraw, this::independentRipple);
+            return;
+        }
         read("input");
         check((pixels.get(index(0, -density) + 3) & 255) > 0 && pixels.get(index(0, density) + 3) == 0,
             "missing shoreline in footfall probe");
@@ -409,34 +535,72 @@ public class WaveUiTest extends ClientLauncher {
             if (raised[i] && !legs[i].moving) {
                 if (world.tileWorld(foot.x, foot.y).floor().isLiquid) {
                     check(splash == null, "expected one water foot per stride");
+                    check(ring != null && ring.within(foot, 0.5f) && !ring.isAdded(), "native water foot ring");
+                    if (wetSteps == 0) check(Groups.effect.contains(e -> e.id == independentId && e.effect == Fx.ripple),
+                        "independent ripple removed");
                     splash = foot;
                     wetSteps++;
                 } else {
+                    check(dust != null && dust.within(foot, 0.5f) && dust.isAdded(), "missing dry foot dust");
                     drySteps++;
                 }
             }
             raised[i] = legs[i].moving;
         }
-        int sum = 0;
+        int sum = 0, peak = 0;
         float mx = 0f, my = 0f;
         for (int y = -3 * density; y < 3 * density; y++) for (int x = -half; x < half; x++) {
             int blue = pixels.get(index(x, y) + 2) & 255;
             if (blue == 0) continue;
             float wx = (x + 0.5f) * spacing, wy = (y + 0.5f) * spacing;
-            check(splash != null && splash.within(cx + wx, cy + wy, tilesize), "unexpected or repeated footfall");
+            check(splash != null && splash.within(cx + wx, cy + wy, 10f), "unexpected or repeated footfall");
             sum += blue;
+            peak = Math.max(peak, blue);
             mx += wx * blue;
             my += wy * blue;
         }
         if (t <= 18 || t >= 100) check(sum == 0, "footfall on first sight or at rest");
         if (splash != null) {
             check(sum > 0 && splash.within(cx + mx / sum, cy + my / sum, spacing), "missing or misplaced footfall");
+            var foot = walker.type.footRegion;
+            float size = foot != null && foot.found() ? foot.width * foot.scl() : walker.hitSize * 0.35f;
+            float previous = (0.12f + size * 0.018f) * walker.type.rippleScale;
+            System.out.printf("[GPU] Atrax foot=(%.3f,%.3f) blue peak=%d sum=%d previous=%.1f%n",
+                splash.x, splash.y, peak, sum, previous * 255f);
+            check(peak >= previous * 255f * 1.2f, "weak footfall impulse");
             if (wetSteps == 4) shot("wave-footsteps");
         }
         walker.vel.set(t >= 18 && t < 96 ? walker.type.speed : 0f, 0f);
         if (t == 120) {
+            Core.settings.put("animatedwater", false);
             check(wetSteps >= 4 && wetSteps == drySteps && !walker.moving(), "incomplete Atrax walk and stop");
             System.out.printf("[GPU] Atrax water=%d sand=%d, one pulse per wet foot only%n", wetSteps, drySteps);
+        }
+    }
+
+    // Continue walking with native animated water disabled. The local solver
+    // must take over without reviving the circle or using the shell queue.
+    private void fallbackSteps(int t) {
+        arc.struct.Seq<?> pulses = Reflect.get(effects, "footfalls");
+        check(!renderer.animateWater, "water animation still active");
+        if (ring != null) {
+            check(!ring.isAdded() && !pulses.isEmpty(), "missing fallback or duplicate circle");
+            Object pulse = pulses.peek();
+            check(ring.within(Reflect.<Float>get(pulse, "x"), Reflect.<Float>get(pulse, "y"), 0.01f)
+                && Reflect.get(pulse, "ripple") != null, "local wave not at foot");
+        }
+        walker.vel.set(t < 40 ? walker.type.speed : 0f, 0f);
+        if (t == 40) {
+            check(pulses.size >= 2 && Reflect.<arc.struct.Seq<?>>get(effects, "pulses").isEmpty(),
+                "footsteps must have a separate queue");
+            shot("wave-footsteps-local");
+        }
+        if (t == 106) {
+            check(pulses.isEmpty(), "lingering local foot waves");
+            raised = null;
+            ring = dust = null;
+            Core.settings.put("animatedwater", true);
+            System.out.println("[PASS] Local foot waves without native rings or lingering pulses");
         }
     }
 
@@ -712,6 +876,7 @@ public class WaveUiTest extends ClientLauncher {
                 liquids();
                 for (int x = 62; x <= 66; x++) world.tile(x, 54).setFloor(Blocks.deepwater.asFloor());
             }
+            if (frame == 64 || frame == 68 || frame == 72) returnFlow(frame - 64);
             if (frame < 72) {
                 ship.rotation = 0f;
                 ship.vel.set(1.05f, 0f);
@@ -720,8 +885,10 @@ public class WaveUiTest extends ClientLauncher {
                 wake();
             }
             if (frame >= 72 && frame < 72 + duration) stopping(frame - 72);
+            int brake = frame - 72 - duration;
+            if (brake >= 0 && brake < 67) braking(brake);
             // The first and third maps differ only in the viscosity of the same liquid.
-            int tick = frame - 90 - duration, interval = duration + 20;
+            int tick = brake - 67 - 18, interval = duration + 20;
             impact(tick, false, 0.5f, open, through);
             impact(tick - interval, true, 0.5f, coast, blocked);
             impact(tick - 2 * interval, false, 0.9f, null, thick);
@@ -731,7 +898,8 @@ public class WaveUiTest extends ClientLauncher {
                 verify();
             }
             int pressure = extra - scenes.length * 40;
-            if (pressure >= 487) salvo(pressure - 487);
+            if (pressure >= 594) salvo(pressure - 594);
+            else if (pressure >= 487) fallbackSteps(pressure - 487);
             else if (pressure >= 366) footsteps(pressure - 366);
             else if (pressure >= 141) sinking(pressure - 141);
             else if (pressure >= 0) hovering(pressure);

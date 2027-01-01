@@ -13,6 +13,7 @@ import arc.graphics.gl.Shader;
 import arc.math.Mat;
 import arc.math.Mathf;
 import arc.math.geom.Rect;
+import arc.math.geom.Vec2;
 import arc.struct.Seq;
 import arc.util.Log;
 import mindustry.content.Blocks;
@@ -22,6 +23,7 @@ import mindustry.game.Team;
 import mindustry.gen.Unit;
 import mindustry.graphics.Layer;
 import mindustry.graphics.Shaders;
+import mindustry.type.Planet;
 import mindustry.type.UnitType;
 import mindustry.world.Tile;
 import mindustry.world.meta.Attribute;
@@ -37,10 +39,15 @@ import static mindustry.Vars.*;
 final class Sunlight {
     static final String setting = "detuned-string-side-shadows";
     static final String lengthSetting = "detuned-string-shadow-length";
+    static final String binarySetting = "detuned-string-binary-sun";
     static final String solarSetting = "detuned-string-solar-shadows";
     private static final float length = Mathf.len(UnitType.shadowTX, UnitType.shadowTY);
     static final float sx = UnitType.shadowTX / length, sy = UnitType.shadowTY / length;
     private static final float stockLayer = Layer.block - 1f;
+    // Directions towards each star, in units of the vanilla vertical reach.
+    final Vec2 primary = new Vec2(), secondary = new Vec2();
+    float companion;
+    private float extent;
     private final Rect bounds = new Rect();
     private final float[] quad = new float[24];
     private int[] heights = new int[0], reachMask = new int[0];
@@ -48,20 +55,23 @@ final class Sunlight {
     private FrameBuffer footprint;
     private boolean noMask;
     private int maskX, maskY, density;
-    private Shader shader;
+    private Shader shader, turretFilter;
     private final Seq<Unit> units = new Seq<>();
     private TextureRegion sprite;
     private ShadowPass replacement;
     private boolean enabled;
+    boolean lightingPack;
     private float scale = 1f;
     private Team viewer;
     private Boolf<Tile> replaced;
 
     void load() {
+        lightingPack = mods.locateMod("detuned-string-lighting") != null;
         try {
             shader = new Shader(tree.get("shaders/detuned-string-sun.vert"), tree.get("shaders/detuned-string-sun.frag")) {
                 @Override public void apply() {
-                    setUniformf("u_slope", sx / sy);
+                    setUniformf("u_rays", primary.x, primary.y, secondary.x, secondary.y);
+                    setUniformf("u_companion", companion);
                     setUniformf("u_length", scale);
                     setUniformi("u_unit", sprite == null ? 0 : 1);
                     if (sprite == null && footprint != null) {
@@ -80,6 +90,7 @@ final class Sunlight {
                     }
                 }
             };
+            turretFilter = new Shader(tree.get("shaders/detuned-string-turret.vert"), Core.files.internal("shaders/default.frag"));
             replacement = new ShadowPass();
             Log.info("[detuned-string] Directional shadow shader ready.");
         } catch (RuntimeException ex) {
@@ -101,6 +112,8 @@ final class Sunlight {
         clear();
         if (replacement != null) replacement.dispose();
         if (shader != null) shader.dispose();
+        if (turretFilter != null) turretFilter.dispose();
+        turretFilter = null;
         replacement = null;
         shader = null;
     }
@@ -116,6 +129,42 @@ final class Sunlight {
         return Mathf.clamp(base * (1.5f - 0.5f * Mathf.clamp(solar, 0f, 2f)), 0.5f, 1.5f);
     }
 
+    // Resolve content by name so the standalone jar needs no planet classes
+    // from Detuned String. Planet.getOrbitAngle() reads the shared ephemeris.
+    private void lights() {
+        primary.set(sx / sy, 1f);
+        secondary.set(primary);
+        extent = 1f;
+        companion = 0f;
+        if (!enabled) return;
+        var planet = state.rules.sector == null ? state.rules.planet : state.rules.sector.planet;
+        float a, b;
+        if (planet != null && planet.name.equals("detuned-string-chorda")) {
+            Planet first = content.planet("detuned-string-yaoyang"), second = content.planet("detuned-string-chaoyang");
+            if (first == null || second == null) return;
+            float angle = planet.getOrbitAngle();
+            a = star(primary, planet.orbitRadius, first.orbitRadius, first.getOrbitAngle() - angle, 1.70f);
+            b = star(secondary, planet.orbitRadius, second.orbitRadius, second.getOrbitAngle() - angle, 0.75f);
+        } else if (lightingPack && Core.settings.getBool(binarySetting, false)) {
+            // Standalone maps have no binary ephemeris. Use Chorda at quadrature.
+            a = star(primary, 15f, 2.4f, 90f, 1.70f);
+            b = star(secondary, 15f, 3.0f, -90f, 0.75f);
+        } else {
+            return;
+        }
+        companion = b / (a + b);
+        extent = Math.max(Math.max(primary.x, primary.y), Math.max(secondary.x, secondary.y));
+    }
+
+    // Rotate the stock light by the star's apparent angular offset from the
+    // barycentre. Weight each shadow by the light lost at this distance.
+    private static float star(Vec2 ray, float orbit, float radius, float phase, float luminosity) {
+        float along = orbit - radius * Mathf.cosDeg(phase), across = radius * Mathf.sinDeg(phase);
+        float distance2 = along * along + across * across;
+        ray.set(sx / sy * along + across, along - sx / sy * across).scl(1f / Mathf.sqrt(distance2));
+        return luminosity / distance2;
+    }
+
     void schedule(Team team, Boolf<Tile> replaced) {
         this.replaced = replaced;
         viewer = team;
@@ -123,6 +172,7 @@ final class Sunlight {
         // Leave another renderer's custom darkness shader in control.
         enabled = shader != null && Core.settings.getBool(setting, true)
             && Shaders.darkness != null && Shaders.darkness.getClass() == Shaders.DarknessShader.class;
+        lights();
         float z = Draw.z();
         if (enabled) {
             scale = shadowScale();
@@ -130,8 +180,23 @@ final class Sunlight {
             Draw.draw(Layer.debris - 1.2f, this::drawUnits);
             Draw.drawRange(stockLayer, 0.0001f, replacement::begin, replacement::restore);
             Draw.draw(stockLayer + 0.05f, this::draw);
+            // DrawTurret, support turrets/drivers and point defence draw
+            // their own sprite shadows independently of the map fringe.
+            filterTurrets(Layer.turret - 0.5f);
+            filterTurrets(Layer.turret);
+            filterTurrets(Layer.block);
         }
         Draw.z(z);
+    }
+
+    private void filterTurrets(float layer) {
+        // Leave any shader another mod installed for this layer untouched.
+        Shader normal = Draw.getShader();
+        Draw.drawRange(layer, 0.0001f, () -> {
+            if (Draw.getShader() == normal) Draw.shader(turretFilter);
+        }, () -> {
+            if (Draw.getShader() == turretFilter) Draw.shader();
+        });
     }
 
     // Material is read from the receiving tile. Never infer it from the caster's centre.
@@ -151,7 +216,8 @@ final class Sunlight {
             * scale * (1f - unit.drownTime);
     }
 
-    // Called only for visible, surfaced units. Do not duplicate native aircraft shadows.
+    // Surface units need a contact shadow. WaterReflection handles the
+    // stock airborne silhouette in place, at its own layer and altitude.
     void unit(Unit unit) {
         var type = unit.type;
         if (enabled && !type.flying && !unit.isFlying() && type.shadowRegion != null && type.shadowRegion.found()) {
@@ -173,8 +239,17 @@ final class Sunlight {
                     Draw.flush();
                     sprite = type.shadowRegion;
                 }
-                silhouette(unit.x + UnitType.shadowTX * reach, unit.y + UnitType.shadowTY * reach,
-                    unit.rotation - 90f, opacity * (1f - unit.drownTime));
+                opacity *= 1f - unit.drownTime;
+                float offset = UnitType.shadowTY * reach;
+                float first = opacity * (1f - companion);
+                silhouette(unit.x + primary.x * offset, unit.y + primary.y * offset,
+                    unit.rotation - 90f, first);
+                if (companion > 0f) {
+                    // Source-over composition must retain the single-sun total
+                    // opacity wherever both complete silhouettes coincide.
+                    silhouette(unit.x + secondary.x * offset, unit.y + secondary.y * offset,
+                        unit.rotation - 90f, opacity * companion / (1f - first));
+                }
             }
         } finally {
             Draw.shader();
@@ -298,7 +373,7 @@ final class Sunlight {
                 }
                 Draw.vert(r.texture, quad, 0, quad.length);
                 heights[p] = 0;
-                int span = Math.min(margin, Mathf.ceil(height / 125f * scale + 0.25f));
+                int span = Math.min(margin, Mathf.ceil((height / 125f * scale + 0.34f) * extent));
                 for (int y = 0; y <= Math.min(j, span); y++) for (int x = 0; x <= Math.min(i, span); x++) {
                     int receiver = p - y * cols - x;
                     reachMask[receiver] = Math.max(reachMask[receiver], height);
@@ -322,7 +397,7 @@ final class Sunlight {
         if (x0 >= x1 || y0 >= y1) return;
         // The longest caster spans 1.6 tiles before scaling. Include the soft
         // edge on grass and a third row only if the ray can reach it.
-        boolean extended = 1.6f * scale + 0.25f > 2f;
+        boolean extended = (1.6f * scale + 0.34f) * extent > 2f;
         int margin = extended ? 3 : 2;
         int stride = x1 - x0 + margin, size = stride * (y1 - y0 + margin);
         if (heights.length < size) {

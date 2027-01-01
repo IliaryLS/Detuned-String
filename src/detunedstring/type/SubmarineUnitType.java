@@ -13,6 +13,7 @@ import detunedstring.graphics.WaterInteraction;
 import detunedstring.world.water.WaterSurface;
 import mindustry.Vars;
 import mindustry.ai.UnitStance;
+import mindustry.async.PhysicsProcess;
 import mindustry.game.Team;
 import mindustry.gen.EntityMapping;
 import mindustry.gen.Unit;
@@ -121,6 +122,12 @@ public class SubmarineUnitType extends UnitType {
         }
 
         @Override public int classId() { return entityId; }
+
+        // Physics follows the confirmed dive, even during sonar contact.
+        // The animated waterline is client-only and can lag behind it.
+        @Override public int collisionLayer() {
+            return DiveAbility.submerged(this) ? PhysicsProcess.layerUnderwater : super.collisionLayer();
+        }
 
         @Override public boolean inFogTo(Team viewer) {
             return super.inFogTo(viewer) || DiveAbility.hidden(this, viewer);
