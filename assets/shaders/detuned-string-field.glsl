@@ -9,15 +9,20 @@ float waveHeight(vec2 uv){
 }
 
 // Returned values are world-space refraction, relative brightness, and
-// horizontal bend for a reflected silhouette at this same surface point.
+// curvature for breaking up a reflection at this same surface point.
 vec4 waveField(vec2 pos){
     if(u_area.z == 0.0) return vec4(0.0);
     vec2 uv = (pos - u_area.xy) * u_area.zw;
     if(any(lessThan(uv, u_cell)) || any(greaterThan(uv, 1.0 - u_cell))) return vec4(0.0);
     vec4 source = texture2D(u_source, uv);
     if(source.a < 0.003) return vec4(0.0);
-    vec2 x = vec2(u_cell.x, 0.0), y = vec2(0.0, u_cell.y);
-    vec2 slope = vec2(waveHeight(uv+x) - waveHeight(uv-x), waveHeight(uv+y) - waveHeight(uv-y));
+    // A rotated stencil averages the slope across the orthogonal direction
+    // using the same four bilinear reads, including between simulation cells.
+    vec2 d = 0.70 * u_cell;
+    float ne = waveHeight(uv + d), sw = waveHeight(uv - d);
+    float nw = waveHeight(uv + vec2(-d.x, d.y)), se = waveHeight(uv + vec2(d.x, -d.y));
+    vec2 slope = vec2(ne + se - nw - sw, ne + nw - se - sw) / 1.40;
+    float curvature = abs(ne + nw + se + sw - 4.0 * waveHeight(uv));
     // A sub-texel deadband prevents the last rounding bit from shimmering.
     slope = sign(slope) * max(abs(slope) - 0.00055, vec2(0.0));
     vec2 offset = clamp(-17.0 * slope, -1.45, 1.45);
@@ -25,5 +30,5 @@ vec4 waveField(vec2 pos){
     if(texture2D(u_source, bank).a < source.a * 0.88) offset = vec2(0.0);
     float light = clamp(dot(slope, vec2(-0.678, -0.735)) * 5.6, -0.16, 0.33);
     float crest = source.r * 0.69 - source.g * 0.14;
-    return vec4(offset, clamp(light + crest, -0.22, 0.48), offset.x + 0.28 * offset.y);
+    return vec4(offset, clamp(light + crest, -0.22, 0.48), curvature);
 }

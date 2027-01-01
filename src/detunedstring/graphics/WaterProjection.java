@@ -18,6 +18,7 @@ final class WaterProjection {
     private final float[] corners = new float[16], a = new float[32], b = new float[32], quad = new float[24];
     private Team viewer;
     private boolean wakePass, release;
+    private float inverseBeam;
 
     static Color color(Tile tile) {
         Color base = tile.getFloorColor();
@@ -50,7 +51,9 @@ final class WaterProjection {
     }
 
     private float wakeMix(Tile t, float light) {
-        return wakePass ? packed(release ? Color.white : Color.black, light) : packed(color(t), light);
+        if (!wakePass) return packed(color(t), light);
+        // One wave texel is one world unit. Pass its width in ribbon coordinates.
+        return Color.toFloatBits(release ? 1f : 0f, inverseBeam, 0f, Mathf.clamp(0.5f + 0.5f * light));
     }
 
     boolean liquid(int x, int y) {
@@ -79,6 +82,7 @@ final class WaterProjection {
     /** Wake UVs measure signed distance across the beam and distance aft in hull lengths. */
     void strip(float ax, float ay, float nx, float ny, float start, float bx, float by, float mx, float my,
                float end, float halfBeam) {
+        inverseBeam = Math.min(1f, 1f / halfBeam);
         // Project the sun onto the segment's average port and forward axes before widening the strip.
         float portX = (nx + mx) * 0.5f, portY = (ny + my) * 0.5f;
         float portLight = -portX * Sunlight.sx - portY * Sunlight.sy;

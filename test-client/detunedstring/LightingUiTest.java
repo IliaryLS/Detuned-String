@@ -20,6 +20,7 @@ import mindustry.ai.UnitStance;
 import mindustry.content.Blocks;
 import mindustry.content.UnitTypes;
 import mindustry.core.GameState.State;
+import mindustry.entities.abilities.Ability;
 import mindustry.game.EventType;
 import mindustry.game.Team;
 import mindustry.gen.Unit;
@@ -38,6 +39,8 @@ public class LightingUiTest extends ClientLauncher {
     private int frame;
     private byte[] on, off, sinking;
     private Unit ship, plane, overIce;
+    private float stockTrail;
+    private boolean hiddenTrail;
     private Unit probe;
     private byte[] baseline, black;
     private Color outline, matte;
@@ -128,7 +131,21 @@ public class LightingUiTest extends ClientLauncher {
         unit(UnitTypes.scepter, 73, 51, 224);
         unit(UnitTypes.horizon, 77, 50, 326);
         unit(UnitTypes.flare, 59, 60, 324);
-        unit(UnitTypes.risso, 67, 44, 12);
+        ship = unit(UnitTypes.risso, 67, 44, 12);
+    }
+
+    // UnitType draws abilities just before WaterMove reads the two ribbon widths.
+    private void probeTrail() {
+        stockTrail = ship.type.trailScl;
+        float engine = UnitTypes.zenith.trailScl;
+        var previous = ship.abilities;
+        ship.abilities = java.util.Arrays.copyOf(previous, previous.length + 1);
+        ship.abilities[previous.length] = new Ability() {
+            @Override public void draw(Unit u) {
+                hiddenTrail = u.type.trailScl == 0f && UnitTypes.zenith.trailScl == engine;
+                u.abilities = previous;
+            }
+        };
     }
 
     private byte[] shot(String name) {
@@ -266,13 +283,7 @@ public class LightingUiTest extends ClientLauncher {
         float reach = 16f * probe.type.cellRegion.scl();
         float wingX = probe.x + reach * Mathf.cosDeg(probe.rotation - 90f);
         float wingY = probe.y - drop() + reach * Mathf.sinDeg(probe.rotation - 90f);
-        probe.type.outlineColor = outline;
-        probe.type.shadowRegion = originalMask;
-        probe.type.region = originalBody;
-        probe.type.cellRegion = originalCell;
-        probe.type.drawCell = originalDrawCell;
-        matte = null;
-        marker.dispose();
+        restoreProbe();
 
         // Red/green distinguishes Sharded gold (1.21) from the paint (1.54)
         // without relying on the local brightness or the surface opacity.
@@ -299,6 +310,49 @@ public class LightingUiTest extends ClientLauncher {
             probe.type.name, visible, orange, gold, wing, spill);
         check(visible > 40 && orange == (aircraft ? visible : 0), "aircraft paint");
         check(spill == 0 && (!aircraft || (gold > 40 && wing > 12)), "reflected cell colour, size or eligibility");
+    }
+
+    private void restoreProbe() {
+        probe.type.outlineColor = outline;
+        probe.type.shadowRegion = originalMask;
+        probe.type.region = originalBody;
+        probe.type.cellRegion = originalCell;
+        probe.type.drawCell = originalDrawCell;
+        matte = null;
+        marker.dispose();
+    }
+
+    private boolean originalWobble;
+    private double calmY, calmSpread, peakMotion;
+
+    // A stationary lamp above a sinking ship. Sum red minus blue across
+    // each row to isolate gold from the grey hull and ignore horizontal sway.
+    private void reflectedWave(int t) {
+        check(probe.within(64 * tilesize, 24 * tilesize, 0.01f), "reflection probe moved");
+        var p = Core.camera.project(probe.x, probe.y - drop());
+        byte[] image = ScreenUtils.getFrameBufferPixels(Math.round(p.x) - 32, Math.round(p.y) - 32, 64, 64, false);
+        double light = 0, y = 0, yy = 0;
+        for (int i = 0; i < image.length; i += 4) {
+            int weight = Math.max(0, (image[i] & 255) - (image[i + 2] & 255));
+            int row = i / (4 * 64);
+            light += weight;
+            y += weight * row;
+            yy += weight * row * row;
+        }
+        check(light > 100, "lost reflected light");
+        y /= light;
+        double spread = Math.sqrt(Math.max(0, yy / light - y * y));
+        if (t == 0) {
+            calmY = y;
+            calmSpread = spread;
+            ship.kill();
+        }
+        double motion = Math.max(Math.abs(y - calmY), spread - calmSpread);
+        if (t > 20 && t < 100) peakMotion = Math.max(peakMotion, motion);
+        if (t == 270) {
+            System.out.printf("Vertical reflection peak=%.3fpx tail=%.3fpx%n", peakMotion, motion);
+            check(peakMotion > 0.6 && motion < 0.4 && Math.abs(spread - calmSpread) < 0.4, "vertical wave response");
+        }
     }
 
     // A fixed, asymmetric test mask isolates the nose, including at diagonal
@@ -416,7 +470,11 @@ public class LightingUiTest extends ClientLauncher {
                     installation();
                     inlet();
                 }
-                case 37 -> state.set(State.paused);
+                case 36 -> probeTrail();
+                case 37 -> {
+                    check(hiddenTrail && stockTrail > 0f && ship.type.trailScl == stockTrail, "ship trail draw and restore");
+                    state.set(State.paused);
+                }
                 case 41 -> {
                     on = shot("ice-on");
                     Core.settings.put(iceKey, false);
@@ -494,26 +552,41 @@ public class LightingUiTest extends ClientLauncher {
                 case 379 -> {
                     checkPaint(false);
                     probe.remove();
+                    Core.settings.put("animatedwater", true);
+                    state.set(State.playing);
+                    ship = unit(UnitTypes.risso, 64, 18, 90);
+                    probeBody(unit(UnitTypes.zenith, 64, 24, 0));
+                    originalWobble = probe.type.wobble;
+                    probe.type.wobble = false;
+                    probe.type.cellRegion = new TextureRegion(marker, 112, 16, 8, 8);
+                    probe.type.drawCell = true;
+                }
+                case 661 -> {
+                    probe.type.wobble = originalWobble;
+                    restoreProbe();
+                    probe.remove();
+                    state.set(State.paused);
                     shapeScene();
                 }
-                case 383 -> {
+                case 665 -> {
                     baseline = ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
                     world.tile(67, 23).setBlock(Blocks.coreAcropolis, Team.sharded);
                     world.tile(64, 20).setBlock(Blocks.worldMessage, Team.sharded);
                     world.tile(60, 22).setBlock(Blocks.powerNodeLarge, Team.sharded);
                     Core.settings.put("detuned-string-side-shadows", false);
                 }
-                case 387 -> {
+                case 669 -> {
                     shot("shadow-contours-stock");
                     Core.settings.put("detuned-string-side-shadows", true);
                 }
-                case 390 -> {
+                case 672 -> {
                     checkContours();
                     System.out.println("[PASS] Lighting, ice, vanilla wrecks and non-square building shadows");
                     System.exit(0);
                 }
             }
-            if (frame >= 75 && plane.isAdded()) plane.elevation = Math.min(plane.elevation, 0.035f);
+            if (frame >= 75 && frame < 379 && plane.isAdded()) plane.elevation = Math.min(plane.elevation, 0.035f);
+            if (frame >= 390 && frame <= 660) reflectedWave(frame - 390);
         } catch (Throwable t) {
             t.printStackTrace();
             System.exit(1);

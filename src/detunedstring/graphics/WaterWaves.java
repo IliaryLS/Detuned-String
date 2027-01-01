@@ -181,6 +181,10 @@ final class WaterWaves {
         hits[hitCount++] = strength;
     }
 
+    boolean active() {
+        return active;
+    }
+
     boolean schedule(float time, boolean sailing) {
         restore();
         if (sailing || hitCount > 0) until = time + 125f;

@@ -9,6 +9,14 @@ float rim(float x, float width){
     return 1.0 - smoothstep(0.0, width, abs(x));
 }
 
+// Convolve thin crests with a grid-sized kernel before rasterising them.
+// The width ratio keeps the integrated impulse stable on narrow hulls.
+float filteredRim(float x, float width){
+    float pixel = 1.52 * v_water.g;
+    float sigma = sqrt(width * width + pixel * pixel);
+    return rim(x, sigma) * (width / sigma);
+}
+
 // R/G drive the bow and stern. B records a one-tick impact. In the
 // unanimated fallback, draw this same ribbon directly in the liquid colour.
 void main(){
@@ -17,11 +25,21 @@ void main(){
         gl_FragColor = vec4(0.0, 0.0, edge * edge * v_wake.r, 0.0);
         return;
     }
-    float bank = (v_wake.g * 2.0 - 1.0) * sign(v_uv.x);
+    float bank = (v_wake.g * 2.0 - 1.0) * clamp(3.0 * v_uv.x, -1.0, 1.0);
     float tail = v_wake.b * 8.0;
     float y = v_uv.y, x = abs(v_uv.x) * (1.0 + 0.085 * bank);
     float life = v_wake.r * (1.0 - smoothstep(0.46 * tail, tail, y)) * (1.0 - 0.27 * bank);
     float d = max(0.0, y - 0.38);
+    if(u_mode == 3){
+        // Entrained air washes out the water behind the propellers. Draw it
+        // separately so its colour and persistence cannot power the solver.
+        float spread = 0.72 + 0.27 * d;
+        float wash = (1.0 - smoothstep(0.04, spread, x)) * smoothstep(0.63, 1.12, y);
+        float fade = 1.0 - smoothstep(1.10, 4.25, y);
+        vec3 tint = mix(v_water, vec3(0.34, 0.93, 0.91), 0.72);
+        gl_FragColor = vec4(tint, 0.42 * wash * fade * life);
+        return;
+    }
     float blade = 1.50 * sqrt(max(0.0, y + 0.021));
     float lip = x - min(blade, 0.93 + 0.53 * d);
     float bow = 1.0 - smoothstep(0.12, 0.81, y);
@@ -33,15 +51,15 @@ void main(){
     float shadow = rim(abs(lip) - 0.095, 0.133 + 0.04 * d) * 0.15 * max(0.0, -sign(lip) * facing);
     if(u_mode == 1){
         float power = life * smoothstep(-0.014, 0.059, y);
-        float outer = rim(lip, 0.13 + 0.05 * d);
+        float outer = filteredRim(lip, 0.13 + 0.05 * d);
         float bowWave = outer * (0.48 + 0.46 * bow) * power;
         float aft = smoothstep(0.48, 0.9, y);
-        float stern = rim(x - (0.62 + 0.29 * d), 0.14 + 0.04 * d) * aft * power;
+        float stern = filteredRim(x - (0.62 + 0.29 * d), 0.14 + 0.04 * d) * aft * power;
         if(v_water.r > 0.5){
             // At rest the V becomes a single displacement in the same field
             // as impacts. Broaden its crest so it survives grid diffusion.
-            float front = rim(lip, 0.28 + 0.06 * d) * (0.31 + 0.46 * bow);
-            float trail = rim(x - (0.62 + 0.29 * d), 0.28 + 0.06 * d) * 0.45 * aft;
+            float front = filteredRim(lip, 0.28 + 0.06 * d) * (0.31 + 0.46 * bow);
+            float trail = filteredRim(x - (0.62 + 0.29 * d), 0.28 + 0.06 * d) * 0.45 * aft;
             gl_FragColor = vec4(0.0, 0.0, max(front, trail) * power, 0.0);
         }else{
             gl_FragColor = vec4(bowWave + 0.38 * stern, 0.76 * stern + 0.32 * aft * outer * power, 0.0, 0.0);

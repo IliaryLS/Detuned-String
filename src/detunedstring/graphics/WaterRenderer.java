@@ -12,6 +12,7 @@ import arc.graphics.gl.Shader;
 import arc.math.Mathf;
 import arc.math.geom.Rect;
 import arc.struct.IntMap;
+import arc.struct.ObjectFloatMap;
 import arc.struct.Seq;
 import arc.util.Log;
 import arc.util.Time;
@@ -21,7 +22,9 @@ import mindustry.game.Team;
 import mindustry.gen.Groups;
 import mindustry.gen.Icon;
 import mindustry.gen.Unit;
+import mindustry.gen.WaterMovec;
 import mindustry.graphics.Layer;
+import mindustry.type.UnitType;
 
 import static mindustry.Vars.*;
 
@@ -41,6 +44,7 @@ public final class WaterRenderer {
     private final WaterOrdnance ordnance = new WaterOrdnance();
     private final Seq<Pulse> pulses = new Seq<>();
     private final IntMap<Track> tracks = new IntMap<>();
+    private final ObjectFloatMap<UnitType> trailWidths = new ObjectFloatMap<>();
     private final Seq<WaterImpact> wrecks = new Seq<>();
     private Team viewer;
     private boolean reflect, ice;
@@ -85,6 +89,7 @@ public final class WaterRenderer {
         Events.on(EventType.ResetEvent.class, e -> clear());
         Events.on(EventType.WorldLoadEvent.class, e -> clear());
         Events.on(EventType.DisposeEvent.class, e -> {
+            restoreTrails();
             clear();
             sunlight.dispose();
             waves.dispose();
@@ -93,6 +98,32 @@ public final class WaterRenderer {
         });
         Events.run(EventType.Trigger.afterGameUpdate, () -> now += Time.delta);
         Events.run(EventType.Trigger.draw, this::draw);
+        Events.run(EventType.Trigger.drawOver, this::hideTrails);
+        Events.run(EventType.Trigger.postDraw, this::restoreTrails);
+        // Recover before the next simulation tick if another draw handler aborted the frame.
+        Events.run(EventType.Trigger.update, this::restoreTrails);
+    }
+
+    // WaterMove reads trailScl for both ribbons immediately after UnitType.draw.
+    // Keep the native trail history intact, including when the wake shader fails.
+    private void hideTrails() {
+        if (wake == null || player == null || !state.isGame()) return;
+        for (var track : tracks.values()) {
+            if (track.seen != pass || track.lost >= 0f || !(track.unit instanceof WaterMovec)) continue;
+            UnitType type = track.unit.type;
+            if (!type.naval || type.trailScl == 0f) continue;
+            if (!type.isVanilla() && !"detuned-string".equals(type.minfo.mod.name)) continue;
+            trailWidths.put(type, type.trailScl);
+            type.trailScl = 0f;
+        }
+    }
+
+    private void restoreTrails() {
+        if (trailWidths.isEmpty()) return;
+        for (var entry : trailWidths) {
+            if (entry.key.trailScl == 0f) entry.key.trailScl = entry.value;
+        }
+        trailWidths.clear();
     }
 
     private void clear() {
@@ -198,13 +229,16 @@ public final class WaterRenderer {
         if (reflect || ice) reflection.schedule(viewer, reflect, ice);
         Groups.unit.intersect(view.x, view.y, view.width, view.height, this::unit);
         Draw.z(Layer.debris + 0.2f);
-        boolean sailing = false;
+        boolean sailing = false, aerated = false;
         var it = tracks.entries();
         while (it.hasNext()) {
             var t = it.next().value;
             if (t.lost >= 0f) {
                 if (now - t.lost > 66f || !view.contains(t.bowX, t.bowY) || !surface.visible(t.bowX, t.bowY)) it.remove();
-                else if (t.samples > 0 && (t.moving >= 0.035f || t.release > 0f)) sailing = true;
+                else {
+                    sailing |= t.samples > 0 && t.moving >= 0.035f;
+                    aerated |= t.wash() > 0f;
+                }
                 continue;
             }
             if (t.seen != pass || t.unit != Groups.unit.getByID(t.unit.id)) it.remove();
@@ -212,6 +246,7 @@ public final class WaterRenderer {
             else {
                 t.breakFoam();
                 if (t.samples > 0 && (t.moving >= 0.035f || t.release > 0f)) sailing = true;
+                aerated |= t.wash() > 0f;
             }
         }
         Draw.z(Layer.debris - 0.4f);
@@ -229,6 +264,7 @@ public final class WaterRenderer {
         ordnance.flush(this);
         boolean gpu = waves.schedule(now, sailing);
         if (!gpu && sailing && wake != null) Draw.draw(Layer.debris - 0.65f, this::drawWakes);
+        if (aerated && wake != null) Draw.draw(Layer.debris - 0.66f, this::drawWash);
         Draw.z(Layer.debris - 0.54f);
         for (int i = pulses.size - 1; i >= 0; i--) {
             if (!pulses.get(i).draw(gpu)) pulses.remove(i);
@@ -236,6 +272,15 @@ public final class WaterRenderer {
         Lines.stroke(stroke);
         Draw.reset();
         Draw.z(z);
+    }
+
+    private void drawWash() {
+        waves.mode = 3;
+        try {
+            drawWakes();
+        } finally {
+            waves.mode = 0;
+        }
     }
 
     private void drawWakes() {
@@ -262,7 +307,7 @@ public final class WaterRenderer {
                 tracks.put(u.id, track = new Track(u, dived));
             }
             // The stock centred footstep rings overlap at sailing speed. Leave
-            // WaterMove's native trails and any custom walk sounds/effects alone.
+            // custom walk sounds/effects alone.
             if (!u.type.emitWalkSound && u.floorOn().walkEffect == Fx.ripple && !state.isPaused()) u.splashTimer = 0f;
             track.sample();
         }
@@ -280,7 +325,7 @@ public final class WaterRenderer {
         final float[] xs = new float[count], ys = new float[count], headings = new float[count],
             turns = new float[count], strengths = new float[count], births = new float[count];
         int cursor, seen;
-        float last, angle, moving, bank, momentum, release;
+        float last, angle, moving, bank, momentum, release, aeration;
         float foamX, foamY, foamStart = -60f;
         float lost = -1f, bowX, bowY, heading;
         int samples;
@@ -320,6 +365,7 @@ public final class WaterRenderer {
                 momentum = moving = 0f;
                 return;
             }
+            aeration = moving;
             momentum = Math.max(speed, momentum * 0.93f);
             if (!dived && speed > 0.55f && Math.abs(bank) > 0.055f && now - foamStart >= 32f) {
                 // A small stock ripple breaks away on the outside of the turn.
@@ -350,11 +396,19 @@ public final class WaterRenderer {
             Draw.z(z);
         }
 
+        float wash() {
+            if (samples < 2 || dived) return 0f;
+            float age = now - births[cursor];
+            return aeration * Mathf.clamp((52f - age) / 46f);
+        }
+
         // A swept ribbon follows old stern positions. Hold the bow to the current
         // heading and let the outside wake fan out through the turn.
         void breakers() {
             boolean detach = release > 0f && waves.mode == 1;
-            if (samples == 0 || (!detach && moving < 0.035f)) return;
+            boolean wash = waves.mode == 3;
+            float strength = wash ? wash() : detach ? release : moving < 0.035f ? 0f : Mathf.sqrt(moving);
+            if (samples == 0 || strength <= 0f) return;
             float fade = lost < 0f ? 1f : Mathf.clamp(1f - (now - lost) / 66f);
             float rot = lost < 0f && !detach ? unit.rotation : heading;
             float px = lost < 0f && !detach ? unit.x : bowX, py = lost < 0f && !detach ? unit.y : bowY;
@@ -373,8 +427,8 @@ public final class WaterRenderer {
             // In the GPU pass the spare mix colour carries a one-step
             // release flag. In the fallback it still carries the floor colour.
             surface.release(detach);
-            Draw.color((detach ? release : Mathf.sqrt(moving)) * fade, 0.5f + bank * 0.5f, Mathf.clamp(end / 8f), 1f);
-            surface.strip(px + c * length * 0.65f, py + s * length * 0.65f, -s, c, -0.15f,
+            Draw.color(strength * fade, 0.5f + bank * 0.5f, Mathf.clamp(end / 8f), 1f);
+            if (!wash) surface.strip(px + c * length * 0.65f, py + s * length * 0.65f, -s, c, -0.15f,
                 x, y, -s, c, 0.60f, halfBeam);
             float aft = 0.60f;
             for (int k = 0; k < span; k++) {

@@ -43,14 +43,15 @@ float waterWeight(){
     return w;
 }
 
-vec4 bank(float bend, out float depth){
+vec4 bank(float bend, float rise, out float depth){
     // Reflect towards the viewer, independently of the sun's diagonal cast.
     // A small horizontal component keeps the west face visible at a corner.
     float slope = max(0.032, 0.12 + 0.36 * bend);
     bool west = mod(floor(v_edge.z + 0.5), 8.0) >= 4.0;
     float rotation = mod(floor(v_edge.z + 0.5), 4.0);
-    float travel = west ? -v_edge.x / slope : -v_edge.y;
-    float along = west ? v_edge.y + travel : v_edge.x + travel * slope;
+    float edgeY = v_edge.y + rise * u_tileScale;
+    float travel = west ? -v_edge.x / slope : -edgeY;
+    float along = west ? edgeY + travel : v_edge.x + travel * slope;
     depth = travel / min(1.95, 1.54 * v_edge.w);
     if(along < 0.0 || along >= 1.0 || depth < 0.0 || depth >= 1.0) discard;
     // Expose more of the lower facade in ice, without reflecting the roof.
@@ -79,17 +80,31 @@ float softMask(vec2 uv, float radius, float weight){
     return mix(centre, (centre + sides + corners) / 9.0, weight);
 }
 
+// The world axes rotate into the body, with V pointing down the atlas.
+vec2 localShift(vec2 delta){
+    return (v_region.zw * delta.x + vec2(v_region.w, -v_region.z) * delta.y) * u_invSize;
+}
+
+// Premultiply before filtering so a bright lamp cannot bleed atlas colours.
+vec4 cell(vec2 p){
+    vec2 q = (p - .5) * u_cellScale.xy + .5;
+    if(min(q.x, q.y) < 0. || max(q.x, q.y) >= 1.) return vec4(0.);
+    q = clamp(q, u_cellScale.zw, 1. - u_cellScale.zw);
+    vec4 lamp = texture2D(u_lamp, u_cellRect.xy + q * u_cellRect.zw) * u_cellTint;
+    return vec4(lamp.rgb * lamp.a, lamp.a);
+}
+
 // Keep the authored colour boundaries. Re-light the palette instead of
 // treating the sprite as a height field. Only the hull supplies armour colours.
-vec4 underside(vec2 p, float mask, float fade){
-    // A wing light can sit entirely over a hole in the body sprite. Compose
-    // both layers before applying the surface fade, with a single wave offset.
+vec4 underside(vec2 p, float mask, float fade, vec2 streak){
+    // A wing light can sit entirely over a hole in the body sprite.
     vec4 lamp = vec4(0.);
     if(u_cellTint.a > 0.){
-        vec2 q = (p - .5) * u_cellScale.xy + .5;
-        if(min(q.x, q.y) >= 0. && max(q.x, q.y) < 1.){
-            q = clamp(q, u_cellScale.zw, 1. - u_cellScale.zw);
-            lamp = texture2D(u_lamp, u_cellRect.xy + q * u_cellRect.zw) * u_cellTint;
+        lamp = cell(p);
+        if(dot(streak, streak) > 0.){
+            vec2 d = localShift(streak);
+            lamp = .40 * lamp + .20 * (cell(p - .5*d) + cell(p + .5*d))
+                + .10 * (cell(p - d) + cell(p + d));
         }
     }
     float coverage = lamp.a + mask * (1. - lamp.a);
@@ -115,7 +130,7 @@ vec4 underside(vec2 p, float mask, float fade){
     vec3 finish = mix(base, pigment, v_edge.b * texel.a);
     steel = mix(steel, finish, paint);
 
-    vec3 surface = mix(steel, lamp.rgb, lamp.a / coverage);
+    vec3 surface = (steel * mask * (1. - lamp.a) + lamp.rgb) / coverage;
     return vec4(surface, coverage * fade * 1.17 * reflectionStrength);
 }
 
@@ -124,19 +139,20 @@ void main(){
     if(u_pass == 1){
         // Undo the stock projection in place. Fade its removal at the actual
         // shoreline, independently of the vertical reflection's coordinates.
+        // A faint directional shadow under aircraft still indicates altitude.
         float mask = iconAlpha(v_region.xy) * v_point.w;
-        gl_FragColor = vec4(vec3(wet * mask / (1.0 - mask)), 0.0);
+        gl_FragColor = vec4(vec3(wet * (1.0 - 0.12 * v_edge.b) * mask / (1.0 - mask)), 0.0);
         return;
     }
     if(u_pass == 3){
         // A single sprite texel of antialiasing, no wave displacement on ice.
         float mask = softMask(v_region.xy, 0.25, 0.45);
-        gl_FragColor = underside(v_region.xy, mask, wet * v_point.w);
+        gl_FragColor = underside(v_region.xy, mask, wet * v_point.w, vec2(0.));
         return;
     }
     if(u_pass == 0 && v_edge.z > 7.5){
         float distance;
-        vec4 face = bank(0.0, distance);
+        vec4 face = bank(0.0, 0.0, distance);
         float gloss = v_edge.z > 15.5 ? 0.38 : 0.54;
         gl_FragColor = vec4(u_outline, reflectionStrength * face.a * gloss * wet * (1.0 - smoothstep(0.69, 1.0, distance)));
         return;
@@ -148,22 +164,30 @@ void main(){
     float phase = u_time * 0.047 * u_motion;
     float y = floor(v_point.y * 0.8);
     float wave = sin(y * 0.82 + phase) + 0.55 * sin(y * 2.11 - phase * 1.13 + v_point.x * 0.028);
-    float impact = 1.18 * v_surge + waveField(v_point.xy).w;
-    float bend = 0.56 * swell + 0.15 * wave + impact;
+    vec4 field = waveField(v_point.xy);
+    vec2 tilt = (field.xy + vec2(1.18, 0.54) * v_surge) * wet;
+    // The projected eye is fixed in map space. Facets grazing the eye catch
+    // light. Fast changes of normal break up the image at a moving crest.
+    vec3 n = normalize(vec3(0.46 * tilt, 1.0));
+    float grazing = 1.0 - clamp(dot(n, vec3(0.0, -0.54, 0.842)), 0.0, 1.0);
+    float fresnel = grazing * grazing * grazing * grazing * grazing;
+    float rough = smoothstep(0.055, 1.10, length(tilt) + 7.0 * field.w * wet);
+    float broken = smoothstep(0.012, 0.114, field.w * wet);
+    float visibility = 1.0 + rough * (1.65 * fresnel - 0.34) - 0.22 * broken;
     if(u_pass == 2){
-        // Convert a horizontal offset into the rotated sprite's local coordinates.
-        // Calm water only softens the edge by a fraction of a world unit.
-        // Actual ship waves and impacts still deflect the whole silhouette.
-        float drift = 0.20 * swell + 0.06 * wave * u_motion + impact;
-        vec2 uv = v_region.xy + v_region.zw * u_invSize * (drift * wet);
-        float mask = softMask(uv, 0.42, 0.60);
-        gl_FragColor = underside(uv, mask, v_point.w * wet);
+        vec2 drift = vec2(0.20 * swell + 0.06 * wave * u_motion, 0.0) * wet
+            + vec2(1.34, 1.76) * tilt;
+        vec2 uv = v_region.xy + localShift(drift);
+        float mask = softMask(uv, 0.42 + 0.23 * rough, 0.60 + 0.18 * rough);
+        vec2 streak = vec2(0.48 * tilt.x, 0.76 + 0.86 * abs(tilt.y)) * rough;
+        gl_FragColor = underside(uv, mask, v_point.w * wet * visibility, streak);
         return;
     }
     float depth;
-    // Buildings already cast their dark directional shadow on both surfaces.
-    // Fade the coloured edge over that shadow instead of darkening the coast twice.
-    vec4 edge = bank((0.10 * wave + 0.15 * bend) * wet, depth);
+    // Bend the shared edge in world space. Both faces of a corner must
+    // calculate exactly the same displacement, including its vertical part.
+    float bend = (0.56 * swell + 0.15 * wave) * wet + tilt.x;
+    vec4 edge = bank(0.10 * wave * wet + 0.15 * bend, tilt.y, depth);
     float fade = 1.0 - smoothstep(0.30, 1.0, depth);
-    gl_FragColor = vec4(edge.rgb, reflectionStrength * wet * edge.a * fade * (0.75 + 0.08 * wave));
+    gl_FragColor = vec4(edge.rgb, reflectionStrength * wet * edge.a * fade * (0.75 + 0.08 * wave) * visibility);
 }

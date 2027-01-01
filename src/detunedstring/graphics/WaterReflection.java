@@ -216,8 +216,8 @@ final class WaterReflection extends Shader {
         int side = shade(index - sunKey - 2, t);
         int cos = 127 + Math.round(c * 127f), sin = 127 + Math.round(s * 127f);
         // Boosting ground units also report isFlying(). Only aircraft reflect a cell.
-        boolean aircraft = !undo && type.flying && !type.naval;
-        TextureRegion lamp = aircraft && type.drawCell
+        boolean aircraft = type.flying && !type.naval;
+        TextureRegion lamp = !undo && aircraft && type.drawCell
             && !(u instanceof Crawlc) ? type.cellRegion : null;
         if (lamp != null && (!lamp.found() || lamp.width <= 0 || lamp.height <= 0 || lamp.scl() <= 0f)) lamp = null;
 
@@ -227,8 +227,10 @@ final class WaterReflection extends Shader {
         float bodyRy = (Math.abs(s) * w + Math.abs(c) * h) / 2f;
         float width = lamp == null ? w : Math.max(w, lamp.width * lamp.scl());
         float height = lamp == null ? h : Math.max(h, lamp.height * lamp.scl());
-        float rx = (Math.abs(c) * width + Math.abs(s) * height) / 2f + 2f;
-        float ry = (Math.abs(s) * width + Math.abs(c) * height) / 2f;
+        // Allow space for both components of the normal and stretched lights.
+        float pad = !frozen && !undo && (field.active() || !waves.isEmpty()) ? 5f : 0f;
+        float rx = (Math.abs(c) * width + Math.abs(s) * height) / 2f + Math.max(2f, pad);
+        float ry = (Math.abs(s) * width + Math.abs(c) * height) / 2f + pad;
         int left = World.toTile(x - rx), right = World.toTile(x + rx);
         int bottom = World.toTile(y - ry), top = World.toTile(y + ry);
         boolean prepared = false;
