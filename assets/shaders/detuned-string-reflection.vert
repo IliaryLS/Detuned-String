@@ -10,7 +10,7 @@ varying vec4 v_point;
 varying float v_surge;
 
 void main(){
-    // Bank distances are in quarter tiles. Silhouettes carry the underside colour.
+    // Bank distances are in quarter tiles. Unit RGB carries fore/side lighting and the aircraft flag.
     v_edge = u_pass == 0 ? vec4(0.25 * floor(a_color.rg * 255.0 + 0.5) - 2.0, floor(a_color.b * 255.0 + 0.5), a_color.a * 2.04) : a_color;
     v_surge = (a_mix_color.a * 255.0 - 126.0) / 126.0;
     v_region = vec4(a_texCoord0, u_pass == 0 ? a_mix_color.rg / 16.0 : (a_mix_color.rg * 255.0 - 127.0) / 127.0);

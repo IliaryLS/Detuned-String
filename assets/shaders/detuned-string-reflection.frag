@@ -1,6 +1,11 @@
 #define HIGHP
 uniform sampler2D u_texture;
 uniform int u_pass;
+uniform vec2 u_pixels;
+uniform sampler2D u_lamp;
+uniform vec4 u_cellRect;
+uniform vec4 u_cellScale;
+uniform vec4 u_cellTint;
 uniform sampler2D u_stencil;
 uniform vec4 u_edge;
 uniform float u_tileScale;
@@ -13,6 +18,8 @@ varying vec4 v_edge;
 varying vec4 v_region;
 varying vec4 v_point;
 varying float v_surge;
+// Scale only the final reflection, leaving wave travel and shadow removal alone.
+const float reflectionStrength = 0.85;
 // WAVE_FIELD
 
 // Same 3x3 stencil and orientation as Floor.edge. A tile can meet
@@ -62,7 +69,7 @@ float iconAlpha(vec2 uv){
 }
 
 // Soften the full silhouette in world units. Keep the stock edge at the shore
-// and never sample weapons, lights or colours from adjacent atlas entries.
+// and avoid sampling the assembled weapon silhouette.
 float softMask(vec2 uv, float radius, float weight){
     float centre = iconAlpha(uv);
     vec2 d = u_invSize * radius;
@@ -70,6 +77,46 @@ float softMask(vec2 uv, float radius, float weight){
     float sides = iconAlpha(uv-x) + iconAlpha(uv+x) + iconAlpha(uv-y) + iconAlpha(uv+y);
     float corners = iconAlpha(uv-d) + iconAlpha(uv+d) + iconAlpha(uv+x-y) + iconAlpha(uv-x+y);
     return mix(centre, (centre + sides + corners) / 9.0, weight);
+}
+
+// Keep the authored colour boundaries. Re-light the palette instead of
+// treating the sprite as a height field. Only the hull supplies armour colours.
+vec4 underside(vec2 p, float mask, float fade){
+    // A wing light can sit entirely over a hole in the body sprite. Compose
+    // both layers before applying the surface fade, with a single wave offset.
+    vec4 lamp = vec4(0.);
+    if(u_cellTint.a > 0.){
+        vec2 q = (p - .5) * u_cellScale.xy + .5;
+        if(min(q.x, q.y) >= 0. && max(q.x, q.y) < 1.){
+            q = clamp(q, u_cellScale.zw, 1. - u_cellScale.zw);
+            lamp = texture2D(u_lamp, u_cellRect.xy + q * u_cellRect.zw) * u_cellTint;
+        }
+    }
+    float coverage = lamp.a + mask * (1. - lamp.a);
+    if(coverage < .002) return vec4(0.);
+
+    vec2 inset = 0.5 / u_pixels;
+    vec4 texel = texture2D(u_texture, u_icon.xy + clamp(p, inset, 1.0 - inset) * u_icon.zw);
+    vec3 dark = vec3(110.,112.,128.) / 255.;
+    vec3 base = vec3(152.,154.,164.) / 255.;
+    vec3 light = vec3(176.,186.,192.) / 255.;
+    // Preserve the base sprite livery on aircraft. Other units keep the steel ramp.
+    float chroma = max(max(texel.r,texel.g),texel.b) - min(min(texel.r,texel.g),texel.b);
+    float band = smoothstep(.50,.55,texel.g) + smoothstep(.64,.69,texel.g) - 1.;
+    float paint = smoothstep(.12,.22,chroma);
+    vec2 key = (v_edge.rg * 255. - 127.) / 127.;
+    float wing = clamp((p.x - .5) * 8., -1., 1.);
+    float value = band * (.72 + .26 * key.x) + wing * key.y * (.68 - .34 * abs(band));
+    vec3 steel = mix(base, dark, clamp(-value, 0., 1.));
+    steel = mix(steel, light, clamp(value, 0., 1.));
+    float outline = 1. - smoothstep(.32,.405,texel.g);
+    steel = mix(steel, vec3(74.,75.,83.) / 255., outline);
+    vec3 pigment = texel.rgb * (.95 + .05 * key.x + .12 * wing * key.y);
+    vec3 finish = mix(base, pigment, v_edge.b * texel.a);
+    steel = mix(steel, finish, paint);
+
+    vec3 surface = mix(steel, lamp.rgb, lamp.a / coverage);
+    return vec4(surface, coverage * fade * 1.17 * reflectionStrength);
 }
 
 void main(){
@@ -84,14 +131,14 @@ void main(){
     if(u_pass == 3){
         // A single sprite texel of antialiasing, no wave displacement on ice.
         float mask = softMask(v_region.xy, 0.25, 0.45);
-        gl_FragColor = vec4(v_edge.rgb, mask * wet * v_point.w);
+        gl_FragColor = underside(v_region.xy, mask, wet * v_point.w);
         return;
     }
     if(u_pass == 0 && v_edge.z > 7.5){
         float distance;
         vec4 face = bank(0.0, distance);
         float gloss = v_edge.z > 15.5 ? 0.38 : 0.54;
-        gl_FragColor = vec4(u_outline, face.a * gloss * wet * (1.0 - smoothstep(0.69, 1.0, distance)));
+        gl_FragColor = vec4(u_outline, reflectionStrength * face.a * gloss * wet * (1.0 - smoothstep(0.69, 1.0, distance)));
         return;
     }
 
@@ -110,7 +157,7 @@ void main(){
         float drift = 0.20 * swell + 0.06 * wave * u_motion + impact;
         vec2 uv = v_region.xy + v_region.zw * u_invSize * (drift * wet);
         float mask = softMask(uv, 0.42, 0.60);
-        gl_FragColor = vec4(v_edge.rgb, mask * v_point.w * wet);
+        gl_FragColor = underside(uv, mask, v_point.w * wet);
         return;
     }
     float depth;
@@ -118,5 +165,5 @@ void main(){
     // Fade the coloured edge over that shadow instead of darkening the coast twice.
     vec4 edge = bank((0.10 * wave + 0.15 * bend) * wet, depth);
     float fade = 1.0 - smoothstep(0.30, 1.0, depth);
-    gl_FragColor = vec4(edge.rgb, wet * edge.a * fade * (0.75 + 0.08 * wave));
+    gl_FragColor = vec4(edge.rgb, reflectionStrength * wet * edge.a * fade * (0.75 + 0.08 * wave));
 }

@@ -16,6 +16,7 @@ import arc.util.Time;
 import mindustry.content.Blocks;
 import mindustry.core.World;
 import mindustry.game.Team;
+import mindustry.gen.Crawlc;
 import mindustry.gen.Unit;
 import mindustry.graphics.Layer;
 import mindustry.graphics.Pal;
@@ -29,8 +30,16 @@ import static mindustry.Vars.*;
 
 /** Water follows local waves. Ice uses an undistorted image and keeps its own cast shadow. */
 final class WaterReflection extends Shader {
-    // Middle grey of the stock unit armour ramp, independent of the outline and team.
-    private static final Color underside = Color.valueOf("989aa4");
+    // Eight sprite-lighting keys. Cross-fade the two adjacent keys while
+    // the hull itself continues to turn freely, as in Drawf.spinSprite.
+    private static final float[] lightKeys = {1f, .7071f, 0f, -.7071f, -1f, -.7071f, 0f, .7071f};
+    private static final int sunKey = Math.round(Mathf.angle(-Sunlight.sx, -Sunlight.sy) / 45f);
+
+    private static int shade(int i, float t) {
+        float level = Mathf.lerp(lightKeys[i & 7], lightKeys[(i + 1) & 7], t);
+        return 127 + Math.round(127f * level);
+    }
+
     private static final Blending unshadow = new Blending(Gl.dstColor, Gl.one, Gl.zero, Gl.one);
     private static final int bank = 0, lift = 1, silhouette = 2, mirror = 3;
     private boolean water, ice;
@@ -38,7 +47,8 @@ final class WaterReflection extends Shader {
     private final Seq<WaterRipple> waves = new Seq<>();
     private final FloatSeq gains = new FloatSeq();
     private final TextureRegion stencil;
-    private TextureRegion sprite;
+    private TextureRegion sprite, cellSprite;
+    private final Color cellTint = new Color();
     private Color iceOutline = Pal.darkerMetal;
     private int pass;
     private final WaterProjection surface;
@@ -118,6 +128,20 @@ final class WaterReflection extends Shader {
         if (pass == bank) {
             setUniformf("u_outline", iceOutline.r, iceOutline.g, iceOutline.b);
         } else if (sprite != null) {
+            // The cell may live on another atlas page or use a cropped canvas.
+            if (cellSprite != null) {
+                cellSprite.texture.bind(4);
+                Gl.activeTexture(Gl.texture0);
+                setUniformi("u_lamp", 4);
+                setUniformf("u_cellTint", cellTint);
+                setUniformf("u_cellRect", cellSprite.u, cellSprite.v, cellSprite.u2 - cellSprite.u, cellSprite.v2 - cellSprite.v);
+                float scale = sprite.scl() / cellSprite.scl();
+                setUniformf("u_cellScale", scale * sprite.width / cellSprite.width, scale * sprite.height / cellSprite.height,
+                    0.5f / cellSprite.width, 0.5f / cellSprite.height);
+            } else {
+                setUniformf("u_cellTint", 0f, 0f, 0f, 0f);
+            }
+            setUniformf("u_pixels", (float)sprite.width, (float)sprite.height);
             setUniformf("u_icon", sprite.u, sprite.v, sprite.u2 - sprite.u, sprite.v2 - sprite.v);
             setUniformf("u_invSize", 1f / (sprite.width * sprite.scl()), 1f / (sprite.height * sprite.scl()));
         }
@@ -155,7 +179,7 @@ final class WaterReflection extends Shader {
                 }
             } finally {
                 Draw.shader();
-                sprite = null;
+                sprite = cellSprite = null;
                 Draw.blend(original);
                 original.apply();
                 Draw.reset();
@@ -179,22 +203,40 @@ final class WaterReflection extends Shader {
         float x = undo ? u.x + UnitType.shadowTX * elevation : u.x;
         float y = undo ? u.y + UnitType.shadowTY * elevation : u.y - drop;
         // Undo the assembled shadow with its original mask. From underneath
-        // only the hull is visible, without top-mounted weapons or cell lights.
+        // use the hull and aircraft cell only. Never sample weapon regions.
         TextureRegion r = undo ? type.shadowRegion : type.region;
         if (r == null || !r.found()) return;
         float w = r.width * r.scl(), h = r.height * r.scl();
         if (w <= 0f || h <= 0f) return;
         float c = Mathf.cosDeg(u.rotation - 90f), s = Mathf.sinDeg(u.rotation - 90f);
+        float turn = u.rotation / 45f;
+        int index = Mathf.floor(turn);
+        float t = turn - index;
+        int fore = shade(index - sunKey, t);
+        int side = shade(index - sunKey - 2, t);
         int cos = 127 + Math.round(c * 127f), sin = 127 + Math.round(s * 127f);
-        float rx = (Math.abs(c) * w + Math.abs(s) * h) / 2f + 2f;
-        float ry = (Math.abs(s) * w + Math.abs(c) * h) / 2f;
+        // Boosting ground units also report isFlying(). Only aircraft reflect a cell.
+        boolean aircraft = !undo && type.flying && !type.naval;
+        TextureRegion lamp = aircraft && type.drawCell
+            && !(u instanceof Crawlc) ? type.cellRegion : null;
+        if (lamp != null && (!lamp.found() || lamp.width <= 0 || lamp.height <= 0 || lamp.scl() <= 0f)) lamp = null;
+
+        // A cell can extend beyond the hull. Expand the tile search, keeping
+        // the original body coordinates for rotation and wave displacement.
+        // Keep body opacity independent of the size of the cell canvas.
+        float bodyRy = (Math.abs(s) * w + Math.abs(c) * h) / 2f;
+        float width = lamp == null ? w : Math.max(w, lamp.width * lamp.scl());
+        float height = lamp == null ? h : Math.max(h, lamp.height * lamp.scl());
+        float rx = (Math.abs(c) * width + Math.abs(s) * height) / 2f + 2f;
+        float ry = (Math.abs(s) * width + Math.abs(c) * height) / 2f;
         int left = World.toTile(x - rx), right = World.toTile(x + rx);
         int bottom = World.toTile(y - ry), top = World.toTile(y + ry);
+        boolean prepared = false;
         for (int j = bottom; j <= top; j++) for (int i = left; i <= right; i++) {
             if (frozen ? !surface.ice(i, j) : !surface.water(i, j)) continue;
-            if (sprite != r) {
-                Draw.flush();
-                sprite = r;
+            if (!prepared) {
+                material(r, lamp, u);
+                prepared = true;
             }
             int n = frozen || undo ? 1 : density(i, j), shore = shore(i, j, frozen);
             float gloss = undo ? Pal.shadow.a : !frozen ? 0.49f :
@@ -205,14 +247,24 @@ final class WaterReflection extends Shader {
                     float dx = quad[q] - x, dy = quad[q + 1] - y;
                     // The reflecting plane reverses altitude, not map Y. Translate
                     // the footprint without changing its bearing or aspect ratio.
-                    float fade = undo ? 1f : Mathf.clamp(0.87f + 0.24f * dy / ry);
-                    quad[q + 2] = Color.toFloatBits(underside.r, underside.g, underside.b, gloss * fade * alpha);
+                    float fade = undo ? 1f : Mathf.clamp(0.87f + 0.24f * dy / bodyRy);
+                    quad[q + 2] = Color.toFloatBits(fore, side, aircraft ? 255 : 0, (int)(255f * gloss * fade * alpha));
                     quad[q + 3] = 0.5f + (dx * c + dy * s) / w;
                     quad[q + 4] = 0.5f + (dx * s - dy * c) / h;
                 }
                 Draw.vert(r.texture, quad, 0, quad.length);
             }
         }
+    }
+
+    // Save the tint before flushing. UnitType.cellColor returns a temporary colour.
+    private void material(TextureRegion body, TextureRegion lamp, Unit u) {
+        int tint = lamp == null ? 0 : u.type.cellColor(u).rgba();
+        if (sprite == body && cellSprite == lamp && (lamp == null || cellTint.rgba() == tint)) return;
+        Draw.flush();
+        sprite = body;
+        cellSprite = lamp;
+        if (lamp != null) cellTint.rgba8888(tint);
     }
 
     // Floor.drawNonLayer blends the eight surrounding land edges onto the water

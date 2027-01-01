@@ -218,7 +218,7 @@ iceOptions.querySelectorAll("button").forEach(button => button.onclick = () => {
   const mode = button.dataset.ice;
   crossing.hidden = mode !== "crossing";
   if (!crossing.hidden) split.hidden = footer.hidden = true;
-  else if (mode === "outline") compare("ice-on", "ice-outline", "旧版描边", "机腹灰", true);
+  else if (mode === "outline") compare("ice-on", "ice-outline", "旧版描边", "装甲与翼灯", true);
   else compare("ice-on", "ice-off", "反射关", "反射开");
 });
 waveOptions.querySelectorAll("button").forEach(button => button.onclick = () => {

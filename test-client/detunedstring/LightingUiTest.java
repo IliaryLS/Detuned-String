@@ -41,7 +41,8 @@ public class LightingUiTest extends ClientLauncher {
     private Unit probe;
     private byte[] baseline, black;
     private Color outline, matte;
-    private TextureRegion originalMask, originalBody;
+    private TextureRegion originalMask, originalBody, originalCell;
+    private boolean originalDrawCell;
     private Texture marker;
 
     public static void main(String[] args) {
@@ -167,7 +168,8 @@ public class LightingUiTest extends ClientLauncher {
     private void drawMatte() {
         if (matte == null) return;
         float z = Draw.z();
-        Draw.z(Math.min(Layer.darkness, probe.type.flyingLayer - 1f) + 0.005f);
+        float layer = probe.elevation > 0.5f ? probe.type.flyingLayer : probe.type.groundLayer;
+        Draw.z(Math.min(Layer.darkness, layer - 1f) + 0.005f);
         Draw.color(matte);
         Fill.rect(probe.x, probe.y - drop(), 20f, 20f);
         Draw.reset();
@@ -175,7 +177,7 @@ public class LightingUiTest extends ClientLauncher {
     }
 
     private float drop() {
-        return 0.47f * probe.hitSize + 9f * probe.elevation;
+        return (probe.type.naval ? 0.32f : 0.47f) * probe.hitSize + 9f * probe.elevation;
     }
 
     private void probeBody(Unit u) {
@@ -183,12 +185,23 @@ public class LightingUiTest extends ClientLauncher {
         outline = u.type.outlineColor;
         originalMask = u.type.shadowRegion;
         originalBody = u.type.region;
-        // A green square would be unmistakable if the renderer sampled RGB.
-        Pixmap pixels = new Pixmap(40, 40);
-        pixels.fillRect(8, 8, 24, 24, Color.green.rgba());
+        originalCell = u.type.cellRegion;
+        originalDrawCell = u.type.drawCell;
+        // Two identical masks, in stock middle grey and orange paint. Keep
+        // their colours under the transparent margin for filtered samples.
+        Pixmap pixels = new Pixmap(148, 40);
+        pixels.fillRect(0, 0, 40, 40, 0x989aa400);
+        pixels.fillRect(8, 8, 24, 24, 0x989aa4ff);
+        pixels.fillRect(40, 0, 40, 40, 0xffa66500);
+        pixels.fillRect(48, 8, 24, 24, 0xffa665ff);
+        // A centred cell and a wing light over a transparent part of the hull.
+        pixels.fillRect(110, 14, 12, 12, Color.white.rgba());
+        pixels.fillRect(129, 17, 6, 6, Color.white.rgba());
         marker = new Texture(pixels);
         pixels.dispose();
-        u.type.region = new TextureRegion(marker);
+        u.type.region = new TextureRegion(marker, 0, 0, 40, 40);
+        u.type.cellRegion = new TextureRegion(marker, 84, 10, 64, 20);
+        u.type.drawCell = false;
         matte = Color.black;
     }
 
@@ -205,11 +218,6 @@ public class LightingUiTest extends ClientLauncher {
 
     private void checkMirror(boolean ice) {
         byte[] white = ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
-        probe.type.outlineColor = outline;
-        probe.type.shadowRegion = originalMask;
-        probe.type.region = originalBody;
-        matte = null;
-        marker.dispose();
 
         // Black gives a*C, white gives a*C + 255*(1-a). Recover C without
         // assuming a particular opacity, gloss gradient or filter strength.
@@ -238,7 +246,59 @@ public class LightingUiTest extends ClientLauncher {
             ice, count, drift, outside, dx / count, dy / count, r, g, b);
         check(count > 400 && count < 1400 && outside == 0 && drift == 0, "body mask, outline or shadow dependence");
         check(Math.abs(dx / count) < 1.5 && Math.abs(dy / count + drop()) < 1.5, "vertical reflection offset");
+        // Reflection strength scales coverage, not the underlying pigment.
         check(Math.abs(r - 152) < 5 && Math.abs(g - 154) < 5 && Math.abs(b - 164) < 5, "underside grey");
+        paintBody();
+    }
+
+    private void paintBody() {
+        matte = Color.black;
+        probe.type.region = new TextureRegion(marker, 40, 0, 40, 40);
+    }
+
+    private void enableCell() {
+        black = ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
+        probe.type.drawCell = true;
+    }
+
+    private void checkPaint(boolean aircraft) {
+        byte[] lit = ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
+        float reach = 16f * probe.type.cellRegion.scl();
+        float wingX = probe.x + reach * Mathf.cosDeg(probe.rotation - 90f);
+        float wingY = probe.y - drop() + reach * Mathf.sinDeg(probe.rotation - 90f);
+        probe.type.outlineColor = outline;
+        probe.type.shadowRegion = originalMask;
+        probe.type.region = originalBody;
+        probe.type.cellRegion = originalCell;
+        probe.type.drawCell = originalDrawCell;
+        matte = null;
+        marker.dispose();
+
+        // Red/green distinguishes Sharded gold (1.21) from the paint (1.54)
+        // without relying on the local brightness or the surface opacity.
+        int visible = 0, orange = 0, gold = 0, wing = 0, spill = 0;
+        for (int i = 0; i < lit.length; i += 4) {
+            var p = Core.camera.unproject(i / 4 % width + 0.5f, i / 4 / width + 0.5f);
+            float d = p.dst(probe.x, probe.y - drop());
+            if (d > 5.5f) continue;
+            if (d < 1.5f && (black[i] & 255) > 12 && (aircraft || changed(baseline, black, i))) {
+                visible++;
+                int g = black[i + 1] & 255;
+                if ((black[i] & 255) > 1.38f * g && g > (black[i + 2] & 255) + 6) orange++;
+            }
+            if (!changed(black, lit, i)) continue;
+            float side = p.dst(wingX, wingY);
+            int r = lit[i] & 255, g = lit[i + 1] & 255, b = lit[i + 2] & 255;
+            if (r > g + 3 && r < 1.35f * g && g > b + 4) {
+                if (d < 1f) gold++;
+                if (side < 0.65f && (black[i] & 255) < 12) wing++;
+            }
+            if (!aircraft || (d > 2.7f && side > 1.7f)) spill++;
+        }
+        System.out.printf("Paint %s visible=%d orange=%d gold=%d wing=%d spill=%d%n",
+            probe.type.name, visible, orange, gold, wing, spill);
+        check(visible > 40 && orange == (aircraft ? visible : 0), "aircraft paint");
+        check(spill == 0 && (!aircraft || (gold > 40 && wing > 12)), "reflected cell colour, size or eligibility");
     }
 
     // A fixed, asymmetric test mask isolates the nose, including at diagonal
@@ -247,6 +307,8 @@ public class LightingUiTest extends ClientLauncher {
         plane = unit(UnitTypes.zenith, 64, 23, 315);
         originalBody = plane.type.region;
         originalMask = plane.type.shadowRegion;
+        originalDrawCell = plane.type.drawCell;
+        plane.type.drawCell = false;
         plane.type.shadowRegion = Core.atlas.white();
         Pixmap pixels = new Pixmap(128, 128);
         pixels.fillRect(56, 16, 16, 16, Color.white.rgba());
@@ -260,7 +322,7 @@ public class LightingUiTest extends ClientLauncher {
         float reach = 40f * plane.type.region.scl();
         plane.type.region = originalBody;
         plane.type.shadowRegion = originalMask;
-        Core.settings.put("detuned-string-reflections", true);
+        plane.type.drawCell = originalDrawCell;
         marker.dispose();
         double x = 0, y = 0;
         int n = 0;
@@ -294,7 +356,6 @@ public class LightingUiTest extends ClientLauncher {
     // Reproduce the Acropolis / world-message diagonal in the shoreline report.
     // The octagonal large power node supplies a second, wider cut corner.
     private void shapeScene() {
-        plane.remove();
         for (int x = 48; x <= 80; x++) for (int y = 13; y <= 33; y++) {
             world.tile(x, y).setFloor(Blocks.metalFloor3.asFloor());
         }
@@ -365,16 +426,18 @@ public class LightingUiTest extends ClientLauncher {
                     Core.settings.put(iceKey, true);
                     Time.setInternalTime(Time.getInternalTime() + 49);
                 }
-                case 48 -> {
+                case 47 -> {
                     icePixels();
                     // The tip of the reflection can reach the sea below the ice.
                     Core.settings.put("detuned-string-reflections", false);
                     probeBody(overIce);
                 }
-                case 49 -> changeShadow();
-                case 50 -> whiteMatte();
-                case 51 -> {
-                    checkMirror(true);
+                case 48 -> changeShadow();
+                case 49 -> whiteMatte();
+                case 50 -> checkMirror(true);
+                case 51 -> enableCell();
+                case 52 -> {
+                    checkPaint(true);
                     Core.settings.put("detuned-string-reflections", true);
                     overIce.set(55 * tilesize, 49 * tilesize);
                 }
@@ -389,8 +452,10 @@ public class LightingUiTest extends ClientLauncher {
                 case 69 -> probeBody(plane);
                 case 70 -> changeShadow();
                 case 71 -> whiteMatte();
-                case 72 -> {
-                    checkMirror(false);
+                case 72 -> checkMirror(false);
+                case 73 -> enableCell();
+                case 74 -> {
+                    checkPaint(true);
                     state.set(State.playing);
                 }
                 case 75 -> {
@@ -406,6 +471,8 @@ public class LightingUiTest extends ClientLauncher {
                 case 370 -> {
                     wreckPixels();
                     markNose();
+                    // Spawn before pausing so the spatial index includes the ship.
+                    ship = unit(UnitTypes.sei, 54, 23, 0);
                 }
                 case 373 -> state.set(State.paused);
                 case 375 -> {
@@ -414,20 +481,33 @@ public class LightingUiTest extends ClientLauncher {
                 }
                 case 376 -> {
                     checkNose();
+                    plane.remove();
+                    probeBody(ship);
+                    paintBody();
+                }
+                case 377 -> {
+                    // No reflection yet. Confirm the ship's weapons leave its reflected centre visible.
+                    baseline = ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
+                    Core.settings.put("detuned-string-reflections", true);
+                }
+                case 378 -> enableCell();
+                case 379 -> {
+                    checkPaint(false);
+                    probe.remove();
                     shapeScene();
                 }
-                case 380 -> {
+                case 383 -> {
                     baseline = ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
                     world.tile(67, 23).setBlock(Blocks.coreAcropolis, Team.sharded);
                     world.tile(64, 20).setBlock(Blocks.worldMessage, Team.sharded);
                     world.tile(60, 22).setBlock(Blocks.powerNodeLarge, Team.sharded);
                     Core.settings.put("detuned-string-side-shadows", false);
                 }
-                case 384 -> {
+                case 387 -> {
                     shot("shadow-contours-stock");
                     Core.settings.put("detuned-string-side-shadows", true);
                 }
-                case 387 -> {
+                case 390 -> {
                     checkContours();
                     System.out.println("[PASS] Lighting, ice, vanilla wrecks and non-square building shadows");
                     System.exit(0);
