@@ -73,7 +73,7 @@ public class DetunedStringMod extends Mod {
         CampaignStorySystem.registerEvents();
         InterplanetaryWarpFx.registerEvents();
         WaterSurface.registerEvents();
-        if (!Vars.headless) new WaterRenderer(DiveAbility::submerged,
+        if (!Vars.headless) new WaterRenderer(SubmarineUnitType::belowSurface,
             (u, viewer) -> u.type instanceof StealthAircraftType air && air.concealed(u, viewer));
         OverheatSystem.registerEvents();
         McvDeployPlacement.registerEvents();

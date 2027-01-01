@@ -304,6 +304,9 @@ public final class WaterRenderer {
         if (u.type.naval && (SurfaceEffects.water(u.tileOn()) || waves.available() && waves.supports(u.tileOn()))) {
             Track track = tracks.get(u.id);
             if (track == null || track.lost >= 0f || track.unit != u || track.dived != dived) {
+                if (track != null && track.unit == u && track.dived != dived && !u.inFogTo(viewer)) {
+                    emit(u.x, u.y, u.hitSize, dived ? 0.32f : 0.5f, WaterRipple.hullRadius(u.hitSize), -1f);
+                }
                 tracks.put(u.id, track = new Track(u, dived));
             }
             // The stock centred footstep rings overlap at sailing speed. Leave
