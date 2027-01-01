@@ -23,7 +23,7 @@ import static detunedstring.DetunedStringMod.name;
 import static detunedstring.type.SubmarineUnitType.dive;
 
 /** The native ability slot is saved and synchronized. Zero is surfaced, including
- * old MoveEffectAbility saves. Command dives use team ID + 1. Launches use a
+ * old MoveEffectAbility saves. Combat dives use team ID + 1. Launches use a
  * positive tile index or negative vehicle ID, both offset by one to reserve zero. */
 public class DiveAbility extends MoveEffectAbility {
     private transient StatusEffect diving, echoing;
@@ -126,13 +126,16 @@ public class DiveAbility extends MoveEffectAbility {
         }
         CommandAI ai = unit.controller() instanceof CommandAI c ? c : null;
         if (!Vars.net.client()) {
-            boolean enabled = ai != null && ai.hasStance(dive) && unit.isValid()
+            // A pilot holds the trigger across torpedo reloads. Never turn this
+            // temporary input into a persistent stance when control returns to RTS.
+            boolean requested = ai != null ? ai.hasStance(dive) : unit.isPlayer() && unit.isShooting();
+            boolean enabled = requested && unit.isValid()
                 && (data == 0 || data == unit.team.id + 1) && WaterSurface.deep(unit.tileOn());
             data = enabled ? unit.team.id + 1 : 0;
             if (enabled) {
                 if (!detected(unit)) unit.apply(diving, 80f);
             } else {
-                if (ai != null && ai.hasStance(dive)) ai.disableStance(dive);
+                if (ai != null && requested) ai.disableStance(dive);
                 if (unit.getDuration(diving) > 0f) unit.unapply(diving);
             }
         } else if (ai != null && ai.hasStance(dive) != submerged(unit)) {

@@ -71,6 +71,7 @@ public final class WaterBehaviorTest {
         if (args.length > 1) oldSave(new Fi(args[1]));
         deaths();
         surfacedWeapons();
+        pilotAttackDive();
         coreLaunch(false);
         coreLaunch(true);
         coreLaunchSave();
@@ -290,6 +291,10 @@ public final class WaterBehaviorTest {
         boat.update();
         check(boat.isValid() && boat.collisionLayer() != PhysicsProcess.layerUnderwater
             && !boat.canPass(22, 31), "exit stayed open after surfacing");
+        boat.controlWeapons(true, true);
+        ticks(boat, 1);
+        check(boat.collisionLayer() != PhysicsProcess.layerUnderwater, "Cyano re-entered launch mode on attack");
+        boat.controlWeapons(false, false);
         for (int i = 0; i < 12; i++) boat.move(0f, -2f);
         check(boat.y >= tile.build.y + tilesize && boat.canPassOn(), "surfaced boat entered core");
         Unit mirror = (Unit)EntityMapping.map(boat.classId()).get();
@@ -353,12 +358,64 @@ public final class WaterBehaviorTest {
         boat.aim(224f, 256f);
         boat.controlWeapons(true, true);
         for (int i = 0; i < 60; i++) {
+            ticks(boat, 1);
             for (var m : boat.mounts) m.weapon.update(boat, m);
             check(boat.getDuration(diving) == 0f && !boat.command().hasStance(dive) && boat.targetable(enemy),
                 "surface launch triggered a dive at tick " + i);
         }
         check(Groups.bullet.contains(b -> b.owner == boat && b.type.underwater), "surface torpedo missing");
         System.out.println("[PASS] Surface torpedoes preserve visibility, no firing tint on either hull, repair beam retained");
+    }
+
+    private static void pilotAttackDive() {
+        reset();
+        var pilot = player(own);
+        var previous = Vars.player;
+        Vars.player = pilot;
+        pilot.add();
+        try {
+            Unit boat = type("cyanonorm").spawn(own, 160, 256);
+            pilot.unit(boat);
+            boat.rotation = 0f;
+            boat.aim(224f, 256f);
+            boat.controlWeapons(true, false);
+            boat.update();
+            check(boat.targetable(enemy), "aiming without firing triggered a dive");
+
+            boat.controlWeapons(true, true);
+            for (int i = 0; i < 65; i++) {
+                boat.update();
+                check(!boat.targetable(enemy) && boat.collisionLayer() == PhysicsProcess.layerUnderwater,
+                    "pilot surfaced while firing or reloading at tick " + i);
+            }
+            check(Groups.bullet.contains(b -> b.owner == boat && b.type.underwater)
+                && boat.healthMultiplier == 5f && boat.speedMultiplier == .5f, "pilot dive or torpedo suppressed");
+            var echo = content.statusEffect(prefix + "echoing");
+            boat.apply(echo, 120f);
+            boat.update();
+            check(boat.targetable(enemy) && boat.collisionLayer() == PhysicsProcess.layerUnderwater
+                && boat.healthMultiplier == 1f, "pilot attack bypassed sonar");
+            boat.unapply(echo);
+            boat.controlWeapons(true, false);
+            boat.update();
+            check(boat.collisionLayer() == PhysicsProcess.layerGround && boat.getDuration(content.statusEffect(prefix + "diving")) == 0f,
+                "pilot stayed submerged after releasing fire");
+
+            boat.controlWeapons(true, true);
+            boat.tileOn().setFloor(Blocks.water.asFloor());
+            boat.update();
+            check(boat.targetable(enemy), "pilot dived in shallow water");
+            boat.tileOn().setFloor(Blocks.deepwater.asFloor());
+            boat.update();
+            check(!boat.targetable(enemy), "pilot did not resume diving over deep water");
+            pilot.clearUnit();
+            ticks(boat, 1);
+            check(boat.targetable(enemy) && !boat.command().hasStance(dive), "pilot's dive leaked into RTS control");
+            System.out.println("[PASS] Pilot attack dive through reload, sonar, release, shallows and RTS handoff");
+        } finally {
+            pilot.remove();
+            Vars.player = previous;
+        }
     }
 
     // v160.8 applies the previous asynchronous step at the next begin().
