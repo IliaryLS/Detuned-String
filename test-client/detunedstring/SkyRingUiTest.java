@@ -5,6 +5,9 @@ import arc.backend.sdl.SdlApplication;
 import arc.backend.sdl.SdlConfig;
 import arc.files.Fi;
 import arc.graphics.Gl;
+import arc.graphics.Mesh;
+import arc.graphics.Pixmap;
+import arc.graphics.Texture;
 import arc.math.Mathf;
 import arc.math.geom.Mat3D;
 import arc.math.geom.Vec2;
@@ -253,6 +256,67 @@ public class SkyRingUiTest extends ClientLauncher {
         }
     }
 
+    private void mountains() throws ReflectiveOperationException {
+        GenericMesh[] layers = Reflect.get(MultiMesh.class, chorda.mesh, "meshes");
+        Mesh mesh = Reflect.get(PlanetMesh.class, layers[0], "mesh");
+        var vertices = mesh.getVerticesBuffer();
+        int count = mesh.getNumVertices(), stride = mesh.getVertexSize() / Float.BYTES;
+        int triangles = (mesh.getNumIndices() == 0 ? count : mesh.getNumIndices()) / 3;
+        check(triangles == 87476, "expected subdivision 7 surface, got " + triangles + " triangles");
+        Vec3 point = new Vec3(), site = new Vec3();
+        float min = Float.MAX_VALUE, max = 0f;
+        for (int i = 0; i < count * stride; i += stride) {
+            point.set(vertices.get(i), vertices.get(i + 1), vertices.get(i + 2));
+            float r = point.len();
+            min = Math.min(min, r);
+            if (r > max) {
+                max = r;
+                site.set(point);
+            }
+        }
+        check(Math.abs(min - 1f) < .0001f && max > 1.10f && max < 1.12f, "sea or summit clipped");
+        site.nor();
+        check(Math.abs(1f + .2f * chorda.generator.getHeight(site) - max) < .0001f, "wrong peak displacement");
+        view.uiAlpha = 1f;
+        renderer.planets.cam.fov = 46f;
+        date(16d / 130d);
+        Mat3D.rot(north.set(site), chorda.getTransform(new Mat3D()));
+        Vec3 sun = content.planet("detuned-string-yaoyang").position.cpy().sub(chorda.position).nor();
+        Vec3 tangent = sun.cpy().sub(north, sun.dot(north)).nor().rotate(north, -75f);
+        eye.set(chorda.position).add(north, 1.39f).add(tangent, .91f);
+        target.set(chorda.position).add(north, 1.0f);
+        byte[] ridge = render("chorda-ridge");
+
+        // Control render with identical RGB, geometry, face normals, stars and ring.
+        // Clear just the relief channel and require a real cast shadow on the terrain.
+        Object shader = Reflect.get(PlanetMesh.class, layers[0], "shader");
+        check(shader.getClass().getName().endsWith(".RingShadowShader"), "vanilla surface lighting fallback");
+        Texture terrain = Reflect.get(shader, "terrain");
+        var factory = chorda.generator.getClass().getMethod("surfaceMap");
+        Pixmap control = (Pixmap)factory.invoke(null);
+        byte[] flat;
+        try {
+            for (int i = 3; i < control.pixels.capacity(); i += 4) control.pixels.put(i, (byte)0);
+            terrain.draw(control);
+            flat = render(null);
+        } finally {
+            control.dispose();
+            Pixmap restored = (Pixmap)factory.invoke(null);
+            terrain.draw(restored);
+            restored.dispose();
+        }
+        int dark = 0, bright = 0;
+        for (int i = 0; i < ridge.length; i += 4) {
+            int loss = brightness(flat, i) - brightness(ridge, i);
+            if (loss > 12) dark++;
+            if (loss < -12) bright++;
+        }
+        System.out.printf("[TERRAIN] triangles=%d min=%.6f peak=%.6f cast=%d brightened=%d%n",
+            triangles, min, max, dark, bright);
+        check(dark > 500 && bright < dark / 10, "missing or inverted terrain shadows");
+        System.out.println("[PASS] Chorda relief mesh, summit clearance and cast shadows");
+    }
+
     @Override public void update() {
         try {
             super.update();
@@ -289,6 +353,7 @@ public class SkyRingUiTest extends ClientLauncher {
             detail(orientation, "hub", .015d, 182.25f, .133f, .16f, -.316f);
             detail(orientation, "truss", .059d, 301f, .13f, .167f, .348f);
             System.out.println("[PASS] Sky Ring rupture, beacon, hub and trusses visible at close range");
+            mountains();
             System.exit(0);
         } catch (Throwable failure) {
             failure.printStackTrace();

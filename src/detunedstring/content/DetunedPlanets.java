@@ -151,7 +151,7 @@ public class DetunedPlanets {
                 sectorSeed = 42;
                 hasAtmosphere = true;
                 atmosphereColor = Color.valueOf("163d5c");
-                atmosphereRadIn = 0.02f;
+                atmosphereRadIn = 0f;
                 atmosphereRadOut = 0.16f;
                 iconColor = Color.valueOf("4aa8d8");
                 // Wide clip radius so the 1.54 R broken Sky Ring is never frustum-clipped
@@ -165,7 +165,14 @@ public class DetunedPlanets {
 
             @Override
             public void drawAtmosphere(Mesh shell, Camera3D camera) {
-                super.drawAtmosphere(mesh instanceof ChordaMesh body ? body.atmosphere : shell, camera);
+                // The stock scattering integral assumes a sphere. Depth-test the far side
+                // of the shell so the bright limb stays behind peaks and foreground metal.
+                Gl.cullFace(Gl.front);
+                try {
+                    super.drawAtmosphere(mesh instanceof ChordaMesh body ? body.atmosphere : shell, camera);
+                } finally {
+                    Gl.cullFace(Gl.back);
+                }
             }
 
             @Override

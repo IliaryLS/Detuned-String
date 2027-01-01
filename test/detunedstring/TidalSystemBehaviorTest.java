@@ -11,6 +11,10 @@ import mindustry.type.Sector;
 
 import java.io.File;
 import java.lang.reflect.Method;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.util.Set;
+import java.util.zip.GZIPInputStream;
 
 /**
  * Headless Mindustry v160.8 behavioral test suite for the Age of Tides binary star system,
@@ -32,8 +36,9 @@ public class TidalSystemBehaviorTest {
         test5TidalEphemerisEpochMath();
         test6InterplanetaryWarpCurves();
         test7RingShadows();
+        test8ChordaRelief();
 
-        System.out.println("ALL 7 TIDAL SYSTEM BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 8 TIDAL SYSTEM BEHAVIORAL TESTS PASSED!");
     }
 
     private static Planet findPlanet(String baseName) {
@@ -307,12 +312,55 @@ public class TidalSystemBehaviorTest {
         System.out.println("[PASS] Test 7: shared ring gaps, trusses, orbital frame and non-Chorda fallback");
     }
 
+    private static Vec3 at(double longitude, double latitude) {
+        double lon = Math.toRadians(longitude), lat = Math.toRadians(latitude);
+        return new Vec3((float)(Math.cos(lat) * Math.cos(lon)), (float)Math.sin(lat),
+            (float)(Math.cos(lat) * Math.sin(lon)));
+    }
+
+    private static void test8ChordaRelief() throws Exception {
+        Planet chorda = findPlanet("chorda");
+        // Hash the uncompressed header and all original float32 samples, independent of gzip version.
+        try (var raw = loaded.loader.getResourceAsStream("planets/tideworld-geo.bin.gz");
+             var in = new GZIPInputStream(raw)) {
+            byte[] data = in.readAllBytes();
+            assertTrue(data.length == 8 + 1440 * 720 * Float.BYTES, "T8: incomplete geology_v14");
+            String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
+            assertTrue(sha.equals("426625a1bdbafa4663bb7a7bef6c3ac944deec47582e4590ff144148e564c499"),
+                "T8: packaged elevations differ from AOT geology_v14");
+        }
+        var gen = chorda.generator;
+        Method sample = gen.getClass().getMethod("sampleElevationMeters", Vec3.class);
+        Vec3 summit = at(-103.125, 47.375), trench = at(-33.875, 1.375);
+        assertNear((float)sample.invoke(gen, summit), 2358.2964f, .01f, "T8: highest cell centre");
+        assertNear((float)sample.invoke(gen, trench), -9854.8584f, .01f, "T8: deepest cell centre");
+        assertNear((float)sample.invoke(gen, new Vec3(3, 0, 0)), -3830.8706f, .01f, "T8: four-cell mean");
+        for (float z : new float[]{0f, -0f}) {
+            assertNear((float)sample.invoke(gen, new Vec3(-1f, 0f, z)), -4930.719f, .01f, "T8: longitude seam");
+        }
+        assertNear((float)sample.invoke(gen, Vec3.Y), -5062.897f, .01f, "T8: north edge");
+        assertNear((float)sample.invoke(gen, new Vec3(0, -1, 0)), -5524.787f, .01f, "T8: south edge");
+        assertTrue(gen.getHeight(trench) == 0f, "T8: bathymetry must not lower sea level");
+        float peakRadius = 1f + .2f * gen.getHeight(summit);
+        assertTrue(peakRadius > 1.10f && peakRadius < 1.12f, "T8: mountain relief or cloud clearance");
+        Set<Integer> land = Set.of(6, 17, 35, 41, 42, 46, 47, 58, 59, 63, 64, 65);
+        int surface = 0;
+        for (Sector s : chorda.sectors) {
+            if (s.tile.tiles.length == 0) continue;
+            surface++;
+            assertTrue((gen.getHeight(s.tile.v) > 0f) == land.contains(s.id), "T8: sea chart changed at " + s.id);
+        }
+        assertTrue(surface == 92, "T8: surface mesh must not change campaign divisions");
+        System.out.printf("[PASS] Test 8: full AOT DEM, cell centres, seam, peak %.5f R, %d sea and %d land%n",
+            peakRadius, surface - land.size(), land.size());
+    }
+
     private static void assertTrue(boolean cond, String msg) {
         if (!cond) throw new AssertionError(msg);
     }
 
     private static void assertNear(float actual, float expected, float eps, String msg) {
-        if (Math.abs(actual - expected) > eps) {
+        if (!Float.isFinite(actual) || Math.abs(actual - expected) > eps) {
             throw new AssertionError(msg + " (expected " + expected + ", got " + actual + ")");
         }
     }

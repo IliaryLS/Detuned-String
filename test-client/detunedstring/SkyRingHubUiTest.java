@@ -19,6 +19,7 @@ import mindustry.content.Items;
 import mindustry.core.GameState;
 import mindustry.game.EventType;
 import mindustry.graphics.g3d.PlanetParams;
+import mindustry.io.SaveIO;
 import mindustry.type.Planet;
 import mindustry.type.Sector;
 import mindustry.ui.dialogs.PlanetDialog;
@@ -90,6 +91,8 @@ public class SkyRingHubUiTest extends ClientLauncher {
         hub.preset.clearUnlock();
         city.preset.unlock();
         city.save = control.saves.new SaveSlot(control.saves.getSectorFile(city));
+        // CampaignCompleteDialog totals timePlayed on the first victory in a fresh profile.
+        city.save.meta = SaveIO.getMeta(city.preset.generator.map.file);
         city.info.hasCore = true;
         city.info.waves = city.info.attack = false;
         city.info.items.add(Items.copper, 4000);

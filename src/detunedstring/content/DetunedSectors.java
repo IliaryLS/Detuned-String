@@ -5,10 +5,10 @@ import mindustry.type.SectorPreset;
 
 /**
  * Registers four surface sectors on Chorda (克罗多) and an orbital reconstruction site:
- * 1. Broken Moon Islands (碎月群岛) — Sector 41 (lon -115.0, lat +19.7, elev +82 m, NW coastal archipelago)
- * 2. After the Ebb       (退潮以后) — Sector 15 (lon  -90.0, lat +20.9, elev -84 m, flooded tidal bay east of #41)
- * 3. Eclipse Shoal       (蚀月沙洲) — Sector  2 (lon  +58.3, lat   0.0, elev -139 m, equatorial eclipse shoal)
- * 4. Everlasting City    (恒存城)   — Sector 63 (lon  -74.2, lat +40.1, elev +95 m, NW continent east bay)
+ * 1. Broken Moon Islands (碎月群岛) — Sector 41 (lon -115.0, lat +19.7, elev +104 m, NW coastal archipelago)
+ * 2. After the Ebb       (退潮以后) — Sector 15 (lon  -90.0, lat +20.9, elev -93 m, flooded tidal bay east of #41)
+ * 3. Eclipse Shoal       (蚀月沙洲) — Sector  2 (lon  +58.3, lat   0.0, elev -141 m, equatorial eclipse shoal)
+ * 4. Everlasting City    (恒存城)   — Sector 63 (lon  -74.2, lat +40.1, elev +114 m, NW continent east bay)
  * 5. Sky Ring Hub       (天穹环枢纽) — Sector 92, outside the surface grid.
  *
  * Tech tree linkage onto the shared Serpulo / Chorda tree is wired in {@link DetunedTechTree#attach()}.
