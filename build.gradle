@@ -241,6 +241,15 @@ tasks.register('testMissileFuse', JavaExec) {
     args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
 }
 
+tasks.register('testOceanCurrents', JavaExec) {
+    dependsOn tasks.named('jar'), tasks.named('compileTestJava')
+    group = 'verification'
+    description = 'Checks current generation, tidal reversal, wakes and deployed marine cores'
+    classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
+    mainClass = 'detunedstring.OceanCurrentTest'
+    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
+}
+
 tasks.register('testTidalSystem', JavaExec) {
     dependsOn tasks.named('jar'), tasks.named('compileTestJava')
     group = 'verification'
@@ -341,7 +350,7 @@ tasks.register('checkMod') {
     dependsOn 'testWater'
     group = 'verification'
     description = 'Runs mod verification and all headless behavioral test suites'
-    dependsOn 'verifyMod', 'verifyLighting', 'testEntangle', 'testMcv', 'testDoralia', 'testAntiMissile', 'testNeutralDamage', 'testMissileFuse', 'testTidalSystem', 'testCampaignSectors', 'testHeatOverheat', 'testBuildingCommand', 'testNativeIntegration'
+    dependsOn 'verifyMod', 'verifyLighting', 'testEntangle', 'testMcv', 'testDoralia', 'testAntiMissile', 'testNeutralDamage', 'testMissileFuse', 'testTidalSystem', 'testOceanCurrents', 'testCampaignSectors', 'testHeatOverheat', 'testBuildingCommand', 'testNativeIntegration'
 }
 
 // SDL needs the complete desktop JAR and a graphical session. Keep checkMod headless.
@@ -426,6 +435,8 @@ if (project.hasProperty('mindustryClientJar')) {
         'Checks the Paradox Reactor lens against an undistorted industrial scene', [fullJar])
     registerUi('testEbbUi', 'ebb-ui', 'detunedstring.EbbUiTest',
         'Checks the coastal guide, isolated plots, capture and optional routes in the desktop client', [fullJar])
+    registerUi('testCurrentUi', 'current-ui', 'detunedstring.CurrentUiTest',
+        'Checks the ocean overlay during generator placement, direct piloting and naval deployment', [fullJar])
     registerUi('testIslandShadows', 'island-shadows', 'detunedstring.IslandShadowsTest',
         'Checks daylight shadows on the real first landing at Broken Moon Islands', [fullJar])
     registerUi('testMcvAlerts', 'mcv-alerts', 'detunedstring.CommandUiTest',

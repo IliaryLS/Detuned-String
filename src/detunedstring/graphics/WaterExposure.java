@@ -11,6 +11,8 @@ import mindustry.core.World;
 import mindustry.game.EventType;
 import mindustry.world.Tile;
 
+import java.util.function.ToIntFunction;
+
 import static mindustry.Vars.*;
 
 /** World-aligned access to open sea. One texel per tile, with a halo wider than the shore fade. */
@@ -22,6 +24,8 @@ final class WaterExposure {
     private float[] distance;
     private int left, bottom, width, height;
     private boolean dirty, fog;
+    ToIntFunction<Tile> current;
+    private float nextSample;
 
     WaterExposure() {
         Events.on(EventType.TileChangeEvent.class, e -> invalidate(e.tile));
@@ -34,7 +38,7 @@ final class WaterExposure {
         }
     }
 
-    void update(WaterProjection surface) {
+    void update(WaterProjection surface, float time) {
         int w = Mathf.ceil(Core.camera.width / tilesize) + 2 * margin;
         int h = Mathf.ceil(Core.camera.height / tilesize) + 2 * margin;
         if (w > 1024 || h > 1024) {
@@ -57,10 +61,11 @@ final class WaterExposure {
             bottom = y0;
         }
         // Fog can retract on any frame. Never use hidden terrain to shape the visible waves.
-        if (!move && !fog && !state.rules.fog && !dirty) return;
+        boolean refresh = current != null && (move || dirty || time >= nextSample);
+        if (!move && !fog && !state.rules.fog && !dirty && !refresh) return;
         fog = state.rules.fog;
         dirty = false;
-        boolean changed = texture == null;
+        boolean changed = move;
         for (int y = 1; y < height - 1; y++) {
             for (int x = 1, i = y * width + 1; x < width - 1; x++, i++) {
                 int tx = left + x, ty = bottom + y;
@@ -69,20 +74,29 @@ final class WaterExposure {
                 depth[i] = (byte)value;
             }
         }
-        if (!changed) return;
+        if (!changed && !refresh) return;
+        nextSample = time + 20f;
         // Two chamfer sweeps. Shallows limit the fetch and ease the transition to deep water.
-        for (int y = 1; y < height - 1; y++) {
+        if (changed) for (int y = 1; y < height - 1; y++) {
             for (int x = 1, i = y * width + 1; x < width - 1; x++, i++) {
                 distance[i] = Math.min(depth[i], nearest(i, -1));
             }
         }
+        boolean upload = changed;
         for (int y = height - 2; y > 0; y--) {
             for (int x = width - 2, i = y * width + x; x > 0; x--, i--) {
-                float d = distance[i] = Math.min(distance[i], nearest(i, 1));
-                float t = Math.max(0f, (d - 4f) / 8f);
-                pixels.set(x, y, (Math.round(255f * t * t * (3f - 2f * t)) << 24) | 255);
+                if (changed) distance[i] = Math.min(distance[i], nearest(i, 1));
+                float t = Math.max(0f, (distance[i] - 4f) / 8f);
+                // RGBA stores open-sea exposure, signed XY velocity and coverage.
+                int velocity = depth[i] == 0 || current == null ? 0x8080 : current.applyAsInt(world.tile(left + x, bottom + y));
+                int rgba = (Math.round(255f * t * t * (3f - 2f * t)) << 24) | (velocity << 8) | 255;
+                if (pixels.get(x, y) != rgba) {
+                    pixels.set(x, y, rgba);
+                    upload = true;
+                }
             }
         }
+        if (!upload) return;
         Gl.activeTexture(Gl.texture0 + unit);
         try {
             if (texture == null) {

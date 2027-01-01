@@ -1,0 +1,151 @@
+package detunedstring;
+
+import mindustry.content.Blocks;
+import mindustry.game.Team;
+import mindustry.gen.Building;
+import mindustry.world.Block;
+import mindustry.world.Build;
+import mindustry.world.blocks.power.PowerGenerator;
+
+import java.io.File;
+
+import static mindustry.Vars.*;
+
+public final class OceanCurrentTest {
+    private static Block generator, marine;
+
+    public static void main(String[] args) throws Exception {
+        HeadlessTestEnv.bootstrap(new File(args[0]), "headless-current-test");
+        generator = content.block("detuned-string-current-generator");
+        marine = content.block("detuned-string-core-marine");
+        check(generator.getClass().getSimpleName().equals("CurrentGenerator") && generator.size == 1, "native block");
+        var thermal = (PowerGenerator)Blocks.combustionGenerator;
+        check(generator.requirements.length == thermal.requirements.length, "combustion cost");
+        for (int i = 0; i < generator.requirements.length; i++) {
+            var stack = generator.requirements[i];
+            check(stack.item == thermal.requirements[i].item && stack.amount == thermal.requirements[i].amount,
+                "unexpected material " + stack);
+        }
+        reset();
+        water(0, 4, 63, 6);
+        water(0, 16, 63, 44);
+        water(22, 50, 42, 60);
+        state.tick = 0;
+        check(Build.validPlace(generator, Team.sharded, 32, 5, 0), "deep water placement");
+        check(!generator.canPlaceOn(world.tile(4, 14), Team.sharded, 0), "dry placement");
+        Building strait = place(generator, 32, 5), open = place(generator, 32, 30);
+        Building pond = place(generator, 32, 55);
+        double total = 0d;
+        float peak = 0f;
+        for (int i = 0; i < 24000; i++) {
+            state.tick = i * 3600d;
+            float power = output(open) * 60f;
+            check(power >= 23.999f && power <= 48.001f, "open sea output " + power);
+            total += power;
+            peak = Math.max(peak, output(strait) * 60f);
+        }
+        check(Math.abs(total / 24000d - thermal.powerProduction * 60f * .6f) < .01, "mean power vs combustion");
+        check(peak > thermal.powerProduction * 60f && peak <= 69.61f, "strait peak");
+        System.out.printf("[PASS] Matched combustion costs, ocean mean %.3f/s, channel peak %.3f/s%n", total / 24000d, peak);
+        state.tick = 0;
+        float sea = output(open), lake = output(pond);
+        check(output(strait) > sea * 1.28f && lake < sea * .4f && lake > 0f, "channel and lake strength");
+        open.tile.setFloor(content.block("detuned-string-seawater").asFloor());
+        check(output(open) < sea * .8f, "Chorda shallows");
+        open.tile.setFloor(content.block("detuned-string-deep-seawater").asFloor());
+        close(output(open), sea, "Chorda deep sea");
+        open.tile.setFloor(Blocks.slag.asFloor());
+        check(output(open) == 0f, "liquid other than water");
+        open.tile.setFloor(Blocks.deepwater.asFloor());
+        water(0, 55, 21, 55);
+        check(output(pond) > lake * 2f, "floor changes must reconnect bay");
+        world.tile(12, 55).setFloor(Blocks.stone.asFloor());
+        close(output(pond), lake, "closed lake");
+        System.out.println("[PASS] Deep ocean, strait, changing coastline, enclosed lake and invalid terrain");
+
+        Building east = place(generator, 33, 5);
+        boolean flood = output(east) < output(strait);
+        Building up = flood ? strait : east, down = flood ? east : strait;
+        close(output(down), output(up) * .75f, "adjacent turbine wake");
+        up.enabled = false;
+        close(output(up), 0f, "disabled");
+        float unblocked = output(down);
+        up.enabled = true;
+        close(output(up), unblocked, "identical undisturbed power");
+        Building across = place(generator, up.tileX(), 6);
+        float alongside = output(across);
+        up.enabled = false;
+        close(output(across), alongside, "cross-stream array");
+        up.enabled = true;
+        int dir = flood ? 1 : -1;
+        int x = up.tileX();
+        across.tile.setAir();
+        down.tile.setAir();
+        Building far = place(generator, x + 5 * dir, 5);
+        close(output(far), unblocked * .95f, "last wake tile");
+        far.tile.setAir();
+        Building clear = place(generator, x + 6 * dir, 5);
+        close(output(clear), unblocked, "wake cutoff");
+        clear.tile.setAir();
+        down = place(generator, x + dir, 5);
+        boolean reversed = false;
+        for (int i = 1; i < 40; i++) {
+            state.tick = i * 1800;
+            if (output(up) < output(down)) {
+                close(output(up), output(down) * .75f, "ebb wake");
+                reversed = true;
+                break;
+            }
+        }
+        check(reversed, "no tidal reversal");
+        float recovered = output(down);
+        down.tile.setAir();
+        close(output(up), recovered, "removing generator restores power");
+        world.tile(x + dir, 5).setBlock(generator, Team.crux);
+        close(output(up), recovered, "foreign generator leaked into field");
+        up.power.graph.update();
+        close(up.power.graph.getPowerProduced(), recovered, "power graph");
+        System.out.println("[PASS] Projection, spacing, reversal, shutdown, removal, teams and power graph");
+
+        state.tick = 0;
+        Building core = place(marine, 20, 30);
+        float normal = core.getPowerProduction();
+        check(normal >= .5f && normal <= 1.5f, "marine power");
+        core.tile.setFloor(Blocks.water.asFloor());
+        check(core.getPowerProduction() < normal, "marine intake uses full footprint");
+        world.tile(21,31).setFloor(Blocks.stone.asFloor());
+        check(core.getPowerProduction() == 0f, "partially beached core");
+        reset();
+        water(0, 0, 63, 63);
+        close(output(place(generator, 32, 5)), sea, "world reset cleared channel");
+        System.out.println("[PASS] Marine intake and world reset");
+    }
+
+    private static void reset() {
+        HeadlessTestEnv.resetWorld(64, 64);
+    }
+
+    private static void water(int x0, int y0, int x1, int y1) {
+        for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) {
+            world.tile(x, y).setFloor(Blocks.deepwater.asFloor());
+        }
+    }
+
+    private static Building place(Block block, int x, int y) {
+        world.tile(x, y).setBlock(block, Team.sharded);
+        return world.build(x, y);
+    }
+
+    private static float output(Building b) {
+        b.updateTile();
+        return b.getPowerProduction();
+    }
+
+    private static void close(float a, float b, String why) {
+        check(Math.abs(a - b) < .001f, why + " " + a + " vs " + b);
+    }
+
+    private static void check(boolean ok, String why) {
+        if (!ok) throw new AssertionError(why);
+    }
+}

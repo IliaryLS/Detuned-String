@@ -9,6 +9,7 @@ import arc.math.geom.Vec2;
 import arc.struct.Seq;
 import detunedstring.ai.McvDeployCommand;
 import detunedstring.graphics.McvFx;
+import detunedstring.world.blocks.storage.MarineCoreBlock;
 import detunedstring.world.mcv.McvSystem;
 import mindustry.Vars;
 import mindustry.ai.UnitCommand;
@@ -71,6 +72,11 @@ public final class McvDeployPlacement {
 
     public static boolean isActive() {
         return active;
+    }
+
+    /** Use the same candidate as the cursor ghost, including mixed land/naval selections. */
+    public static Unit cursorVehicle() {
+        return active && Core.input != null ? pickNearestPending(Core.input.mouseWorldX(), Core.input.mouseWorldY()) : null;
     }
 
     public static void cancelPlacement() {
@@ -272,7 +278,7 @@ public final class McvDeployPlacement {
 
         float mx = Core.input.mouseWorldX();
         float my = Core.input.mouseWorldY();
-        Unit mcv = pickNearestPending(mx, my);
+        Unit mcv = cursorVehicle();
         if (mcv == null) return;
 
         Block coreBlock = McvSystem.coreForUnit(mcv.type);
@@ -280,5 +286,6 @@ public final class McvDeployPlacement {
         int ay = McvSystem.anchorTileY(my, coreBlock.size);
         boolean valid = McvSystem.canDeployAt(mcv.team, coreBlock, ax, ay, mcv);
         McvFx.drawDeployGhost(coreBlock, ax, ay, valid, true, mcv.x, mcv.y, 0f);
+        if (valid && coreBlock instanceof MarineCoreBlock marine) marine.drawOutput(ax, ay);
     }
 }

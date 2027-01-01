@@ -57,7 +57,10 @@ import detunedstring.world.planet.SkyRingLayout;
 import detunedstring.world.planet.TidalEphemeris;
 import detunedstring.world.radar.AirRadar;
 import detunedstring.world.radar.RadarStats;
+import detunedstring.world.water.OceanCurrents;
 import detunedstring.world.water.WaterSurface;
+import detunedstring.graphics.CurrentOverlay;
+import detunedstring.world.blocks.power.CurrentGenerator;
 import mindustry.Vars;
 import mindustry.game.EventType;
 import mindustry.mod.ClassMap;
@@ -104,10 +107,11 @@ public class DetunedStringMod extends Mod {
         SkyRingMission.registerEvents();
         InterplanetaryWarpFx.registerEvents();
         WaterSurface.registerEvents();
+        OceanCurrents.registerEvents();
         FleetVoyages.registerEvents();
-        if (!Vars.headless) new WaterRenderer(SubmarineUnitType::belowSurface,
+        if (!Vars.headless) CurrentOverlay.install(new WaterRenderer(SubmarineUnitType::belowSurface,
             (u, viewer) -> u.type instanceof StealthAircraftType air && air.concealed(u, viewer),
-            SkyRingLayout::lighting);
+            SkyRingLayout::lighting));
         OverheatSystem.registerEvents();
         McvDeployPlacement.registerEvents();
         BuildingCommandSystem.registerEvents();
@@ -144,6 +148,7 @@ public class DetunedStringMod extends Mod {
         ClassMap.classes.put("DetunedEntangleVault", EntangleVaultBlock.class);
         ClassMap.classes.put("DetunedOperatorSynthesizer", OperatorSynthesizerBlock.class);
         ClassMap.classes.put("DetunedMarineCore", MarineCoreBlock.class);
+        ClassMap.classes.put("DetunedCurrentGenerator", CurrentGenerator.class);
         ClassMap.classes.put("DetunedMantleDrill", MantleDrill.class);
         ClassMap.classes.put("DetunedLiquidUnloader", LiquidUnloader.class);
         ClassMap.classes.put("DetunedLiquidSplitter", LiquidSplitter.class);

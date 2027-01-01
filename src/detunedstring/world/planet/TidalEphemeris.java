@@ -1,5 +1,6 @@
 package detunedstring.world.planet;
 
+import arc.math.geom.Vec2;
 import detunedstring.content.DetunedPlanets;
 import detunedstring.content.DetunedSectors;
 import mindustry.type.Sector;
@@ -111,12 +112,19 @@ public final class TidalEphemeris {
 
     /** Both flood and ebb drive the turbines. Each moon has two tides per local lunar day. */
     public static float currentMultiplier(Sector sector, double days) {
+        return currents(sector, days, null);
+    }
+
+    /** The power envelope is unsigned. The signed tide distinguishes flood from ebb. */
+    public static float currents(Sector sector, double days, Vec2 out) {
         double meridian = sector != null && sector.planet == DetunedPlanets.chorda && sector.tile != null
             ? longitude(sector) : homeLongitude();
         double rotation = chordaRotationDeg(days) - 360d * meridian;
         double tide = Math.toRadians(rotation + tideMoonAngleDeg(days));
         double frost = Math.toRadians(rotation + frostMoonAngleDeg(days));
-        return (float)(1d - .4d * Math.cos(4d * tide) - .1d * Math.cos(4d * frost));
+        float power = (float)(1d - .4d * Math.cos(4d * tide) - .1d * Math.cos(4d * frost));
+        if (out != null) out.set(power, (float)(.8d * Math.sin(2d * tide) + .2d * Math.sin(2d * frost)));
+        return power;
     }
 
     public static float skyRingAngleDeg(double epochDays) {

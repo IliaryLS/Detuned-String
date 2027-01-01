@@ -83,7 +83,21 @@ vec4 rippleField(vec2 pos, vec3 incident, out float foam){
 void sea(vec2 p, vec3 sun, inout vec4 field, inout float foam){
     if(u_seaArea.z <= 0.0) return;
     vec2 uv = (p - u_seaArea.xy) * u_seaArea.zw;
-    float depth = texture2D(u_exposure, uv).r * u_surf.x;
+    vec3 water = texture2D(u_exposure, uv).rgb;
+    vec2 flow = (water.gb * 255.0 - 128.0) / 64.0;
+    float depth = water.r * u_surf.x;
+    // Two overlapping advection cycles keep the ripples moving downstream
+    // without winding up the texture at bends or jumping on a phase reset.
+    if(dot(flow, flow) > 0.0004){
+        vec2 cycle = fract(vec2(0.0, 0.5) + u_time / 144.0);
+        vec2 a = p - flow * ((cycle.x - 0.5) * 19.0);
+        vec2 b = p - flow * ((cycle.y - 0.5) * 19.0);
+        float r = mix(sin(a.x * 0.39 + 1.6 * sin(a.y * 0.34)),
+                      sin(b.x * 0.39 + 1.6 * sin(b.y * 0.34)), abs(2.0 * cycle.x - 1.0));
+        field.xy += 0.85 * u_surf.x * flow * r;
+        field.z += 0.115 * u_surf.x * length(flow) * r * sun.z;
+        p -= flow * (3.2 + 1.2 * r);
+    }
     if(depth < 0.001) return;
     vec2 dir = vec2(-0.53, -0.848);
     vec2 coord = vec2(dot(p, dir), dot(p, vec2(-dir.y, dir.x)));

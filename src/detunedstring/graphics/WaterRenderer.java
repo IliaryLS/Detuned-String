@@ -50,7 +50,7 @@ public final class WaterRenderer {
     private final Rect view = new Rect();
     private final WaterProjection surface = new WaterProjection();
     private final WaterContacts contacts = new WaterContacts(surface, view);
-    private final WaterWaves waves;
+    final WaterWaves waves;
     private final WaterCrash crash = new WaterCrash();
     private WaterImpact.WreckShader wreckShader;
     private final WaterOrdnance ordnance = new WaterOrdnance();

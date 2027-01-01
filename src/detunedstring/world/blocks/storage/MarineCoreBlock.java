@@ -3,23 +3,21 @@ package detunedstring.world.blocks.storage;
 import arc.Core;
 import arc.math.Mathf;
 import arc.scene.ui.layout.Table;
-import arc.struct.Seq;
 import arc.util.Strings;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
 import detunedstring.entities.units.DetunedMcvUnit;
 import detunedstring.world.mcv.McvCoreBuild;
-import detunedstring.world.planet.TidalEphemeris;
-import detunedstring.world.water.WaterSurface;
+import detunedstring.world.water.OceanCurrents;
 import mindustry.core.NetServer;
 import mindustry.ctype.Content;
 import mindustry.ctype.UnlockableContent;
 import mindustry.gen.Building;
+import mindustry.gen.Iconc;
 import mindustry.graphics.Pal;
 import mindustry.logic.LAccess;
 import mindustry.type.Liquid;
 import mindustry.ui.Bar;
-import mindustry.world.Tile;
 import mindustry.world.blocks.power.PowerGraph;
 import mindustry.world.blocks.storage.CoreBlock;
 import mindustry.world.meta.Stat;
@@ -30,7 +28,6 @@ import static mindustry.Vars.*;
 /** A deployed marine core is both a current generator and a battery. */
 public class MarineCoreBlock extends CoreBlock {
     public float powerProduction = 1f;
-    private final Seq<Tile> footprint = new Seq<>();
 
     public MarineCoreBlock(String name) {
         super(name);
@@ -38,6 +35,12 @@ public class MarineCoreBlock extends CoreBlock {
         hasLiquids = true;
         sync = true;
         buildType = MarineCoreBuild::new;
+    }
+
+    public void drawOutput(int tx, int ty) {
+        if (state.rules.fog && !fogControl.isVisibleTile(player.team(), tx, ty)) return;
+        float power = powerProduction * 60f * OceanCurrents.coreOutput(world.tile(tx, ty), size);
+        drawPlaceText(Iconc.power + " " + Core.bundle.format("bar.poweroutput", Strings.fixed(power, 1)), tx, ty, true);
     }
 
     @Override
@@ -91,11 +94,7 @@ public class MarineCoreBlock extends CoreBlock {
 
         @Override
         public float getPowerProduction() {
-            if (!enabled || !isValid() || !tile.getLinkedTiles(footprint).allMatch(WaterSurface::water)) return 0f;
-            // Custom games have no running campaign clock. Advance at the same 60x rate there.
-            double days = state.isCampaign() || TidalEphemeris.astronomical()
-                ? TidalEphemeris.currentEpochDays() : state.tick / 86400d;
-            return powerProduction * TidalEphemeris.currentMultiplier(state.getSector(), days);
+            return enabled && isValid() ? powerProduction * OceanCurrents.coreOutput(tile, size) : 0f;
         }
 
         // Keep each core's actual share in its own native LiquidModule. Conduits

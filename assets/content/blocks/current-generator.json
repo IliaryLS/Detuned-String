@@ -13,15 +13,11 @@
   "requirements": [
     {
       "item": "copper",
-      "amount": 20
+      "amount": 25
     },
     {
-      "item": "graphite",
-      "amount": 3
-    },
-    {
-      "item": "silicon",
-      "amount": 1
+      "item": "lead",
+      "amount": 15
     }
   ],
   "hasShadow": false,
@@ -49,7 +45,7 @@
       }
     ]
   },
-  "powerProduction": 0.3,
+  "powerProduction": 0.6,
   "insulated": true,
-  "type": "ConsumeGenerator"
+  "type": "DetunedCurrentGenerator"
 }

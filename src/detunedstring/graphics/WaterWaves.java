@@ -33,7 +33,7 @@ final class WaterWaves {
     private final WaterProjection surface;
     private final WaterContacts contacts;
     private final WaterWeather weather;
-    private final WaterExposure exposure = new WaterExposure();
+    final WaterExposure exposure = new WaterExposure();
     private final Sunlight sun;
     final WaterPackets packets = new WaterPackets();
     private final Mat saved = new Mat();
@@ -44,6 +44,8 @@ final class WaterWaves {
     private Shader step, wake;
     private Runnable ribbons;
     private FrameBuffer current, next, input, swell;
+    private FrameBuffer streamlines;
+    private boolean showingLines, noLines, queued;
     private boolean swellReady, noSwell;
     private int[] obstacles;
     private int maskX, maskY, stride, rows;
@@ -71,13 +73,19 @@ final class WaterWaves {
         }
         int main = source.indexOf("void main()");
         if (main < 0) throw new IllegalArgumentException("Unknown liquid shader");
+        boolean water = name.equals("water");
         return source.substring(0, main) + common() + "\nuniform vec3 u_incident;\nvec2 waveUV;\n" +
+            (water ? "uniform sampler2D u_lines;\nuniform bool u_showLines;\n" : "") +
             source.substring(main).replace("void main()", "void drawLiquid()").replace("v_texCoords", "waveUV") +
             "\nvoid main(){\n" +
             "    float foam;\n" +
             "    vec4 field = waveField(v_texCoords * u_resolution + u_campos, u_incident, foam);\n" +
             "    waveUV = v_texCoords + field.xy / u_resolution;\n" +
             "    drawLiquid();\n" +
+            (water ? "    if(u_showLines){\n" +
+            "        vec4 lines = texture2D(u_lines, mix(v_texCoords, waveUV, 0.65));\n" +
+            "        gl_FragColor.rgb = gl_FragColor.rgb * (1.0 - lines.a) + lines.rgb * vec3(0.91, 0.98, 1.0);\n" +
+            "    }\n" : "") +
             "    gl_FragColor.rgb *= 1.0 + field.z;\n" +
             "    gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0), foam);\n" +
             "}\n";
@@ -104,6 +112,14 @@ final class WaterWaves {
 
         @Override public void apply() {
             super.apply();
+            if (layer == CacheLayer.water) {
+                setUniformi("u_showLines", showingLines ? 1 : 0);
+                if (showingLines) {
+                    streamlines.getTexture().bind(4);
+                    Gl.activeTexture(Gl.texture0);
+                    setUniformi("u_lines", 4);
+                }
+            }
             if (layer == CacheLayer.water && hasUniform("mscl")) {
                 setUniformf("mscl", chordaWater ? 48f : 40f);
             }
@@ -183,6 +199,9 @@ final class WaterWaves {
     }
 
     void clear() {
+        showingLines = false;
+        if (streamlines != null) streamlines.dispose();
+        streamlines = null;
         restore();
         weather.clear();
         exposure.clear();
@@ -245,7 +264,42 @@ final class WaterWaves {
         return active;
     }
 
+    // Render only on demand, before the liquid pass. Use the floor layer as a
+    // fallback when water animation is disabled or another mod owns the shader.
+    void streamlines(boolean visible, Runnable draw) {
+        showingLines = false;
+        if (!visible) return;
+        if (WaterSettings.enabled() && available() && !noLines) {
+            int w = Core.graphics.getWidth(), h = Core.graphics.getHeight();
+            try {
+                if (streamlines == null || streamlines.getWidth() != w || streamlines.getHeight() != h) {
+                    if (streamlines == null) streamlines = new FrameBuffer(w, h);
+                    else streamlines.resize(w, h);
+                    streamlines.getTexture().setFilter(TextureFilter.linear);
+                }
+                showingLines = true;
+                queue();
+            } catch (RuntimeException ex) {
+                noLines = true;
+                Log.warn("[detuned-string] Using floor current lines: @", ex.getMessage());
+            }
+        }
+        float z = Draw.z();
+        Draw.draw(showingLines ? Layer.floor - .09f : Layer.floor + .02f, () -> {
+            Draw.flush();
+            if (showingLines) streamlines.begin(Color.clear);
+            try {
+                draw.run();
+                Draw.flush();
+            } finally {
+                if (showingLines) streamlines.end();
+            }
+        });
+        Draw.z(z);
+    }
+
     boolean schedule(float time, boolean sailing) {
+        queued = false;
         restore();
         boolean enabled = available();
         // Only the local height solver needs a padded, tile-aligned field.
@@ -259,7 +313,7 @@ final class WaterWaves {
         chordaWater = enabled && planet != null && planet.name.equals("detuned-string-chorda");
         // The spacing must not jump when a wake starts or stops on the light preset.
         boolean ambient = chordaWater || swellSea || !weather.wind.isZero();
-        if (swellSea) exposure.update(surface);
+        if (swellSea) exposure.update(surface, time);
         else exposure.clear();
         now = time;
         if (!enabled || noSwell || (WaterSettings.spread() == 0f && WaterSettings.turbulence() == 0f)) {
@@ -315,6 +369,8 @@ final class WaterWaves {
     }
 
     private void queue() {
+        if (queued) return;
+        queued = true;
         float z = Draw.z();
         Draw.draw(Layer.floor - 0.05f, this::render);
         Draw.draw(Layer.floor + 0.002f, this::restore);
