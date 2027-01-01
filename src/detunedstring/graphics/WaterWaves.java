@@ -51,6 +51,7 @@ final class WaterWaves {
     private int left, bottom, width, height, originX, originY, steps;
     private float last, until;
     private boolean active, firstStep, fresh = true;
+    private boolean chordaWater;
     int mode;
 
     WaterWaves(WaterProjection surface, WaterContacts contacts, Sunlight sun) {
@@ -62,9 +63,12 @@ final class WaterWaves {
         this.sun = sun;
     }
 
-    // Extend the installed liquid shader's sampling coordinates, preserving its
-    // colour, animation, noise and highlights. Leave custom replacements alone.
-    private static String extend(String source) {
+    private static String extend(String source, String name) {
+        // Only expose the stock water highlight period. Keep the native strip width,
+        // animation and colour, and leave unrecognised shaders unchanged.
+        if (name.equals("water")) {
+            source = source.replace("const float mscl = 40.0;", "uniform float mscl;");
+        }
         int main = source.indexOf("void main()");
         if (main < 0) throw new IllegalArgumentException("Unknown liquid shader");
         return source.substring(0, main) + common() + "\nuniform vec3 u_incident;\nvec2 waveUV;\n" +
@@ -89,7 +93,7 @@ final class WaterWaves {
 
         Pass(CacheLayer.ShaderLayer layer, String name) {
             super(Shaders.getShaderFi("screenspace.vert").readString(),
-                extend(Shaders.getShaderFi(name + ".frag").readString()));
+                extend(Shaders.getShaderFi(name + ".frag").readString(), name));
             this.layer = layer;
             original = layer.shader;
         }
@@ -100,6 +104,9 @@ final class WaterWaves {
 
         @Override public void apply() {
             super.apply();
+            if (layer == CacheLayer.water && hasUniform("mscl")) {
+                setUniformf("mscl", chordaWater ? 48f : 40f);
+            }
             uniforms(this);
             // Superpose both slope responses. Neither the wave solver nor
             // the coordinates sampled for refraction depend on sunlight.
@@ -248,6 +255,10 @@ final class WaterWaves {
         boolean fits = w <= 2048 && h <= 2048;
         weather.update(enabled, fits);
         boolean swellSea = enabled && WaterSettings.ocean() > 0f;
+        var planet = state.rules.sector == null ? state.rules.planet : state.rules.sector.planet;
+        chordaWater = enabled && planet != null && planet.name.equals("detuned-string-chorda");
+        // The spacing must not jump when a wake starts or stops on the light preset.
+        boolean ambient = chordaWater || swellSea || !weather.wind.isZero();
         if (swellSea) exposure.update(surface);
         else exposure.clear();
         now = time;
@@ -260,12 +271,12 @@ final class WaterWaves {
         if (state.isPaused()) {
             active = enabled && fits && !fresh && current != null && time < until;
             steps = 0;
-            if (active || swellSea || !weather.wind.isZero()) queue();
+            if (active || ambient) queue();
             return active;
         }
         if (!fits) {
             clearSimulation();
-            if (swellSea || !weather.wind.isZero()) queue();
+            if (ambient) queue();
             return false;
         }
         if (sailing || hitCount > 0 || contacts.sources.size > 0 || contacts.steps.size > 0) until = time + 125f;
@@ -277,7 +288,7 @@ final class WaterWaves {
         if (!active) {
             fresh = true;
             hitCount = 0;
-            if (swellSea || !weather.wind.isZero()) queue();
+            if (ambient) queue();
             return false;
         }
         if (current == null || w > width || h > height) {
