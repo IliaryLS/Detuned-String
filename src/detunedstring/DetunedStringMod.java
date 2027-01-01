@@ -24,6 +24,7 @@ import detunedstring.graphics.WaterRenderer;
 import detunedstring.input.McvDeployPlacement;
 import detunedstring.type.DetunedMcvUnitType;
 import detunedstring.type.DetunedWeapon;
+import detunedstring.type.LimitedTraverseWeapon;
 import detunedstring.type.SonarWeapon;
 import detunedstring.type.StealthAircraftType;
 import detunedstring.type.SubmarineUnitType;
@@ -142,6 +143,7 @@ public class DetunedStringMod extends Mod {
         ClassMap.classes.put("DetunedExplosionBulletType", DetunedExplosionBulletType.class);
         ClassMap.classes.put("DetunedSpawnBulletType", DetunedSpawnBulletType.class);
         ClassMap.classes.put("DetunedWeapon", DetunedWeapon.class);
+        ClassMap.classes.put("DetunedLimitedTraverseWeapon", LimitedTraverseWeapon.class);
     }
 
     @Override

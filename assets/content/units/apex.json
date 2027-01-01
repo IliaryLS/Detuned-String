@@ -347,6 +347,7 @@
   ],
   "weapons": [
     {
+      "type": "DetunedLimitedTraverseWeapon",
       "name": "apex-gun",
       "x": 0,
       "y": 28,
@@ -754,6 +755,7 @@
       }
     },
     {
+      "type": "DetunedLimitedTraverseWeapon",
       "name": "apex-gun",
       "x": 0,
       "y": 14,
@@ -1162,6 +1164,7 @@
       }
     },
     {
+      "type": "DetunedLimitedTraverseWeapon",
       "name": "apex-gun",
       "x": 0,
       "y": -25,

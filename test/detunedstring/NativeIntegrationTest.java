@@ -1,6 +1,7 @@
 package detunedstring;
 
 import arc.Events;
+import arc.math.Angles;
 import arc.math.Mathf;
 import arc.math.geom.Position;
 import arc.math.geom.Vec2;
@@ -13,6 +14,7 @@ import mindustry.ai.types.MissileAI;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
 import mindustry.content.UnitTypes;
+import mindustry.entities.units.WeaponMount;
 import mindustry.world.blocks.payloads.BuildPayload;
 import mindustry.world.blocks.payloads.Payload;
 import mindustry.world.blocks.payloads.PayloadBlock;
@@ -55,6 +57,7 @@ public class NativeIntegrationTest {
         command(Team.crux, own);
         System.out.println("[PASS] RTS issuer validation on dedicated and hosted games");
         turretSensors();
+        limitedTraverse();
         respawn();
         respawnFallback();
         deploy();
@@ -110,6 +113,64 @@ public class NativeIntegrationTest {
         Vars.state.gameOver = false;
         Vars.state.rules = new Rules();
         HeadlessTestEnv.resetWorld(80, 80);
+    }
+
+    private static void aimAt(Unit ship, WeaponMount mount, float bearing) {
+        var gun = mount.weapon;
+        float direction = ship.rotation + gun.baseRotation + bearing;
+        mount.aimX = ship.x + Angles.trnsx(ship.rotation - 90f, gun.x, gun.y) + Angles.trnsx(direction, 250f);
+        mount.aimY = ship.y + Angles.trnsy(ship.rotation - 90f, gun.x, gun.y) + Angles.trnsy(direction, 250f);
+    }
+
+    private static void limitedTraverse() throws Exception {
+        reset();
+        Unit ship = Vars.content.unit(mod + "apex").spawn(own, 320f, 320f);
+        int tested = 0;
+        for (WeaponMount mount : ship.mounts) {
+            var gun = mount.weapon;
+            if (gun.rotationLimit != 240f) continue;
+            tested++;
+            for (int side : new int[]{1, -1}) {
+                ship.rotation = side == 1 ? 359f : 1f;
+                mount.rotation = gun.baseRotation + side * 120f;
+                mount.shoot = true;
+                mount.rotate = false;
+                mount.reload = 20f;
+                aimAt(ship, mount, -side * 110f);
+                float x = mount.aimX, y = mount.aimY;
+                for (int i = 0; i < 220; i++) {
+                    Time.delta = i % 2 == 0 ? .5f : 1.5f;
+                    gun.update(ship, mount);
+                    float expected = 120f - Math.min(230f, (i + (i % 2 == 0 ? .5f : 1f)) * 1.05f);
+                    check(Angles.angleDist(mount.rotation, gun.baseRotation + side * expected) < .03f,
+                        "turret stalled or crossed blind arc at tick " + i + " on mount " + tested);
+                    check(mount.aimX == x && mount.aimY == y && mount.shoot && !mount.rotate, "aim or order changed");
+                    if (i == 19) check(mount.reload == 0f, "reload paused during traverse");
+                    if (expected > -107f) check(mount.totalShots == 0, "fired across the hull");
+                }
+                Time.delta = 1f;
+                for (int i = 0; i < 18; i++) Time.update();
+                check(mount.totalShots == 3 && mount.reload > 0f, "missing native three-shot salvo");
+                mount.totalShots = 0;
+            }
+            mount.reload = 0f;
+            mount.rotation = gun.baseRotation + 120f;
+            for (float target : new float[]{121f, 179.9f, -179.9f, 180f}) {
+                aimAt(ship, mount, target);
+                gun.update(ship, mount);
+                check(Angles.angleDist(mount.rotation, gun.baseRotation + 120f) < .01f &&
+                    mount.reload == 0f && mount.totalShots == 0, "blind-arc chatter or fire");
+            }
+            mount.shoot = false;
+            aimAt(ship, mount, -115f);
+            gun.update(ship, mount);
+            check(Angles.angleDist(mount.rotation, gun.baseRotation + 120f) < .01f, "idle turret moved");
+            mount.rotate = true;
+            gun.update(ship, mount);
+            check(Angles.angleDist(mount.rotation, gun.baseRotation + 118.95f) < .01f, "rotate-only order stalled");
+        }
+        check(tested == 3, "expected two bow turrets and one stern turret");
+        System.out.println("[PASS] Apex main battery traverses both ways inside the stops and retains native salvos");
     }
 
     private static void command(Team issuer, Team host) throws Exception {
