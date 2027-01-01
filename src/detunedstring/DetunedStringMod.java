@@ -8,6 +8,7 @@ import detunedstring.content.DetunedBlockOrder;
 import detunedstring.content.DetunedPlanets;
 import detunedstring.content.DetunedSectors;
 import detunedstring.content.DetunedTechTree;
+import detunedstring.content.Embrittlement;
 import detunedstring.core.VanillaPatchLoader;
 import detunedstring.entities.abilities.DoraliaDissolveAbility;
 import detunedstring.entities.abilities.DiveAbility;
@@ -17,6 +18,7 @@ import detunedstring.entities.bullet.DetunedExplosionBulletType;
 import detunedstring.entities.bullet.DetunedSpawnBulletType;
 import detunedstring.entities.units.DetunedMcvUnit;
 import detunedstring.graphics.InterplanetaryWarpFx;
+import detunedstring.graphics.MeltdownFx;
 import detunedstring.graphics.SubmergedHull;
 import detunedstring.graphics.WaterRenderer;
 import detunedstring.input.McvDeployPlacement;
@@ -25,6 +27,7 @@ import detunedstring.type.DetunedWeapon;
 import detunedstring.type.SonarWeapon;
 import detunedstring.type.StealthAircraftType;
 import detunedstring.type.SubmarineUnitType;
+import detunedstring.type.WarpDamageStatus;
 import detunedstring.world.blocks.defense.PeregrineTurretBlock;
 import detunedstring.world.blocks.entangle.EntangleAnchorBlock;
 import detunedstring.world.blocks.entangle.EntangleNetwork;
@@ -34,6 +37,9 @@ import detunedstring.world.campaign.CampaignStorySystem;
 import detunedstring.world.command.BuildingCommandSystem;
 import detunedstring.world.doralia.DoraliaSystem;
 import detunedstring.world.blocks.heat.DetunedHeatReleaserBlock;
+import detunedstring.world.blocks.heat.DetunedHeatExchanger;
+import detunedstring.world.blocks.heat.GeothermalCollector;
+import detunedstring.world.heat.HeatProduction;
 import detunedstring.world.heat.OverheatSystem;
 import detunedstring.world.mcv.McvSystem;
 import detunedstring.world.radar.AirRadar;
@@ -56,7 +62,9 @@ public class DetunedStringMod extends Mod {
 
         Events.on(EventType.ContentInitEvent.class, e -> {
             VanillaPatchLoader.applyBundledPatches();
-            DetunedBlockOrder.apply();
+            HeatProduction.install();
+            OverheatSystem.installStats();
+            Embrittlement.install();
             AirRadar.load();
             BuildingCommandSystem.applyCommandable();
             DetunedTechTree.attach();
@@ -66,8 +74,13 @@ public class DetunedStringMod extends Mod {
                 RadarStats.install();
                 SubmergedHull.load();
             }
+            if (!Vars.headless && Vars.ui != null && Vars.ui.hudfrag != null) {
+                McvDeployCommand.loadIcons();
+                DetunedBlockOrder.install(Vars.ui.hudfrag.blockfrag);
+            }
         });
         EntangleNetwork.registerEvents();
+        detunedstring.world.blocks.payloads.WarpGateBlock.registerEvents();
         McvSystem.registerEvents();
         DoraliaSystem.registerEvents();
         CampaignStorySystem.registerEvents();
@@ -83,6 +96,14 @@ public class DetunedStringMod extends Mod {
     @Override
     public void loadContent() {
         registerCustomClasses();
+        new WarpDamageStatus();
+        // Call.effect uses numeric IDs. Touch the same effect families on client and
+        // server at content load, independently of which building first runs or draws.
+        detunedstring.graphics.EntangleFx.load();
+        detunedstring.graphics.McvFx.load();
+        detunedstring.graphics.DoraliaFx.load();
+        detunedstring.graphics.WarpPortal.load();
+        MeltdownFx.load();
         McvDeployCommand.load();
         DetunedPlanets.load();
         DetunedSectors.load();
@@ -102,6 +123,9 @@ public class DetunedStringMod extends Mod {
         ClassMap.classes.put("DetunedEntangleVault", EntangleVaultBlock.class);
         ClassMap.classes.put("DetunedOperatorSynthesizer", OperatorSynthesizerBlock.class);
         ClassMap.classes.put("DetunedHeatReleaser", DetunedHeatReleaserBlock.class);
+        ClassMap.classes.put("DetunedHeatExchanger", DetunedHeatExchanger.class);
+        ClassMap.classes.put("DetunedGeothermalCollector", GeothermalCollector.class);
+        ClassMap.classes.put("DetunedWarpGate", detunedstring.world.blocks.payloads.WarpGateBlock.class);
         ClassMap.classes.put("DetunedPeregrineTurret", PeregrineTurretBlock.class);
         ClassMap.classes.put("DoraliaDissolveAbility", DoraliaDissolveAbility.class);
         ClassMap.classes.put("MissileFuseAbility", MissileFuseAbility.class);

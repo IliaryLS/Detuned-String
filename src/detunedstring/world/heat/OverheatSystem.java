@@ -1,196 +1,181 @@
 package detunedstring.world.heat;
 
+import arc.Core;
 import arc.Events;
-import arc.graphics.Color;
-import arc.graphics.g2d.Draw;
-import arc.graphics.g2d.Lines;
 import arc.math.Mathf;
-import arc.struct.IntFloatMap;
-import arc.util.Time;
+import arc.math.geom.Rect;
+import arc.struct.ObjectSet;
+import arc.struct.Seq;
+import detunedstring.DetunedStringMod;
+import detunedstring.graphics.MeltdownFx;
+import detunedstring.world.blocks.heat.DetunedHeatExchanger;
+import detunedstring.world.meta.DetunedStats;
 import mindustry.Vars;
-import mindustry.content.Fx;
 import mindustry.game.EventType;
 import mindustry.gen.Building;
 import mindustry.gen.Groups;
-import mindustry.graphics.Layer;
+import mindustry.world.Block;
 import mindustry.world.blocks.defense.turrets.Turret;
 import mindustry.world.blocks.heat.HeatConductor;
 import mindustry.world.blocks.heat.HeatConsumer;
-import mindustry.world.blocks.power.PowerGenerator;
 import mindustry.world.blocks.power.VariableReactor;
 import mindustry.world.blocks.production.HeatCrafter;
+import mindustry.world.consumers.Consume;
+import mindustry.world.meta.Attribute;
+import mindustry.world.meta.StatUnit;
+import mindustry.world.meta.Stats;
 
-/**
- * Global overheat protection & penalty system for heat-consuming buildings.
- * When a heat consumer receives more heat than its rated full-efficiency capacity,
- * it suffers reduced efficiency (timeScale slowdown + efficiency multiplier) and
- * continuous health damage proportional to the excess heat ratio.
- */
+/** The safety limit is a block attribute, independent of the native efficiency curve. */
 public final class OverheatSystem {
-    public static final float OVERHEAT_TOLERANCE = 1.02f;
-    public static final float EFFICIENCY_PENALTY_FACTOR = 0.65f;
-    public static final float MIN_EFFICIENCY_MULTIPLIER = 0.15f;
-    public static final float OVERHEAT_SLOWDOWN_DURATION = 12f;
-
-    private static final Color OVERHEAT_COLOR = Color.valueOf("ff5a36");
-    private static final IntFloatMap overheated = new IntFloatMap();
-    private static boolean eventsRegistered = false;
+    // Register both attributes before the mod JSON and vanilla patches are parsed.
+    private static final Attribute meltdownHeat = attribute("meltdown-heat");
+    static final Attribute minProductionMultiplier = attribute("min-production-multiplier");
+    private static final ObjectSet<Building> consumers = new ObjectSet<>();
+    private static final Seq<Building> hot = new Seq<>();
+    private static final Rect view = new Rect();
+    private static boolean eventsRegistered;
 
     private OverheatSystem() {}
+
+    private static Attribute attribute(String suffix) {
+        String name = DetunedStringMod.name(suffix);
+        return Attribute.exists(name) ? Attribute.get(name) : Attribute.add(name);
+    }
+
+    public static float meltdownHeat(Block block) {
+        return block == null ? 0f : block.attributes.get(meltdownHeat);
+    }
+
+    public static void installStats() {
+        for (Block block : Vars.content.blocks()) {
+            float limit = meltdownHeat(block);
+            if (limit == 0f) continue;
+            if (!Float.isFinite(limit) || limit < 0f || !(block instanceof HeatCrafter ||
+                block instanceof VariableReactor || block instanceof Turret t && t.heatRequirement > 0f)) {
+                throw new IllegalArgumentException("Invalid meltdown heat for " + block.name);
+            }
+            if (block.findConsumer(c -> c instanceof HeatLimit) != null) continue;
+            // Keep the fast path for heat-only blocks such as Annealing.
+            boolean hasConsumers = block.hasConsumers;
+            block.consume(new HeatLimit(block));
+            block.reinitializeConsumers();
+            block.hasConsumers = hasConsumers;
+        }
+    }
+
+    // Block.setStats() rebuilds the database on every visit. An ignored consumer contributes
+    // a stat without participating in any of the native recipe, efficiency or update lists.
+    private static final class HeatLimit extends Consume {
+        private final Block block;
+
+        HeatLimit(Block block) {
+            this.block = block;
+        }
+
+        @Override
+        public boolean ignore() {
+            return true;
+        }
+
+        @Override
+        public void display(Stats stats) {
+            stats.add(DetunedStats.meltdownHeat, meltdownHeat(block), StatUnit.heatUnits);
+        }
+    }
 
     public static void registerEvents() {
         if (eventsRegistered) return;
         eventsRegistered = true;
 
-        Events.on(EventType.WorldLoadEvent.class, e -> clearAll());
         Events.on(EventType.ResetEvent.class, e -> clearAll());
-        Events.run(EventType.Trigger.update, () -> {
-            if (Vars.state == null || !Vars.state.isPlaying() || Vars.state.isPaused()) return;
-            if (Vars.net != null && Vars.net.client()) return;
-            step();
+        Events.on(EventType.WorldLoadEvent.class, e -> {
+            clearAll();
+            Groups.build.each(OverheatSystem::track);
         });
+        Events.on(EventType.TilePreChangeEvent.class, e -> {
+            if (e.tile.build != null) consumers.remove(e.tile.build);
+        });
+        Events.on(EventType.TileChangeEvent.class, e -> track(e.tile.build));
+        Events.run(EventType.Trigger.afterGameUpdate, OverheatSystem::step);
         Events.run(EventType.Trigger.drawOver, OverheatSystem::drawOver);
     }
 
-    public static void clearAll() {
-        overheated.clear();
+    private static void track(Building b) {
+        // Exchangers settle and draw in their own updateTile/draw hooks.
+        if (b != null && !(b.block instanceof DetunedHeatExchanger) && meltdownHeat(b.block) > 0f) consumers.add(b);
     }
 
-    /**
-     * Returns the exact heat needed for a building to reach full efficiency (its rated heat).
-     * Pure heat relays ({@link HeatConductor}) and non-heat consumers return 0.
-     */
+    public static void clearAll() {
+        consumers.clear();
+        hot.clear();
+    }
+
+    /** Auto supply follows the safe operating point. Preserve demand for unconfigured third-party consumers. */
     public static float computeFullEfficiencyHeat(Building b) {
         if (b == null || b instanceof HeatConductor.HeatConductorBuild) return 0f;
-
-        if (b instanceof HeatCrafter.HeatCrafterBuild) {
-            HeatCrafter hc = (HeatCrafter) b.block;
+        float limit = meltdownHeat(b.block);
+        if (limit > 0f) return limit;
+        if (b.block instanceof HeatCrafter hc) {
             if (hc.heatRequirement <= 0f) return 0f;
-            if (hc.maxEfficiency <= 1f || hc.overheatScale <= 0f) {
-                return hc.heatRequirement;
-            }
+            if (hc.maxEfficiency <= 1f || hc.overheatScale <= 0f) return hc.heatRequirement;
             return hc.heatRequirement + (hc.maxEfficiency - 1f) * hc.heatRequirement / hc.overheatScale;
         }
-
-        if (b instanceof VariableReactor.VariableReactorBuild) {
-            VariableReactor vr = (VariableReactor) b.block;
-            return Math.max(0f, vr.maxHeat);
-        }
-
-        if (b instanceof Turret.TurretBuild) {
-            Turret t = (Turret) b.block;
-            return t.heatRequirement > 0f ? t.heatRequirement * Math.max(1f, t.maxHeatEfficiency) : 0f;
-        }
-
-        if (b instanceof HeatConsumer hc) {
-            return Math.max(0f, hc.heatRequirement());
-        }
-
-        return 0f;
+        if (b.block instanceof VariableReactor vr) return Math.max(0f, vr.maxHeat);
+        if (b.block instanceof Turret t) return Math.max(0f, t.heatRequirement) * Math.max(1f, t.maxHeatEfficiency);
+        return b instanceof HeatConsumer hc ? Math.max(0f, hc.heatRequirement()) : 0f;
     }
 
-    /**
-     * Returns the current heat received by a building.
-     */
     public static float getReceivedHeat(Building b) {
-        if (b == null || b instanceof HeatConductor.HeatConductorBuild) return 0f;
-
-        if (b instanceof HeatCrafter.HeatCrafterBuild hc) {
-            return hc.heat;
-        }
-
-        if (b instanceof VariableReactor.VariableReactorBuild vr) {
-            return vr.heat;
-        }
-
-        if (b instanceof Turret.TurretBuild tb) {
-            Turret t = (Turret) b.block;
-            return t.heatRequirement > 0f ? tb.heatReq : 0f;
-        }
-
-        if (b instanceof HeatConsumer hc) {
-            float[] side = hc.sideHeat();
-            if (side == null) return 0f;
-            float sum = 0f;
-            for (float v : side) {
-                if (v > 0f) sum += v;
-            }
-            return sum;
-        }
-
+        if (b instanceof HeatCrafter.HeatCrafterBuild hc) return hc.heat;
+        if (b instanceof VariableReactor.VariableReactorBuild vr) return vr.heat;
+        if (b instanceof Turret.TurretBuild tb) return tb.heatReq;
         return 0f;
     }
 
-    /**
-     * Runs one overheat evaluation step across all active buildings.
-     */
-    public static void step() {
-        overheated.clear();
-        if (Groups.build == null) return;
-
-        for (Building b : Groups.build) {
-            if (b == null || b.dead() || !b.isValid()) continue;
-            if (b instanceof HeatConductor.HeatConductorBuild) continue;
-
-            float rated = computeFullEfficiencyHeat(b);
-            if (rated <= 0f) continue;
-
-            float received = getReceivedHeat(b);
-            if (received <= rated * OVERHEAT_TOLERANCE) continue;
-
-            float excess = (received - rated) / Math.max(1f, rated);
-            float penalty = Mathf.clamp(1f - excess * EFFICIENCY_PENALTY_FACTOR, MIN_EFFICIENCY_MULTIPLIER, 1f);
-
-            b.applySlowdown(penalty, OVERHEAT_SLOWDOWN_DURATION);
-            b.efficiency *= penalty;
-            if (b instanceof PowerGenerator.GeneratorBuild gen) {
-                gen.productionEfficiency *= penalty;
-            }
-
-            float dps = Math.max(4f, b.maxHealth * 0.03f) * Mathf.clamp(excess, 0.05f, 4f);
-            b.damageContinuous(dps / 60f);
-
-            overheated.put(b.pos(), excess);
-        }
-    }
-
-    /**
-     * Returns the current overheat excess ratio for a building, or 0 if not overheated.
-     */
     public static float getOverheatRatio(Building b) {
         if (b == null) return 0f;
-        return overheated.get(b.pos(), 0f);
+        float limit = meltdownHeat(b.block);
+        return limit > 0f ? Math.max(0f, getReceivedHeat(b) - limit) / limit : 0f;
     }
 
     public static boolean isOverheated(Building b) {
         return getOverheatRatio(b) > 0f;
     }
 
-    private static void drawOver() {
-        if (Vars.headless || overheated.isEmpty() || Vars.world == null || Vars.world.tiles == null) return;
-
-        float prevZ = Draw.z();
-        Draw.z(Layer.blockOver + 0.35f);
-        float pulse = 0.45f + 0.35f * Mathf.absin(Time.time, 4.5f, 1f);
-
-        for (IntFloatMap.Entry entry : overheated.entries()) {
-            Building b = Vars.world.build(entry.key);
-            if (b == null || b.dead() || !b.isValid()) continue;
-
-            float excess = entry.value;
-            float size = b.block.size * Vars.tilesize;
-            float intensity = Mathf.clamp(0.45f + excess * 0.4f, 0.45f, 1f);
-
-            Draw.color(OVERHEAT_COLOR, pulse * intensity);
-            Lines.stroke(1.1f + 0.5f * intensity);
-            Lines.square(b.x, b.y, size * 0.5f + 0.8f);
-
-            if (Mathf.chanceDelta(0.06f * intensity)) {
-                Fx.smoke.at(b.x + Mathf.range(size * 0.32f), b.y + Mathf.range(size * 0.32f), OVERHEAT_COLOR);
+    /** Sample after the native buildings have read their heat. Damage can remove several buildings at once. */
+    public static void step() {
+        hot.clear();
+        for (Building b : consumers) {
+            if (b.isValid() && isOverheated(b)) hot.add(b);
+        }
+        if (!Vars.net.client()) {
+            for (Building b : hot) {
+                if (b.isValid()) damage(b, getOverheatRatio(b));
             }
         }
+    }
 
-        Draw.reset();
-        Draw.z(prevZ);
+    public static void damage(Building b, float excess) {
+        if (excess <= 0f || b.dead || Vars.net.client()) return;
+        float dps = Math.max(4f, b.maxHealth * 0.03f) * Mathf.clamp(excess, 0.05f, 4f);
+        b.damageContinuous(dps * weatherMultiplier() / 60f);
+        if (b.dead) MeltdownFx.rupture(b.x, b.y, b.block.size);
+    }
+
+    private static float weatherMultiplier() {
+        // Logic.update already sums weather attributes by opacity before updating buildings.
+        // Subtract the map's baseline so only weather changes the damage rate.
+        float weatherHeat = Attribute.heat.env() - Vars.state.rules.attributes.get(Attribute.heat);
+        return Math.max(0.1f, 1f + weatherHeat);
+    }
+
+    private static void drawOver() {
+        if (Vars.headless || hot.isEmpty()) return;
+        Core.camera.bounds(view).grow(Vars.tilesize * 5f);
+        for (Building b : hot) {
+            if (b.isValid() && view.contains(b.x, b.y) && !b.inFogTo(Vars.player.team())) {
+                MeltdownFx.draw(b, getOverheatRatio(b));
+            }
+        }
     }
 }

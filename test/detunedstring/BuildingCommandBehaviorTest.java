@@ -13,6 +13,7 @@ import arc.util.Time;
 import mindustry.Vars;
 import mindustry.ai.BlockIndexer;
 import mindustry.content.Blocks;
+import mindustry.content.Items;
 import mindustry.content.Planets;
 import mindustry.content.UnitTypes;
 import mindustry.core.ContentLoader;
@@ -57,6 +58,7 @@ public class BuildingCommandBehaviorTest {
     private static Field orderModeField;
     private static Vec2 cmdEnableForce;
     private static Vec2 cmdDisableForce;
+    private static Vec2 cmdHoldFire;
 
     public static void main(String[] args) throws Exception {
         if (args.length < 1) {
@@ -131,14 +133,20 @@ public class BuildingCommandBehaviorTest {
         orderModeField = orderClass.getField("mode");
         cmdEnableForce = (Vec2) sysClass.getField("CMD_ENABLE_FORCE_ATTACK").get(null);
         cmdDisableForce = (Vec2) sysClass.getField("CMD_DISABLE_FORCE_ATTACK").get(null);
+        cmdHoldFire = (Vec2) sysClass.getField("CMD_HOLD_FIRE").get(null);
 
         test1CommandableFlags();
         test2CorePackCommand();
         test3TurretTargetUnit();
         test4TurretTargetBuilding();
         test5TurretForcePositionAndClear();
+        test6HoldFire();
+        test7FocusAndRelease((Vec2)sysClass.getField("CMD_FOCUS_TARGET").get(null), (Vec2)sysClass.getField("CMD_AUTO").get(null));
+        test8PackInterruption();
+        test9PackAuthorityAndGroup();
 
-        System.out.println("ALL 5 BUILDING COMMAND BEHAVIORAL TESTS PASSED!");
+        test10ControlOwnership();
+        System.out.println("ALL 10 BUILDING COMMAND BEHAVIORAL TESTS PASSED!");
     }
 
     private static void resetWorld() throws Exception {
@@ -167,6 +175,10 @@ public class BuildingCommandBehaviorTest {
         Events.fire(new EventType.BuildingCommandEvent(null, b, new Vec2(wx, wy)));
     }
 
+    private static void ticks(int count) {
+        for (int i = 0; i < count; i++) Events.fire(EventType.Trigger.update);
+    }
+
     private static String orderMode(Turret.TurretBuild turret) throws Exception {
         Object order = getOrderMethod.invoke(null, turret);
         if (order == null) return null;
@@ -191,14 +203,43 @@ public class BuildingCommandBehaviorTest {
         System.out.println("[PASS] Test 1: Cores (including CoreBuild.isCommandable()) and turrets are commandable");
     }
 
+    private static void test10ControlOwnership() throws Exception {
+        resetWorld();
+        var excluded = (Turret.TurretBuild)place(Vars.content.block("detuned-string-annealing"), 8, 8, Team.sharded);
+        Building enemy = place(Blocks.copperWall, 14, 8, Team.crux);
+        assertTrue(!excluded.isCommandable() && !excluded.canControl(), "T10: non-controllable turret selectable");
+        issueCommand(excluded, enemy.x, enemy.y);
+        issueCommand(excluded, cmdHoldFire.x, cmdHoldFire.y);
+        assertTrue(orderMode(excluded) == null && !excluded.logicControlled(), "T10: excluded turret took order");
+        var turret = (Turret.TurretBuild)place(Blocks.duo, 9, 12, Team.sharded);
+        issueCommand(turret, enemy.x, enemy.y);
+        ticks(2);
+        assertTrue(turret.logicShooting && orderMode(turret) != null, "T10: RTS preempted itself");
+        turret.control(mindustry.logic.LAccess.shoot, 18d, 19d, 0d, 0d);
+        ticks(1);
+        assertTrue(orderMode(turret) == null, "T10: processor could not reclaim turret");
+        turret.logicControlTime = 1f;
+        for (var cmd : new Vec2[]{cmdEnableForce, cmdHoldFire, cmdDisableForce, new Vec2(enemy.x, enemy.y)}) {
+            issueCommand(turret, cmd.x, cmd.y);
+            assertTrue(orderMode(turret) == null && turret.logicControlTime == 1f && !turret.logicShooting
+                && turret.targetPos.within(18 * Vars.tilesize, 19 * Vars.tilesize, 0.01f), "T10: processor command overwritten");
+        }
+        turret.logicControlTime = 0f;
+        issueCommand(turret, enemy.x, enemy.y);
+        assertTrue(turret.logicShooting, "T10: turret did not become available again");
+        System.out.println("[PASS] Test 10: Non-controllable turrets excluded and processor control retained until timeout");
+    }
+
     private static void test2CorePackCommand() throws Exception {
         resetWorld();
         Team t = Team.sharded;
         CoreBlock.CoreBuild c1 = (CoreBlock.CoreBuild) place(Blocks.coreShard, 8, 8, t);
 
-        // Last core -> blocked
         issueCommand(c1, c1.x, c1.y);
-        assertTrue(c1.isValid() && Vars.world.build(8, 8) == c1, "T2: last core must not pack on command");
+        ticks(31);
+        assertTrue(!c1.isValid() && t.cores().isEmpty() && Groups.unit.size() == 1, "T2: last core must pack");
+        resetWorld();
+        c1 = (CoreBlock.CoreBuild) place(Blocks.coreShard, 8, 8, t);
 
         CoreBlock.CoreBuild c2 = (CoreBlock.CoreBuild) place(Blocks.coreShard, 20, 8, t);
 
@@ -207,12 +248,23 @@ public class BuildingCommandBehaviorTest {
         try {
             aleph.clearUnlock();
             issueCommand(c2, c2.x, c2.y);
+            ticks(31);
             assertTrue(c2.isValid() && Vars.world.build(20, 8) == c2, "T2: locked MCV must block core pack command");
 
             // Unlock -> in-place pack succeeds
             aleph.unlock();
+            c2.items.set(Items.copper, 200);
             issueCommand(c2, c2.x, c2.y);
+            ticks(29);
+            assertTrue(c2.isValid() && c2.items.get(Items.copper) == 200 && Groups.unit.size() == 0,
+                "T2: core and inventory must remain intact until the last tick");
+            c2.items.set(Items.copper, 300);
+            c2.health = 420f;
+            ticks(1);
             assertTrue(Vars.world.tile(20, 8).block() == Blocks.air, "T2: unlocked core must pack in place");
+            Unit packed = Groups.unit.first();
+            assertTrue(packed.command().targetPos == null && packed.within(20 * Vars.tilesize, 8 * Vars.tilesize, 0.01f)
+                && packed.health == 420f && c1.items.get(Items.copper) == 300, "T2: use live HP and inventory, no rally for button");
         } finally {
             Vars.state.rules.sector = null;
         }
@@ -220,7 +272,14 @@ public class BuildingCommandBehaviorTest {
         // Remote rally point -> packs and orders MCV to move there
         CoreBlock.CoreBuild c3 = (CoreBlock.CoreBuild) place(Blocks.coreShard, 20, 20, t);
         Vec2 rally = new Vec2(32 * Vars.tilesize, 20 * Vars.tilesize);
-        issueCommand(c3, rally.x, rally.y);
+        issueCommand(c3, 22 * Vars.tilesize, 30 * Vars.tilesize);
+        ticks(15);
+        Vec2 input = rally.cpy();
+        Events.fire(new EventType.BuildingCommandEvent(null, c3, input));
+        input.setZero(); // Event coordinates belong to the caller.
+        ticks(14);
+        assertTrue(c3.isValid() && Groups.unit.size() == 1, "T2: rally must not spawn or move an MCV early");
+        ticks(1);
         assertTrue(Vars.world.tile(20, 20).block() == Blocks.air, "T2: remote command must pack core");
 
         Unit spawned = null;
@@ -234,7 +293,8 @@ public class BuildingCommandBehaviorTest {
         assertTrue(spawned.command().targetPos != null && spawned.command().targetPos.within(rally, 2f),
             "T2: spawned MCV must receive rally move targetPos");
 
-        System.out.println("[PASS] Test 2: Core pack command (last-core guard, unlock gate, in-place & remote rally)");
+        assertTrue(Groups.unit.size() == 2, "T2: retarget must not duplicate the MCV");
+        System.out.println("[PASS] Test 2: 30-tick pack, live HP and stock, in-place and updated rally, unlock and final pack");
     }
 
     private static void test3TurretTargetUnit() throws Exception {
@@ -324,6 +384,134 @@ public class BuildingCommandBehaviorTest {
             "T5: self-tap must clear force-attack mode and turret order");
 
         System.out.println("[PASS] Test 5: Force-attack strictly gated by explicit command, in/out range, disable & self-tap clear");
+    }
+
+    private static void test6HoldFire() throws Exception {
+        resetWorld();
+        var turret = (Turret.TurretBuild)place(Blocks.duo, 10, 10, Team.sharded);
+        Building wall = place(Blocks.copperWall, 16, 10, Team.crux);
+        turret.handleItem(turret, Items.copper);
+        turret.updateConsumption();
+        assertTrue(turret.hasAmmo(), "T6: loaded turret must be able to consume ammo");
+        turret.rotation = 0f;
+        turret.reloadCounter = 100f;
+        issueCommand(turret, wall.x, wall.y);
+        assertTrue(turret.logicShooting, "T6: precondition, focusing a live target");
+        issueCommand(turret, cmdHoldFire.x, cmdHoldFire.y);
+        assertTrue("HOLD_FIRE".equals(orderMode(turret)) && turret.target == null && !turret.logicShooting,
+            "T6: hold must stop the existing order immediately");
+        issueCommand(turret, wall.x, wall.y);
+        int ammo = turret.totalAmmo;
+        for (int i = 0; i < 80; i++) {
+            stepMethod.invoke(null);
+            turret.target = wall; // Simulate reacquisition even while the turret is fully loaded.
+            turret.updateTile();
+            assertTrue(turret.logicControlled() && !turret.isShooting() && !turret.logicShooting
+                && turret.totalAmmo == ammo && turret.enabled, "T6: must stay idle without disabling the building");
+        }
+        issueCommand(turret, cmdDisableForce.x, cmdDisableForce.y);
+        assertTrue(orderMode(turret) == null && !turret.logicControlled(), "T6: auto must release hold");
+        turret.target = wall;
+        turret.updateTile();
+        assertTrue(turret.totalAmmo < ammo, "T6: loaded turret must resume shooting on auto");
+        issueCommand(turret, cmdEnableForce.x, cmdEnableForce.y);
+        issueCommand(turret, wall.x, wall.y);
+        issueCommand(turret, cmdHoldFire.x, cmdHoldFire.y);
+        assertTrue(!(boolean)isForceEnabledMethod.invoke(null, turret) && !turret.logicShooting,
+            "T6: hold must replace force attack");
+        issueCommand(turret, cmdEnableForce.x, cmdEnableForce.y);
+        issueCommand(turret, wall.x, wall.y);
+        assertTrue("FORCE_POSITION".equals(orderMode(turret)) && turret.logicShooting, "T6: force must release hold");
+        issueCommand(turret, cmdHoldFire.x, cmdHoldFire.y);
+        issueCommand(turret, turret.x, turret.y);
+        assertTrue(orderMode(turret) == null && !turret.logicControlled(), "T6: self-tap must release hold");
+        issueCommand(turret, cmdHoldFire.x, cmdHoldFire.y);
+        turret.tile.setAir();
+        var replacement = (Turret.TurretBuild)place(Blocks.duo, 10, 10, Team.sharded);
+        stepMethod.invoke(null);
+        assertTrue(orderMode(replacement) == null && !replacement.logicControlled(),
+            "T6: rebuilding at the same position must not inherit hold");
+        System.out.println("[PASS] Test 6: Hold fire, ammo conservation, mode switches, self-tap and replacement");
+    }
+
+    private static void test7FocusAndRelease(Vec2 focus, Vec2 auto) throws Exception {
+        resetWorld();
+        var turret = (Turret.TurretBuild)place(Blocks.duo, 10, 10, Team.sharded);
+        Building wall = place(Blocks.copperWall, 16, 10, Team.crux);
+        issueCommand(turret, cmdHoldFire.x, cmdHoldFire.y);
+        issueCommand(turret, focus.x, focus.y);
+        assertTrue("FOCUS_READY".equals(orderMode(turret)) && !turret.logicControlled(), "T7: focus must release hold");
+        issueCommand(turret, auto.x, auto.y);
+        assertTrue(orderMode(turret) == null, "T7: cancel focus before picking a target");
+        issueCommand(turret, focus.x, focus.y);
+        issueCommand(turret, wall.x, wall.y);
+        issueCommand(turret, focus.x, focus.y); // A group order must preserve an existing lock.
+        assertTrue(turret.target == wall && turret.logicShooting, "T7: group focus lost the previous target");
+        issueCommand(turret, auto.x, auto.y);
+        stepMethod.invoke(null);
+        assertTrue(orderMode(turret) == null && turret.target == null && !turret.logicControlled() && !turret.logicShooting,
+            "T7: restoring auto must release the live target");
+        System.out.println("[PASS] Test 7: Cancel pending or locked focus, group focus preserves target");
+    }
+
+    private static void test8PackInterruption() throws Exception {
+        resetWorld();
+        Team t = Team.sharded;
+        Building home = place(Blocks.coreShard, 8, 8, t);
+        Building core = place(Blocks.coreShard, 20, 8, t);
+        issueCommand(core, core.x, core.y);
+        ticks(15);
+        core.tile.setAir();
+        Building replacement = place(Blocks.coreShard, 20, 8, t);
+        ticks(30);
+        assertTrue(replacement.isValid() && Groups.unit.size() == 0, "T8: replacement inherited the packing order");
+        issueCommand(replacement, replacement.x, replacement.y);
+        ticks(19);
+        home.tile.setAir();
+        ticks(11);
+        assertTrue(!replacement.isValid() && Groups.unit.size() == 1, "T8: losing the other core blocked packing");
+        resetWorld();
+        replacement = place(Blocks.coreShard, 20, 8, t);
+        issueCommand(replacement, replacement.x, replacement.y);
+        ticks(15);
+        Events.fire(new EventType.WorldLoadEvent());
+        ticks(31);
+        assertTrue(replacement.isValid() && Groups.unit.size() == 0, "T8: packing order survived world load");
+        System.out.println("[PASS] Test 8: Replacement, loss of another core and world reload during packing");
+    }
+
+    private static void test9PackAuthorityAndGroup() throws Exception {
+        resetWorld();
+        Team t = Team.sharded;
+        Building first = place(Blocks.coreShard, 8, 8, t);
+        Building second = place(Blocks.coreFoundation, 20, 8, t);
+        Building home = place(Blocks.coreNucleus, 32, 8, t);
+        Net original = Vars.net;
+        try {
+            Vars.net = new Net(null) {
+                @Override public boolean client() { return true; }
+                @Override public boolean active() { return true; }
+            };
+            issueCommand(first, first.x, first.y);
+            ticks(31);
+            assertTrue(first.isValid() && Groups.unit.size() == 0, "T9: client committed a forwarded pack");
+        } finally {
+            Vars.net = original;
+        }
+        for (Building core : new Building[]{first, second, home}) issueCommand(core, 160f, 200f);
+        Vars.state.set(GameState.State.paused);
+        ticks(40);
+        Vars.state.set(GameState.State.playing);
+        ticks(29);
+        assertTrue(t.cores().size == 3 && Groups.unit.size() == 0, "T9: pause or batch accelerated packing");
+        ticks(1);
+        assertTrue(!first.isValid() && !second.isValid() && !home.isValid() && Groups.unit.size() == 3,
+            "T9: all eligible cores must pack once in selection order");
+        for (Unit u : Groups.unit) {
+            assertTrue(u.command().targetPos != null && u.command().targetPos.within(160f, 200f, 0.01f),
+                "T9: missing group rally after pack");
+        }
+        System.out.println("[PASS] Test 9: Client cannot pack, pause freezes progress, batch packs all cores and shares rally");
     }
 
     private static void assertTrue(boolean cond, String msg) {

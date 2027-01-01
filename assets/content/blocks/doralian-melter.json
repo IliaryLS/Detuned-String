@@ -15,6 +15,9 @@
   "craftTime": 160.0,
   "warmupSpeed": 0.025,
   "heatRequirement": 14.0,
+  "attributes": {
+    "detuned-string-meltdown-heat": 44.8
+  },
   "overheatScale": 1.0,
   "maxEfficiency": 3.2,
   "ambientSound": "loopSmelter",

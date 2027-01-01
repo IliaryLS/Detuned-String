@@ -1,7 +1,9 @@
 {
   "size": "2",
   "heatRequirement": 8.0,
-  "maxEfficiency": 4.0,
+  "attributes": {
+    "detuned-string-meltdown-heat": 32
+  },
   "consumes": {
     "liquid": {
       "liquid": "water",
@@ -49,6 +51,6 @@
   "shownPlanets": [
     "serpulo"
   ],
-  "type": "HeatCrafter",
+  "type": "DetunedHeatExchanger",
   "hideDetails": false
 }

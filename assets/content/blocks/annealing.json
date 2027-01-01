@@ -54,6 +54,9 @@
   "scaledHealth": -1.0,
   "targetBlocks": false,
   "heatRequirement": 5.0,
+  "attributes": {
+    "detuned-string-meltdown-heat": 20
+  },
   "rotate": false,
   "consumesTap": true,
   "configurable": false,

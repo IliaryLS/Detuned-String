@@ -1,0 +1,85 @@
+import java.util.zip.ZipInputStream
+
+// Compare committed upstream trees. A developer's currently checked-out branch
+// and any uncommitted art in AtomicStates are intentionally outside the import.
+def repo = file(findProperty('atomicStatesDir') ?: '../AtomicStates')
+def ref = findProperty('atomicStatesRef') ?: 'origin/main'
+def pin = file('gradle/atomic-sprites.rev')
+def root = file('assets/sprites').canonicalFile
+def reserved = ['ui/mcv-pack.png', 'ui/mcv-deploy.png'] as Set
+def gitBytes = { List args ->
+    providers.exec {
+        workingDir repo
+        commandLine(['git'] + args)
+    }.standardOutput.asBytes.get()
+}
+def gitText = { List args -> new String(gitBytes(args), 'UTF-8').trim() }
+
+def sprites = { String sha ->
+    def result = new TreeMap<String, byte[]>(String.CASE_INSENSITIVE_ORDER)
+    def bytes = gitBytes(['archive', '--format=zip', sha + ':assets/sprites'])
+    new ZipInputStream(new ByteArrayInputStream(bytes)).withCloseable { zip ->
+        for (def entry = zip.nextEntry; entry != null; entry = zip.nextEntry) {
+            String name = entry.name
+            if (entry.directory || !name.endsWith('.png') || name.tokenize('/').contains('generated')) continue
+            if (name == 'AtomicStates.png') name = 'campaign-emblem.png'
+            if (reserved.any { it.equalsIgnoreCase(name) }) continue
+            File dest = new File(root, name)
+            if (name.contains('\\') || name.contains(':') || name.tokenize('/').contains('..')
+                || !dest.canonicalFile.toPath().startsWith(root.toPath()) || result.containsKey(name)) {
+                throw new GradleException("Ambiguous sprite path: $name")
+            }
+            result[name] = zip.readAllBytes()
+        }
+    }
+    return result
+}
+
+def runImport = { boolean apply ->
+    String base = pin.getText('UTF-8').trim()
+    if (!(base ==~ /[0-9a-f]{40}/)) throw new GradleException("Invalid sprite baseline: $base")
+    String target = gitText(['rev-parse', '--verify', '--end-of-options', ref + '^{commit}'])
+    if (gitText(['merge-base', base, target]) != base) {
+        throw new GradleException("Refusing a rollback or divergent branch: $target is not descended from $base")
+    }
+    def before = sprites(base)
+    def after = target == base ? before : sprites(target)
+    def changes = [:], conflicts = [], local = [], removed = []
+    after.each { String path, byte[] incoming ->
+        def dest = new File(root, path)
+        byte[] current = dest.isFile() ? dest.bytes : null
+        byte[] previous = before[path]
+        if (Arrays.equals(current, incoming)) return
+        if (Arrays.equals(previous, incoming)) local.add(path)
+        else if (Arrays.equals(previous, current)) changes[path] = incoming
+        else conflicts.add(path)
+    }
+    before.each { path, ignored -> if (!after.containsKey(path)) removed.add(path) }
+
+    logger.lifecycle("AtomicStates sprites $base -> $target")
+    logger.lifecycle("Sources ${after.size()}, identical ${after.size() - local.size() - changes.size() - conflicts.size()}, update ${changes.size()}, local ${local.size()}, removed ${removed.size()}, conflict ${conflicts.size()}")
+    changes.each { path, ignored -> logger.lifecycle("  update  $path") }
+    local.each { logger.lifecycle("  keep local  $it") }
+    removed.each { logger.lifecycle("  keep upstream deletion for review  $it") }
+    conflicts.each { logger.lifecycle("  conflict  $it") }
+    if (!apply) return
+    if (conflicts) throw new GradleException('Resolve conflicting art before importing. No files written.')
+    changes.each { path, bytes ->
+        def dest = new File(root, path)
+        dest.parentFile.mkdirs()
+        dest.bytes = bytes
+    }
+    if (base != target) pin.setText(target + '\n', 'UTF-8')
+}
+
+tasks.register('previewAtomicSprites') {
+    group = 'assets'
+    description = 'Compare pinned, incoming and local PNGs without writing.'
+    doLast { runImport(false) }
+}
+tasks.register('syncAtomicSprites') {
+    group = 'assets'
+    description = 'Apply non-conflicting upstream PNGs and advance the sprite baseline.'
+    doLast { runImport(true) }
+}
+tasks.named('jar') { mustRunAfter 'syncAtomicSprites' }

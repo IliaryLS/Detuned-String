@@ -6,15 +6,19 @@ import arc.graphics.g2d.Draw;
 import arc.graphics.g2d.Lines;
 import arc.math.Mathf;
 import arc.math.geom.Rect;
+import arc.math.geom.Vec2;
 import arc.struct.ObjectIntMap;
 import arc.struct.ObjectMap;
+import arc.struct.Seq;
 import arc.util.Time;
 import detunedstring.DetunedStringMod;
+import detunedstring.ai.McvDeployCommand;
 import detunedstring.entities.units.DetunedMcvUnit;
 import detunedstring.graphics.McvFx;
 import detunedstring.type.DetunedMcvUnitType;
 import detunedstring.world.blocks.entangle.EntangleNetwork;
 import mindustry.Vars;
+import mindustry.ai.UnitCommand;
 import mindustry.content.Blocks;
 import mindustry.entities.units.BuildPlan;
 import mindustry.game.EventType;
@@ -26,6 +30,8 @@ import mindustry.gen.Groups;
 import mindustry.gen.Player;
 import mindustry.gen.Unit;
 import mindustry.graphics.Layer;
+import mindustry.io.SaveFileReader;
+import mindustry.io.SaveVersion;
 import mindustry.net.Administration;
 import mindustry.type.Item;
 import mindustry.type.UnitType;
@@ -35,6 +41,10 @@ import mindustry.world.blocks.ConstructBlock;
 import mindustry.world.blocks.environment.Floor;
 import mindustry.world.blocks.storage.CoreBlock;
 
+import java.io.DataInput;
+import java.io.DataOutput;
+import java.io.IOException;
+
 /**
  * Native Java implementation of MCV mobile cores (replacing mcv-core-wp.mlog & mcv-display-wp.mlog).
  * Supports all 256 teams, cross-mod item counts (>64), core overflow reserve/refill,
@@ -43,8 +53,8 @@ import mindustry.world.blocks.storage.CoreBlock;
 public final class McvSystem {
     public static final float PACK_HOLD_TICKS = 30f;   // 0.5s
     public static final float DEPLOY_HOLD_TICKS = 60f; // 1.0s
-    public static final float DEPLOY_AIM_RANGE = 24f;  // 3 tiles
-    public static int keepLastCores = 1;
+    public static final float DEPLOY_AIM_RANGE = 24f;  // manual aim only
+    public static final float DEPLOY_CENTER_TOLERANCE = 0.125f; // 1/64 tile, below one screen pixel at normal zoom
 
     private static final int TEAM_COUNT = 256;
     private static final float REFILL_INTERVAL = 30f;
@@ -52,6 +62,8 @@ public final class McvSystem {
     private static final ObjectIntMap<Item>[] teamReserves = new ObjectIntMap[TEAM_COUNT];
 
     private static final ObjectMap<Player, HoldState> packHolds = new ObjectMap<>();
+    private static final Seq<PackOrder> packOrders = new Seq<>();
+    static final Seq<DetunedMcvUnit> vehicles = new Seq<>();
     private static final ObjectMap<Unit, HoldState> deployHolds = new ObjectMap<>();
     private static final ObjectMap<Unit, PreviewState> activePreviews = new ObjectMap<>();
 
@@ -73,12 +85,28 @@ public final class McvSystem {
 
     private McvSystem() {}
 
+    public static void added(DetunedMcvUnit vehicle) {
+        vehicles.addUnique(vehicle);
+    }
+
+    public static void removed(DetunedMcvUnit vehicle) {
+        vehicles.remove(vehicle, true);
+        clearDeployPreview(vehicle);
+    }
+
     public static void registerEvents() {
         if (eventsRegistered) return;
         eventsRegistered = true;
 
+        SaveVersion.addCustomChunk(DetunedStringMod.name("mcv-reserves"), new ReserveChunk());
+        McvRespawn.registerEvents();
         Events.on(EventType.ContentInitEvent.class, e -> resolveUnits());
         Events.on(EventType.ResetEvent.class, e -> clearAll());
+        Events.on(EventType.WorldLoadEvent.class, e -> {
+            packOrders.clear();
+            vehicles.clear();
+            for (Unit unit : Groups.unit) if (unit instanceof DetunedMcvUnit vehicle) vehicles.add(vehicle);
+        });
         Events.on(EventType.ServerLoadEvent.class, e -> installActionFilter());
         Events.on(EventType.BuildSelectEvent.class, e -> {
             if (e.breaking || e.tile == null || e.team == null) return;
@@ -95,11 +123,14 @@ public final class McvSystem {
         });
         Events.run(EventType.Trigger.update, () -> {
             if (Vars.state == null || !Vars.state.isPlaying() || Vars.state.isPaused()) return;
+            updatePackOrders(Time.delta);
+            McvRespawn.update(Time.delta);
             if (Vars.net != null && Vars.net.client()) return;
             updateManualControls(Time.delta);
             enforceFogBuildZones();
         });
         Events.run(EventType.Trigger.draw, McvSystem::drawLocalOverlays);
+        McvVictory.registerEvents();
         installActionFilter();
     }
 
@@ -141,6 +172,10 @@ public final class McvSystem {
             teamReserves[i].clear();
         }
         packHolds.clear();
+        packOrders.clear();
+        vehicles.clear();
+        McvRespawn.clear();
+        McvVictory.clear();
         deployHolds.clear();
         activePreviews.clear();
         refillAccum = 0f;
@@ -148,6 +183,50 @@ public final class McvSystem {
 
     public static ObjectIntMap<Item> reserveFor(Team team) {
         return teamReserves[team.id & 0xFF];
+    }
+
+    /** Overflow which no longer belongs to an MCV must outlive the current world session. */
+    private static final class ReserveChunk implements SaveFileReader.CustomChunk {
+        @Override
+        public boolean writeNet() {
+            return false; // only the server refills cores
+        }
+
+        @Override
+        public boolean shouldWrite() {
+            for (var reserve : teamReserves) {
+                for (var entry : reserve) if (entry.value > 0) return true;
+            }
+            return false;
+        }
+
+        @Override
+        public void write(DataOutput out) throws IOException {
+            out.writeByte(1);
+            for (var reserve : teamReserves) {
+                int count = 0;
+                for (var entry : reserve) if (entry.value > 0) count++;
+                out.writeShort(count);
+                for (var entry : reserve) {
+                    if (entry.value <= 0) continue;
+                    out.writeUTF(entry.key.name);
+                    out.writeInt(entry.value);
+                }
+            }
+        }
+
+        @Override
+        public void read(DataInput in) throws IOException {
+            if (in.readUnsignedByte() != 1) throw new IOException("Unsupported MCV reserve version");
+            for (var reserve : teamReserves) {
+                reserve.clear();
+                for (int count = in.readUnsignedShort(); count > 0; count--) {
+                    Item item = Vars.content.item(in.readUTF());
+                    int amount = in.readInt();
+                    if (item != null && amount > 0) reserve.put(item, amount);
+                }
+            }
+        }
     }
 
     public static UnitType unitForCore(Block coreBlock) {
@@ -331,8 +410,48 @@ public final class McvSystem {
         return core != null
             && core.isValid()
             && core.team != null
-            && core.team.cores().size > keepLastCores
             && isMcvUnlockedForCore(core.block);
+    }
+
+    /** Both RTS gestures arrive through the same native building command, including on remote clients. */
+    public static boolean commandPack(CoreBlock.CoreBuild core, Vec2 target) {
+        if (target == null || !canPackCore(core)) return false;
+        for (PackOrder order : packOrders) {
+            if (order.team != core.team || !order.valid()) continue;
+            if (order.core == core) {
+                // Retarget without restarting the animation or spawning a second vehicle.
+                order.target.set(target);
+                return true;
+            }
+        }
+        packOrders.add(new PackOrder(core, target));
+        return true;
+    }
+
+    private static void updatePackOrders(float delta) {
+        for (int i = 0; i < packOrders.size; ) {
+            PackOrder order = packOrders.get(i);
+            CoreBlock.CoreBuild core = order.core;
+            if (!order.valid() || !canPackCore(core)) {
+                packOrders.remove(i);
+                continue;
+            }
+            order.elapsed += delta;
+            if (order.elapsed < PACK_HOLD_TICKS) {
+                i++;
+                continue;
+            }
+            packOrders.remove(i);
+            // Clients animate the forwarded order. Only the authority can withdraw stock,
+            // replace the building and give the newly created MCV its first waypoint.
+            if (Vars.net != null && Vars.net.client()) continue;
+            boolean inPlace = Vars.world.buildWorld(order.target.x, order.target.y) == core;
+            Unit mcv = packCore(core, inPlace ? 90f : core.angleTo(order.target));
+            if (mcv != null && !inPlace && mcv.isCommandable()) {
+                mcv.command().command(UnitCommand.moveCommand);
+                mcv.command().commandPosition(order.target);
+            }
+        }
     }
 
     public static Unit packCore(CoreBlock.CoreBuild core, float facingRotation) {
@@ -344,6 +463,8 @@ public final class McvSystem {
         float coreX = core.x;
         float coreY = core.y;
         float coreHp = core.health;
+        // Construct the replacement before touching shared storage or removing the tile.
+        Unit u = uType.create(team);
 
         // Snapshot all non-zero items before removing core
         ObjectIntMap<Item> snapshot = new ObjectIntMap<>();
@@ -354,6 +475,10 @@ public final class McvSystem {
             }
         }
 
+        // Match mcv-core-wp pack_debit: empty the pool BEFORE onRemoved() distributes
+        // stock to detached vaults. Do this on peers too, before the tile change.
+        for (var entry : snapshot) EntangleNetwork.setItemSynced(core, entry.key, 0);
+
         // Remove core tile
         if (Vars.net.server()) {
             Call.setTile(coreTile, Blocks.air, team, 0);
@@ -361,26 +486,30 @@ public final class McvSystem {
             coreTile.setBlock(Blocks.air, team, 0);
         }
 
+        if (coreTile.build == core) {
+            for (var entry : snapshot) EntangleNetwork.setItemSynced(core, entry.key, entry.value);
+            return null;
+        }
+
         // Spawn matching MCV unit preserving health
-        Unit u = uType.create(team);
         u.set(coreX, coreY);
         u.rotation = facingRotation;
         u.health = Math.min(coreHp, u.maxHealth);
 
-        // Preserve any overflow lost when team storage capacity shrank (prefer per-unit cargo)
+        // Credit the surviving pool up to its new capacity. A separately populated
+        // pool belongs to someone else, so keep the withdrawal aboard the vehicle.
         CoreBlock.CoreBuild survivor = team.core();
+        int capacity = survivor != null && survivor.items.empty() ? survivor.storageCapacity : 0;
         DetunedMcvUnit mcvUnit = (u instanceof DetunedMcvUnit dm
             && (!(uType instanceof DetunedMcvUnitType mt) || mt.carryOverflowItems)) ? dm : null;
         ObjectIntMap<Item> reserve = reserveFor(team);
         for (ObjectIntMap.Entry<Item> e : snapshot) {
-            int remaining = survivor != null ? survivor.items.get(e.key) : 0;
-            int lost = e.value - remaining;
-            if (lost > 0) {
-                if (mcvUnit != null) {
-                    mcvUnit.carriedItems.increment(e.key, 0, lost);
-                } else {
-                    reserve.increment(e.key, 0, lost);
-                }
+            int credit = Math.min(capacity, e.value);
+            if (credit > 0) EntangleNetwork.setItemSynced(survivor, e.key, credit);
+            int overflow = e.value - credit;
+            if (overflow > 0) {
+                var destination = mcvUnit == null ? reserve : mcvUnit.carriedItems;
+                destination.increment(e.key, 0, overflow);
             }
         }
 
@@ -474,6 +603,37 @@ public final class McvSystem {
         }
     }
 
+    public static float deployHoldTicks(Unit unit) {
+        return unit.type instanceof DetunedMcvUnitType mt && mt.deployHoldSeconds > 0f
+            ? mt.deployHoldSeconds * Time.toSeconds : DEPLOY_HOLD_TICKS;
+    }
+
+    public static float deployProgress(Unit unit, int anchorX, int anchorY) {
+        PreviewState st = activePreviews.get(unit);
+        return st != null && st.valid && st.anchorX == anchorX && st.anchorY == anchorY && Time.time <= st.expireTime
+            ? st.progress : 0f;
+    }
+
+    // The server runs McvDeployAI. Remote clients can animate the confirmed blueprint
+    // from replicated command/position data, but never complete deployment themselves.
+    public static void updateClientPreview(Unit unit) {
+        var cmd = unit.isCommandable() ? unit.command() : null;
+        Block core = coreForUnit(unit.type);
+        if (core == null || Vars.player == null || unit.team != Vars.player.team() || cmd == null
+            || cmd.currentCommand() != McvDeployCommand.deployCommand || cmd.targetPos == null) {
+            clearDeployPreview(unit);
+            return;
+        }
+        int x = anchorTileX(cmd.targetPos.x, core.size), y = anchorTileY(cmd.targetPos.y, core.size);
+        if (!unit.within(x * Vars.tilesize + core.offset, y * Vars.tilesize + core.offset, DEPLOY_CENTER_TOLERANCE)
+            || !canDeployAt(unit.team, core, x, y, unit)) {
+            clearDeployPreview(unit);
+            return;
+        }
+        float progress = deployProgress(unit, x, y) + Time.delta / deployHoldTicks(unit);
+        recordDeployPreview(unit, x, y, core.size, true, Mathf.clamp(progress));
+    }
+
     public static void recordDeployPreview(Unit unit, int anchorX, int anchorY, int size, boolean valid, float progress) {
         if (unit == null) return;
         PreviewState st = activePreviews.get(unit);
@@ -534,7 +694,7 @@ public final class McvSystem {
                     Building b = Vars.world.buildWorld(player.mouseX, player.mouseY);
                     if (b instanceof CoreBlock.CoreBuild core
                         && core.team == player.team()
-                        && canPackCore(core)) {
+                        && canPackCore(core) && !packOrders.contains(order -> order.core == core)) {
                         HoldState hs = packHolds.get(player);
                         if (hs == null || hs.targetCore != core) {
                             hs = new HoldState(core, core.tileX(), core.tileY(), 0f);
@@ -582,6 +742,12 @@ public final class McvSystem {
             }
         }
 
+        for (PackOrder order : packOrders) {
+            if (order.team == Vars.player.team() && order.valid()) {
+                CoreBlock.CoreBuild core = order.core;
+                McvFx.drawPackCommand(core.x, core.y, core.block.size, order.elapsed / PACK_HOLD_TICKS);
+            }
+        }
         HoldState pack = packHolds.get(Vars.player);
         if (pack != null && pack.targetCore != null && pack.targetCore.isValid()) {
             McvFx.drawPackProgress(
@@ -621,6 +787,23 @@ public final class McvSystem {
                 Draw.reset();
                 Draw.z(prevZ);
             }
+        }
+    }
+
+    private static final class PackOrder {
+        final CoreBlock.CoreBuild core;
+        final Team team;
+        final Vec2 target;
+        float elapsed;
+
+        PackOrder(CoreBlock.CoreBuild core, Vec2 target) {
+            this.core = core;
+            this.team = core.team;
+            this.target = target.cpy();
+        }
+
+        boolean valid() {
+            return core.team == team && core.isValid() && !core.dead() && Vars.world.build(core.pos()) == core;
         }
     }
 

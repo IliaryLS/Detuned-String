@@ -5,6 +5,8 @@ import mindustry.Vars;
 import mindustry.content.Blocks;
 import mindustry.content.TechTree;
 import mindustry.io.SaveIO;
+import mindustry.game.Team;
+import mindustry.io.JsonIO;
 import mindustry.maps.generators.FileMapGenerator;
 import mindustry.type.Planet;
 import mindustry.type.SectorPreset;
@@ -31,35 +33,23 @@ public class CampaignSectorBehaviorTest {
             throw new IllegalArgumentException("Usage: CampaignSectorBehaviorTest <path-to-DetunedString.jar>");
         }
         HeadlessTestEnv.bootstrap(new File(args[0]), "headless-campaign-sector-test-data");
-        Vars.logic = new mindustry.core.Logic();
-        Vars.netServer = new mindustry.core.NetServer();
-        Vars.maps = new mindustry.maps.Maps();
-        Vars.customMapDirectory = Vars.dataDirectory.child("maps");
-        Vars.saveDirectory = Vars.dataDirectory.child("saves");
-        Vars.tmpDirectory = Vars.dataDirectory.child("tmp");
-        Vars.mapPreviewDirectory = Vars.dataDirectory.child("previews");
-        Vars.assetCacheDirectory = Vars.dataDirectory.child("assetCache");
-        Vars.customMapDirectory.mkdirs();
-        Vars.saveDirectory.mkdirs();
-        Vars.tmpDirectory.mkdirs();
-        Vars.mapPreviewDirectory.mkdirs();
-        Vars.assetCacheDirectory.mkdirs();
-        Vars.assetCache = new mindustry.mod.DataAssetCache();
-        Vars.spawner = new mindustry.ai.WaveSpawner();
-        Vars.fogControl = new mindustry.game.FogControl();
+        HeadlessTestEnv.initSaveServices();
 
         test1SectorPresetsAndGeography();
         test2TechTreeUnlockChain();
+        test3MigratedMapsLoadCleanlyWithoutPatchesOrDpRefs();
+        test4SectorEntryAndSave();
+
         Map<Block, Block> seawater = Map.of(
             Blocks.deepwater, Vars.content.block("detuned-string-deep-seawater"),
             Blocks.water, Vars.content.block("detuned-string-seawater"),
             Blocks.sandWater, Vars.content.block("detuned-string-sand-seawater"),
             Blocks.darksandWater, Vars.content.block("detuned-string-darksand-seawater")
         );
-        test3MigratedMapsAndSectorEntry(seawater);
-        test4SeawaterBehaviorAndScope(seawater);
+        test5MigratedMapsAndSectorEntry(seawater);
+        test6SeawaterBehaviorAndScope(seawater);
 
-        System.out.println("ALL 4 CAMPAIGN SECTOR BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 6 CAMPAIGN SECTOR BEHAVIORAL TESTS PASSED!");
     }
 
     private static void test1SectorPresetsAndGeography() {
@@ -209,7 +199,99 @@ public class CampaignSectorBehaviorTest {
         return null;
     }
 
-    private static void test3MigratedMapsAndSectorEntry(Map<Block, Block> seawater) {
+    private static final String[] sectorNames = {
+        "broken-moon-islands", "after-the-ebb", "eclipse-shoal", "everlasting-city"
+    };
+    private static final int[] expectedProcessors = {43, 37, 47, 10};
+    private static final Pattern MOD_SYMBOL = Pattern.compile("@detuned-string-[A-Za-z0-9_-]+");
+
+    private static void assertNative(String name, int items) {
+        var data = Vars.state.data;
+        assertTrue(data.getAllAssets().isEmpty() && data.getContent().isEmpty()
+            && data.getPatches().isEmpty() && data.getAllExternalAssets().isEmpty()
+            && data.getMissingAssets().isEmpty(), name + " still loads DP assets");
+        assertTrue(Vars.content.items().size == items, name + " resized the item registry");
+        assertTrue(!DP_PREFIX.matcher(JsonIO.write(Vars.state.rules)).find(), name + " stale rules or objectives");
+    }
+
+    private static void test3MigratedMapsLoadCleanlyWithoutPatchesOrDpRefs() {
+        int items = Vars.content.items().size;
+        for (int i = 0; i < sectorNames.length; i++) {
+            String name = sectorNames[i];
+            Vars.logic.reset();
+            HeadlessTestEnv.resetWorld(16, 16);
+            SaveIO.load(new Fi("assets/maps/" + name + ".msav"));
+            assertNative(name, items);
+            var rules = Vars.state.rules;
+            assertTrue(rules.tags.getInt("detuned-string-doralia-team") == Team.green.id, name + " ecology team");
+            if (name.equals("broken-moon-islands")) {
+                assertTrue(rules.spawns.contains(group -> group.type == Vars.content.unit("detuned-string-frontier")
+                    && group.begin == 79), name + " wave 80 lost");
+                assertTrue(rules.weather.contains(entry -> entry.weather == Vars.content.weather("detuned-string-nuclear-winter")),
+                    name + " weather lost");
+                assertTrue(rules.bannedBlocks.contains(Vars.content.block("detuned-string-copper-junction")),
+                    name + " old pipe bans lost");
+                assertTrue(JsonIO.write(rules.objectives).contains("@detuned-string-meridian-missile-oblivion"),
+                    name + " objective logic lost");
+            } else if (name.equals("after-the-ebb")) {
+                assertTrue(Vars.world.tile(253, 95).block() == Vars.content.block("detuned-string-campaign-emblem"),
+                    name + " missing bridge emblem");
+                assertTrue(rules.tags.get("asProtected", "").contains("253,95,detuned-string-campaign-emblem"),
+                    name + " bridge restoration references lost");
+            } else if (name.equals("eclipse-shoal")) {
+                for (String material : new String[]{"crystal-thorium", "doralia", "einsteinium"}) {
+                    var item = Vars.content.item("detuned-string-" + material);
+                    int expected = material.equals("einsteinium") ? 100 : 300;
+                    assertTrue(rules.loadout.contains(stack -> stack.item == item && stack.amount == expected),
+                        name + " lost initial " + material);
+                }
+            }
+            int processors = 0;
+            for (Tile t : Vars.world.tiles) {
+                assertTrue(!t.block().name.startsWith("dp-") && !t.overlay().name.startsWith("dp-")
+                    && !t.floor().name.startsWith("dp-"), name + " leftover DP tile");
+                if (!t.isCenter() || !(t.build instanceof LogicBlock.LogicBuild lb)) continue;
+                processors++;
+                String code = lb.code == null ? "" : lb.code;
+                assertTrue(!DP_PREFIX.matcher(code).find(), name + " DP reference in processor " + t.pos());
+                var symbols = MOD_SYMBOL.matcher(code);
+                while (symbols.find()) {
+                    assertTrue(Vars.logicVars.get(symbols.group()) != null, name + " unbound " + symbols.group());
+                }
+            }
+            assertTrue(processors == expectedProcessors[i], name + " unexpected processor count " + processors);
+        }
+        System.out.println("[PASS] Test 3: Native maps, rules, loadouts, story references and 137 processors");
+    }
+
+    private static void test4SectorEntryAndSave() {
+        int items = Vars.content.items().size;
+        for (String name : sectorNames) {
+            Vars.logic.reset();
+            HeadlessTestEnv.resetWorld(16, 16);
+            var preset = Vars.content.sector("detuned-string-" + name);
+            // The test environment starts the maps service after loading mod content.
+            preset.generator = new FileMapGenerator(preset.name, preset);
+            var sector = preset.sector;
+            sector.loadInfo();
+            sector.saveInfo();
+            Vars.world.loadSector(sector);
+            assertNative(name, items);
+            assertTrue(Vars.state.rules.sector == sector && Team.sharded.core() != null, name + " missing landing core");
+            sector.saveInfo();
+            Fi file = Vars.saveDirectory.child("sector-test-" + name + ".msav");
+            SaveIO.write(file);
+            Vars.logic.reset();
+            SaveIO.load(file);
+            assertNative(name, items);
+            assertTrue(Vars.state.rules.sector == sector && Team.sharded.core() != null, name + " broken after reload");
+            sector.saveInfo();
+            System.out.println("  [OK] " + name + " entered, saved and reloaded");
+        }
+        System.out.println("[PASS] Test 4: World.loadSector, Sector.saveInfo and save/load across all four maps");
+    }
+
+    private static void test5MigratedMapsAndSectorEntry(Map<Block, Block> seawater) {
         String[] mapFiles = {
             "assets/maps/broken-moon-islands.msav",
             "assets/maps/after-the-ebb.msav",
@@ -220,13 +302,13 @@ public class CampaignSectorBehaviorTest {
         int tideScripts = 0, floorRefs = 0;
         for (String rel : mapFiles) {
             File f = new File(rel);
-            assertTrue(f.isFile(), "T3: migrated map missing: " + f.getAbsolutePath());
+            assertTrue(f.isFile(), "T5: migrated map missing: " + f.getAbsolutePath());
             HeadlessTestEnv.resetWorld(16, 16);
             Vars.state.rules = new mindustry.game.Rules();
             SaveIO.load(new Fi(f));
 
             int patches = Vars.state.data != null ? Vars.state.data.getPatches().size : 0;
-            assertTrue(patches == 0, "T3: " + rel + " must contain 0 embedded DP patches, got " + patches);
+            assertTrue(patches == 0, "T5: " + rel + " must contain 0 embedded DP patches, got " + patches);
 
             int wpCount = 0;
             int dpRefs = 0;
@@ -234,7 +316,7 @@ public class CampaignSectorBehaviorTest {
             Map<Integer, String> scripts = new HashMap<>();
             int water = 0;
             for (Tile t : Vars.world.tiles) {
-                if (seawater.containsValue(t.floor())) throw new AssertionError("T3: Raw map already converted: " + rel);
+                if (seawater.containsValue(t.floor())) throw new AssertionError("T5: Raw map already converted: " + rel);
                 expected[t.array()] = seawater.getOrDefault(t.floor(), t.floor());
                 if (expected[t.array()] != t.floor()) water++;
                 if (t.build instanceof LogicBlock.LogicBuild lb && t.isCenter()) {
@@ -250,8 +332,8 @@ public class CampaignSectorBehaviorTest {
                     scripts.put(t.pos(), refs.replaceAll(ref -> "$1@" + seawater.get(Vars.content.block(ref.group(2))).name));
                 }
             }
-            assertTrue(dpRefs == 0, "T3: " + rel + " still has " + dpRefs + " WP(s) referencing dp-*");
-            assertTrue(water > 0, "T3: No vanilla water on " + rel);
+            assertTrue(dpRefs == 0, "T5: " + rel + " still has " + dpRefs + " WP(s) referencing dp-*");
+            assertTrue(water > 0, "T5: No vanilla water on " + rel);
 
             HeadlessTestEnv.resetWorld(16, 16);
             Vars.state.rules = new mindustry.game.Rules();
@@ -267,22 +349,22 @@ public class CampaignSectorBehaviorTest {
                 preset.planet.allowLaunchLoadout = loadout;
                 Vars.world.setGenerating(false);
             }
-            assertTrue(Vars.world.width() * Vars.world.height() == expected.length, "T3: Size changed on " + rel);
+            assertTrue(Vars.world.width() * Vars.world.height() == expected.length, "T5: Size changed on " + rel);
             for (Tile t : Vars.world.tiles) {
                 if (t.floor() != expected[t.array()]) {
-                    throw new AssertionError("T3: " + rel + " at " + t.x + "," + t.y
+                    throw new AssertionError("T5: " + rel + " at " + t.x + "," + t.y
                         + " expected " + expected[t.array()] + ", got " + t.floor());
                 }
             }
             scripts.forEach((pos, script) -> assertTrue(Vars.world.build(pos) instanceof LogicBlock.LogicBuild lb
-                && script.equals(lb.code), "T3: Unexpected processor code at " + pos + " on " + rel));
+                && script.equals(lb.code), "T5: Unexpected processor code at " + pos + " on " + rel));
             System.out.printf("  [OK] %s (patches=0, WPs=%d, dpRefs=0, seawater=%d)%n", f.getName(), wpCount, water);
         }
-        assertTrue(tideScripts == 4 && floorRefs == 7, "T3: Found " + floorRefs + " floor references in " + tideScripts + " scripts");
-        System.out.println("[PASS] Test 3: All 4 maps load cleanly and convert water and 7 floor operands in 4 scripts");
+        assertTrue(tideScripts == 4 && floorRefs == 7, "T5: Found " + floorRefs + " floor references in " + tideScripts + " scripts");
+        System.out.println("[PASS] Test 5: All 4 maps load cleanly and convert water and 7 floor operands in 4 scripts");
     }
 
-    private static void test4SeawaterBehaviorAndScope(Map<Block, Block> seawater) {
+    private static void test6SeawaterBehaviorAndScope(Map<Block, Block> seawater) {
         HeadlessTestEnv.resetWorld(16, 16);
         Vars.state.rules = new mindustry.game.Rules();
         SectorPreset preset = Vars.content.sector("detuned-string-broken-moon-islands");
@@ -297,28 +379,28 @@ public class CampaignSectorBehaviorTest {
                 && to.isLiquid == from.isLiquid && to.shallow == from.shallow && to.drownTime == from.drownTime
                 && to.speedMultiplier == from.speedMultiplier && to.dragMultiplier == from.dragMultiplier
                 && to.status == from.status && to.statusDuration == from.statusDuration,
-                "T4: Water mechanics changed for " + to.name);
+                "T6: Water mechanics changed for " + to.name);
             tile.setFloor(from);
             tile.setOverlay(Blocks.spawn);
             String source = unchanged + "set terrain @" + from.name;
             logic.updateCode(source);
             Vars.state.rules.sector = preset.sector;
             preset.rules.get(Vars.state.rules);
-            assertTrue(tile.floor() == from && source.equals(logic.code), "T4: Converted water outside generation");
+            assertTrue(tile.floor() == from && source.equals(logic.code), "T6: Converted water outside generation");
             Vars.world.setGenerating(true);
             try {
                 Vars.state.rules.sector = mindustry.content.Planets.serpulo.sectors.first();
                 preset.rules.get(Vars.state.rules);
-                assertTrue(tile.floor() == from && source.equals(logic.code), "T4: Converted water on Serpulo");
+                assertTrue(tile.floor() == from && source.equals(logic.code), "T6: Converted water on Serpulo");
                 Vars.state.rules.sector = preset.sector;
                 preset.rules.get(Vars.state.rules);
-                assertTrue(tile.floor() == to && tile.overlay() == Blocks.spawn, "T4: Lost floor or spawn on " + to.name);
-                assertTrue((unchanged + "set terrain @" + to.name).equals(logic.code), "T4: Incorrect logic on " + to.name);
+                assertTrue(tile.floor() == to && tile.overlay() == Blocks.spawn, "T6: Lost floor or spawn on " + to.name);
+                assertTrue((unchanged + "set terrain @" + to.name).equals(logic.code), "T6: Incorrect logic on " + to.name);
             } finally {
                 Vars.world.setGenerating(false);
             }
         }
-        System.out.println("[PASS] Test 4: Seawater mechanics, spawn overlays and campaign generation boundary");
+        System.out.println("[PASS] Test 6: Seawater mechanics, spawn overlays and campaign generation boundary");
     }
 
     private static void assertTrue(boolean cond, String msg) {

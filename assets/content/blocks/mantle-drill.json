@@ -19,6 +19,9 @@
   "warmupSpeed": 0.015,
   "baseEfficiency": 1,
   "attribute": "heat",
+  "attributes": {
+    "detuned-string-min-production-multiplier": 0
+  },
   "boostScale": 0.2962963,
   "maxBoost": 2.0,
   "outputLiquid": {

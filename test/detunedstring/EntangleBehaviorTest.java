@@ -32,6 +32,7 @@ import mindustry.type.Item;
 import mindustry.world.Block;
 import mindustry.world.Tile;
 import mindustry.world.Tiles;
+import mindustry.world.blocks.logic.LogicBlock;
 import mindustry.world.blocks.logic.MemoryBlock;
 import mindustry.world.blocks.storage.Unloader;
 
@@ -106,6 +107,9 @@ public class EntangleBehaviorTest {
         Vars.content = new ContentLoader();
         Vars.mods = new Mods();
         Vars.logicVars = new GlobalVars();
+        Vars.indexer = new mindustry.ai.BlockIndexer();
+        Vars.pathfinder = new mindustry.ai.Pathfinder();
+        Vars.controlPath = new mindustry.ai.ControlPathfinder();
         Groups.init();
         CacheLayer.init();
 
@@ -128,7 +132,6 @@ public class EntangleBehaviorTest {
         stepTeamMethod = netClass.getMethod("stepTeam", Team.class);
         clearAllMethod = netClass.getMethod("clearAll");
 
-        // Run all 6 behavioral tests
         test1DesignatedOrdinaryTransfer();
         test2WildcardSampleBatchAndReset();
         test3OrdinaryAnchorToMergedVaultCoreRecycle();
@@ -137,8 +140,11 @@ public class EntangleBehaviorTest {
         test6VaultSaveLoadPersistence();
         test7DirectOperatorSynthesizerPow();
         test8DirectItemConfigAndLinking();
+        test9ProcessorIpsAndYield();
 
-        System.out.println("ALL 8 ENTANGLE BEHAVIORAL TESTS PASSED!");
+        test10ManyToMany();
+        test11PriorityAndStates();
+        System.out.println("ALL 11 ENTANGLE BEHAVIORAL TESTS PASSED!");
     }
 
     private static void resetWorld() throws Exception {
@@ -152,6 +158,7 @@ public class EntangleBehaviorTest {
             }
         }
         Vars.state.set(GameState.State.playing);
+        Events.fire(new EventType.WorldLoadEvent());
     }
 
     private static Building place(Block block, int x, int y, Team team) {
@@ -173,20 +180,25 @@ public class EntangleBehaviorTest {
         u.sortItem = Items.copper;
 
         vault.items.set(opItem, 100);
+        anchor.items.set(Items.copper, 1);
+        Events.fire(EventType.Trigger.update);
+        assertEq(anchor.items.get(Items.copper), 0, "T1: single item should leave on first tick");
+        assertEq(vault.items.get(Items.copper), 1, "T1: first item delayed");
         anchor.items.set(Items.copper, 30);
-
-        // 30 copper must NOT send (threshold > 30)
-        step(t);
-        assertEq(anchor.items.get(Items.copper), 30, "T1: 30 copper must stay");
-        assertEq(vault.items.get(Items.copper), 0, "T1: vault must stay at 0");
-
-        // 31 copper MUST send all 31 and deduct 31 operators
-        anchor.items.set(Items.copper, 31);
         step(t);
         assertEq(anchor.items.get(Items.copper), 0, "T1: anchor copper depleted");
         assertEq(vault.items.get(Items.copper), 31, "T1: vault received 31 copper");
         assertEq(vault.items.get(opItem), 69, "T1: vault paid 31 operators");
-        System.out.println("[PASS] Test 1: Ordinary anchor -> ordinary vault (30/31 threshold, designated, conservation)");
+        vault.items.set(Items.copper, 199);
+        anchor.items.set(Items.copper, 2);
+        step(t);
+        assertEq(vault.items.get(Items.copper), 200, "T1: fill the last slot");
+        assertEq(anchor.items.get(Items.copper), 1, "T1: overflow");
+        vault.items.remove(Items.copper, 1);
+        step(t);
+        assertEq(vault.items.get(Items.copper), 200, "T1: refill without waiting for half capacity");
+        assertEq(vault.items.get(opItem), 67, "T1: charging for untransferred stock");
+        System.out.println("[PASS] Test 1: First-tick delivery, refill last slot and operator conservation");
     }
 
     private static void test2WildcardSampleBatchAndReset() throws Exception {
@@ -244,7 +256,7 @@ public class EntangleBehaviorTest {
         assertEq(anchor.items.get(Items.copper), 20, "T3: 20 copper remains in anchor");
         assertEq(core.items.get(opItem), 30, "T3: core kept exact 30-operator reserve");
 
-        // Top up core operators, put anchor above threshold, and disable adjacent switch -> blocked!
+        // Top up core operators and disable adjacent switch -> blocked!
         core.items.set(opItem, 100);
         anchor.items.set(Items.copper, 40);
         Building sw = place(Blocks.switchBlock, 17, 14, t);
@@ -425,9 +437,13 @@ public class EntangleBehaviorTest {
         Building vaultDirect = place(vaultBlock, 16, 6, t);
         Building vaultOther = place(vaultBlock, 10, 6, t);
 
-        anchor.configure(Items.titanium);
         anchor.configure(vaultDirect.pos());
         vaultDirect.configure(Items.titanium);
+        vaultDirect.configure(Items.lead);
+        vaultDirect.configure(opItem);
+        anchor.items.set(Items.lead, 8);
+        anchor.items.set(Items.silicon, 9);
+        ((Unloader.UnloaderBuild)place(Blocks.unloader, 18, 6, t)).sortItem = Items.silicon;
         vaultOther.configure(Items.copper);
 
         anchor.items.set(Items.titanium, 60);
@@ -438,24 +454,161 @@ public class EntangleBehaviorTest {
         step(t);
         assertEq(vaultDirect.items.get(Items.titanium), 60, "T8: direct linked titanium vault received 60 titanium");
         assertEq(anchor.items.get(Items.titanium), 0, "T8: anchor drained titanium");
-        assertEq(vaultOther.items.get(Items.copper), 0, "T8: anchor configItem=titanium must block copper transfer");
-        assertEq(anchor.items.get(Items.copper), 60, "T8: copper kept intact on anchor");
+        assertEq(vaultDirect.items.get(Items.lead), 8, "T8: second selection ignored");
+        assertEq(vaultOther.items.get(Items.copper), 60, "T8: sender must serve all requested types");
+        assertEq(anchor.items.get(Items.silicon), 9, "T8: unloader bypassed explicit selection");
+        assertEq(vaultDirect.items.get(opItem), 32, "T8: multi-item cost");
+        assertTrue(anchor.config() == null, "T8: sender should have no filter");
 
-        // Verify save/load persistence of configItem and linkedPos on Anchor and configItem on Vault
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         anchor.write(new Writes(new DataOutputStream(baos)));
         Building anchor2 = place(anchorBlock, 20, 20, t);
         anchor2.read(new Reads(new DataInputStream(new ByteArrayInputStream(baos.toByteArray()))), anchor.version());
-        assertEq(anchor2.getClass().getField("linkedPos").getInt(anchor2), vaultDirect.pos(), "T8: linkedPos persisted");
-        assertTrue(anchor2.getClass().getField("configItem").get(anchor2) == Items.titanium, "T8: anchor configItem persisted");
+        assertTrue(linked(anchor2, vaultDirect), "T8: direct route not persisted");
+        // Revision 1 had a single position with no preceding count.
+        var legacy = new ByteArrayOutputStream();
+        var writer = new Writes(new DataOutputStream(legacy));
+        writer.str("copper");
+        writer.i(vaultDirect.pos());
+        anchor2.read(new Reads(new DataInputStream(new ByteArrayInputStream(legacy.toByteArray()))), (byte)1);
+        assertTrue(linked(anchor2, vaultDirect) && count(anchor2) == 1 && anchor2.config() == null,
+            "T8: v1 migration lost direct link or retained sender filter");
 
         ByteArrayOutputStream vbaos = new ByteArrayOutputStream();
         vaultDirect.write(new Writes(new DataOutputStream(vbaos)));
         Building vault2 = place(vaultBlock, 24, 20, t);
         vault2.read(new Reads(new DataInputStream(new ByteArrayInputStream(vbaos.toByteArray()))), vaultDirect.version());
-        assertTrue(vault2.getClass().getField("configItem").get(vault2) == Items.titanium, "T8: vault configItem persisted");
+        assertTrue("titanium\nlead".equals(vault2.config()), "T8: multiple requested items lost on reload");
+        vault2.configure(Items.titanium);
+        assertTrue(vault2.config() == Items.lead, "T8: deselection removed other items");
+        vault2.configure(null);
+        assertTrue(vault2.config() == null, "T8: clear all");
+        vault2.configure(vaultDirect.config());
+        assertTrue(vaultDirect.config().equals(vault2.config()), "T8: copy of multi-item configuration");
+        legacy.reset();
+        writer.s(0);
+        writer.s(0);
+        writer.str("copper");
+        vault2.read(new Reads(new DataInputStream(new ByteArrayInputStream(legacy.toByteArray()))), (byte)2);
+        assertTrue(vault2.config() == Items.copper, "T8: v2 single-item request migration");
+        vaultDirect.configure(null);
+        step(t);
+        assertTrue(count(vaultDirect) == 2 && vaultDirect.items.get(Items.silicon) == 9, "T8: reset should restore automatic demand");
+        System.out.println("[PASS] Test 8: Receiver multi-selection, sender routing, config copy, v1/v2 migration and persistence");
+    }
 
-        System.out.println("[PASS] Test 8: Direct item config, Anchor->Vault linking, and save/load persistence");
+    private static void test9ProcessorIpsAndYield() throws Exception {
+        Block quantum = Vars.content.block("detuned-string-quantum-processor");
+        checkOneSecond(120, 43, Blocks.microProcessor);
+        checkOneSecond(480, 87, Blocks.logicProcessor);
+        checkOneSecond(1500, 130, Blocks.hyperProcessor);
+        checkOneSecond(3600, 164, quantum);
+        checkOneSecond(600, 95, Blocks.microProcessor, Blocks.logicProcessor);
+        System.out.println("[PASS] Test 9: Processor IPS, single-processor rates and combined logarithmic yield");
+    }
+
+    private static void checkOneSecond(int expectedIps, int expectedSixths, Block... processors) throws Exception {
+        resetWorld();
+        Building synth = place(synthBlock, 10, 10, Team.sharded);
+        synth.items.set(Items.phaseFabric, 10);
+        synth.efficiency = 1f;
+        int ips = 0;
+        for (int i = 0; i < processors.length; i++) {
+            LogicBlock logic = (LogicBlock)processors[i];
+            ips += logic.instructionsPerTick * 60;
+            // Align the near edge with the synthesizer even for multi-tile processors.
+            int offset = 2 + (logic.size - 1) / 2;
+            place(logic, i == 0 ? 10 : 10 + offset, i == 0 ? 10 + offset : 10, Team.sharded);
+        }
+        assertEq(ips, expectedIps, "T9: processor IPS");
+        Method cycle = synth.getClass().getMethod("runCycle");
+        for (int i = 0; i < 20; i++) cycle.invoke(synth);
+        float total = synth.items.get(opItem) + synth.getClass().getField("passiveAccum").getFloat(synth);
+        assertTrue(Math.abs(total - expectedSixths / 6f) < 0.0001f, "T9: incorrect yield at " + ips + " IPS: " + total);
+    }
+
+    private static boolean linked(Building a, Building v) throws Exception {
+        return (boolean)a.getClass().getMethod("linked", int.class).invoke(a, v.pos());
+    }
+
+    private static int count(Building b) throws Exception {
+        return (int)b.getClass().getMethod("connectionCount").invoke(b);
+    }
+
+    private static String state(Building b) throws Exception {
+        return b.getClass().getField("state").get(b).toString();
+    }
+
+    private static void test10ManyToMany() throws Exception {
+        resetWorld();
+        Team t = Team.sharded;
+        Building a = place(anchorBlock, 2, 2, t);
+        Building v = place(vaultBlock, 6, 2, t);
+        a.configure(v.pos());
+        for (int i = 0; i < 70; i++) {
+            Building to = place(vaultBlock, 2 + (i % 10) * 3, 5 + (i / 10) * 3, t);
+            Building from = place(anchorBlock, 1 + i % 27, 26 + i / 27, t);
+            a.configure(to.pos());
+            v.configure(from.pos());
+        }
+        assertEq(count(a), 71, "T10: sender truncated links");
+        assertEq(count(v), 71, "T10: receiver truncated links");
+        v.configure(Items.lead);
+        v.configure(null);
+        assertTrue(v.config() == null && count(a) == 71, "T10: filter clear destroyed links");
+        Building foreign = place(vaultBlock, 12, 2, Team.crux);
+        a.configure(foreign.pos());
+        a.configure(place(anchorBlock, 16, 2, t).pos());
+        assertEq(count(a), 71, "T10: foreign or same-role accepted");
+        var bytes = new ByteArrayOutputStream();
+        a.write(new Writes(new DataOutputStream(bytes)));
+        a.configure(-1);
+        assertTrue(count(v) == 70 && count(a) == 0, "T10: disconnect all removed unrelated routes");
+        a.read(new Reads(new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()))), a.version());
+        assertTrue(count(a) == 71 && count(v) == 71, "T10: multi-link persistence");
+        v.configure(a.pos());
+        assertTrue(!linked(a, v) && count(a) == 70 && count(v) == 70, "T10: selective reverse disconnect");
+        v.configure(a.pos());
+        v.changeTeam(Team.crux);
+        assertTrue(count(a) == 70 && count(v) == 0, "T10: capture inherited links");
+        Vars.world.tile(2, 5).setAir();
+        assertEq(count(a), 69, "T10: demolished receiver left stale links");
+        System.out.println("[PASS] Test 10: 71 inbound and outbound links, independent filter, save, removal and capture");
+    }
+
+    private static void test11PriorityAndStates() throws Exception {
+        resetWorld();
+        Team t = Team.sharded;
+        Building a = place(anchorBlock, 2, 2, t), auto = place(vaultBlock, 5, 2, t);
+        Building v = place(vaultBlock, 13, 2, t), w = place(vaultBlock, 19, 2, t);
+        a.configure(v.pos());
+        w.configure(a.pos());
+        auto.configure(Items.copper);
+        step(t);
+        assertTrue(state(v).equals("noOperators"), "T11: direct-only receiver did not report missing operators");
+        v.items.set(opItem, 20);
+        w.items.set(opItem, 15);
+        auto.items.set(opItem, 100);
+        a.items.set(Items.copper, 55);
+        step(t);
+        assertEq(v.items.get(Items.copper), 20, "T11: first direct receiver");
+        assertEq(w.items.get(Items.copper), 15, "T11: second direct receiver");
+        assertEq(auto.items.get(Items.copper), 20, "T11: remaining batch did not fall back to automatic");
+        assertTrue(a.items.empty() && auto.items.get(opItem) == 80 && w.items.get(opItem) == 0
+            && v.items.get(opItem) == 0, "T11: item and operator conservation");
+        assertTrue(state(a).equals("sending") && state(v).equals("receiving"), "T11: transfer state");
+        var bytes = new ByteArrayOutputStream();
+        v.writeSync(new Writes(new DataOutputStream(bytes)));
+        w.readSync(new Reads(new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()))), v.version());
+        assertTrue(state(w).equals("receiving") && count(w) == 1, "T11: status sync");
+        v.configure(Items.lead);
+        v.items.set(opItem, 100);
+        w.enabled = false;
+        a.items.set(Items.copper, 33);
+        step(t);
+        assertEq(v.items.get(Items.copper), 20, "T11: incompatible direct item bypassed filter");
+        assertEq(auto.items.get(Items.copper), 53, "T11: automatic fallback after disabling direct link");
+        System.out.println("[PASS] Test 11: Multiple direct budgets, automatic fallback, item filters, operator cost and states");
     }
 
     private static int hashPow(int k, int seed) {

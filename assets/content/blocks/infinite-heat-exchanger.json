@@ -1,5 +1,5 @@
 {
-  "type": "HeatCrafter",
+  "type": "DetunedHeatExchanger",
   "category": "crafting",
   "databaseTag": "crafting",
   "buildVisibility": "shown",
@@ -14,8 +14,9 @@
   "quickRotate": false,
   "canOverdrive": false,
   "heatRequirement": 10,
-  "overheatScale": 1,
-  "maxEfficiency": 40,
+  "attributes": {
+    "detuned-string-meltdown-heat": 400
+  },
   "liquidCapacity": 600,
   "ignoreLiquidFullness": false,
   "dumpExtraLiquid": false,

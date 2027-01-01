@@ -26,6 +26,7 @@ public class DetunedMissileAI extends MissileAI {
     public float launchY;
     private boolean launchRecorded = false;
     private float minTargetDst = Float.MAX_VALUE;
+    private Teamc distanceTarget;
 
     /**
      * Called by DetunedSpawnBulletType immediately upon spawning the missile unit.
@@ -35,7 +36,17 @@ public class DetunedMissileAI extends MissileAI {
         this.lockedY = aimY;
         this.hasLockedPoint = true;
         this.guidedTarget = target;
+        this.distanceTarget = null;
         this.minTargetDst = Float.MAX_VALUE;
+    }
+
+    /** Preserve the distance already flown for arming. Teleportation is not a fly-by. */
+    public void onWarp(float dx, float dy) {
+        if (launchRecorded) {
+            launchX += dx;
+            launchY += dy;
+        }
+        minTargetDst = Float.MAX_VALUE;
     }
 
     public static MissileFuseAbility findFuse(Unit u) {
@@ -75,6 +86,7 @@ public class DetunedMissileAI extends MissileAI {
         float time = (unit instanceof TimedKillc tk) ? tk.time() : 1000000f;
 
         boolean hasTargetPoint = false;
+        Teamc tracked = null;
         float tx = 0f;
         float ty = 0f;
 
@@ -104,10 +116,12 @@ public class DetunedMissileAI extends MissileAI {
                 );
             }
             if (isValidGuidedTarget(guidedTarget)) {
+                tracked = guidedTarget;
                 hasTargetPoint = true;
                 tx = guidedTarget.x();
                 ty = guidedTarget.y();
             } else if (shooter != null && !shooter.dead()) {
+                tracked = shooter;
                 hasTargetPoint = true;
                 tx = shooter.aimX;
                 ty = shooter.aimY;
@@ -118,6 +132,11 @@ public class DetunedMissileAI extends MissileAI {
             }
         }
 
+        // Compare distances only along the same track (including aim and locked-point fallbacks).
+        if (tracked != distanceTarget) {
+            minTargetDst = Float.MAX_VALUE;
+            distanceTarget = tracked;
+        }
         if (hasTargetPoint && time >= unit.type.homingDelay) {
             unit.lookAt(tx, ty);
         }

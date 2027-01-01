@@ -7,6 +7,7 @@ import arc.util.Time;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
 import detunedstring.type.DetunedMcvUnitType;
+import detunedstring.world.mcv.McvSystem;
 import mindustry.Vars;
 import mindustry.content.Fx;
 import mindustry.entities.Effect;
@@ -116,12 +117,14 @@ public class DetunedMcvUnit extends TankUnit {
     public void add() {
         super.add();
         if (added) {
+            McvSystem.added(this);
             syncUnitCap(true);
         }
     }
 
     @Override
     public void remove() {
+        McvSystem.removed(this);
         syncUnitCap(false);
         super.remove();
     }
@@ -132,6 +135,7 @@ public class DetunedMcvUnit extends TankUnit {
             updateCrushSize();
         }
         super.update();
+        if (added && Vars.net != null && Vars.net.client()) McvSystem.updateClientPreview(this);
         if (added && unitCapTeam != team) {
             syncUnitCap(true);
         }

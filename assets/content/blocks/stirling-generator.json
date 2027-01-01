@@ -46,6 +46,9 @@
     }
   },
   "maxHeat": 4.0,
+  "attributes": {
+    "detuned-string-meltdown-heat": 4
+  },
   "powerProduction": 14.0,
   "effectChance": 0.01,
   "unstableSpeed": 0.0,

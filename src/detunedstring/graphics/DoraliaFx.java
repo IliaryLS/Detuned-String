@@ -15,6 +15,8 @@ import mindustry.graphics.Layer;
  * Lightweight native visuals for Doralia Tiberium ecology, assimilation, healing arcs, and leaps.
  */
 public final class DoraliaFx {
+    public static void load() {}
+
     public static final Color COLOR_WAVE = Color.valueOf("76ff5a");
     public static final Color COLOR_LIGHT = Color.valueOf("b8ff7d");
     public static final Color COLOR_DEEP = Color.valueOf("34bd4b");

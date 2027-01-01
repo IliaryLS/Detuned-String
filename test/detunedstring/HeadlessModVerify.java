@@ -10,6 +10,13 @@ import arc.graphics.g2d.TextureRegion;
 import arc.mock.MockApplication;
 import arc.mock.MockFiles;
 import arc.struct.Seq;
+import arc.util.Reflect;
+import detunedstring.content.DetunedBlockOrder;
+import mindustry.ctype.ContentType;
+import mindustry.logic.LAssembler;
+import mindustry.logic.LExecutor;
+import mindustry.ui.fragments.PlacementFragment;
+import mindustry.world.Block;
 import detunedstring.core.VanillaPatchLoader;
 import mindustry.Vars;
 import mindustry.core.ContentLoader;
@@ -22,6 +29,7 @@ import mindustry.logic.GlobalVars;
 import mindustry.mod.Mods;
 import mindustry.net.Net;
 
+import java.io.DataOutputStream;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
@@ -93,7 +101,30 @@ public class HeadlessModVerify {
 
         Vars.mods.load();
         Vars.content.createBaseContent();
+        // The Maven core JAR omits game data. In offline builds feed the vanilla
+        // block names through GlobalVars' real loader, in their pre-mod order.
+        Fi ids = Core.files.internal("logicids.dat");
+        if (!ids.exists()) {
+            if (Boolean.getBoolean("detuned.requireLogicIds")) {
+                throw new AssertionError("The supplied client JAR does not provide logicids.dat");
+            }
+            ids = new Fi(tempData).child("logicids.dat");
+            try (var out = new DataOutputStream(ids.write(false))) {
+                for (var type : GlobalVars.writableLookableContent) {
+                    out.writeShort(type == ContentType.block ? Vars.content.blocks().size : 0);
+                    if (type == ContentType.block) for (var b : Vars.content.blocks()) out.writeUTF(b.name);
+                }
+            }
+            Fi fixture = ids;
+            Core.files = new MockFiles() {
+                @Override public Fi internal(String path) {
+                    return path.equals("logicids.dat") ? fixture : super.internal(path);
+                }
+            };
+            System.out.println("Using offline block ID fixture");
+        }
         Vars.content.createModContent();
+        Seq<Block> registered = Vars.content.blocks().copy();
         Vars.content.init();
         Events.fire(new EventType.ContentInitEvent());
         Vars.mods.eachEnabled(mod -> {
@@ -157,26 +188,34 @@ public class HeadlessModVerify {
         }
         System.out.printf("Client load() checks passed: blocks=%d units=%d%n", loadedBlocks, loadedUnits);
 
-        // Verify block ID-index invariant and vanilla-anchored interleaved ordering
+        // Exercise the actual placement menu buffers, including the keyboard list.
+        var menu = new PlacementFragment();
+        DetunedBlockOrder.install(menu);
+        Seq<Block> palette = Reflect.get(menu, "returnArray");
+        Seq<Block> shortcuts = Reflect.get(menu, "returnArray2");
+        palette.selectFrom(Vars.content.blocks(), b -> true);
+        shortcuts.selectFrom(Vars.content.blocks(), b -> b != Vars.content.block(DetunedStringMod.name("entangle-controller")));
+        assertAdjacent(shortcuts, "hyper-processor", DetunedStringMod.name("quantum-processor"),
+            DetunedStringMod.name("operator-synthesizer"));
         var allBlocks = Vars.content.blocks();
         if (allBlocks.get(0) != mindustry.content.Blocks.air) {
             throw new AssertionError("Blocks.air must stay at index 0, got: " + allBlocks.get(0).name);
         }
         for (int i = 0; i < allBlocks.size; i++) {
             var blk = allBlocks.get(i);
-            if (blk.id != i) {
+            if (blk.id != i || registered.get(i) != blk) {
                 throw new AssertionError("Block ID-index drift at " + i + ": " + blk.name + " has id=" + blk.id);
             }
         }
-        assertAdjacent(allBlocks, "plastanium-conveyor", DetunedStringMod.name("entangle-conveyor"));
-        assertAdjacent(allBlocks, "tsunami", DetunedStringMod.name("cutstream"));
-        assertAdjacent(allBlocks, "ripple", DetunedStringMod.name("wasteland"));
-        assertAdjacent(allBlocks, "thorium-reactor", DetunedStringMod.name("spc-thorium-reactor"));
-        assertAdjacent(allBlocks, "hyper-processor",
+        assertAdjacent(palette, "plastanium-conveyor", DetunedStringMod.name("entangle-conveyor"));
+        assertAdjacent(palette, "tsunami", DetunedStringMod.name("cutstream"));
+        assertAdjacent(palette, "ripple", DetunedStringMod.name("wasteland"));
+        assertAdjacent(palette, "thorium-reactor", DetunedStringMod.name("spc-thorium-reactor"));
+        assertAdjacent(palette, "hyper-processor",
             DetunedStringMod.name("quantum-processor"),
             DetunedStringMod.name("entangle-controller"),
             DetunedStringMod.name("operator-synthesizer"));
-        assertAdjacent(allBlocks, "disassembler",
+        assertAdjacent(palette, "disassembler",
             DetunedStringMod.name("combustion-boiler"),
             DetunedStringMod.name("heat-exchanger"),
             DetunedStringMod.name("infinite-heat-exchanger"),
@@ -184,10 +223,40 @@ public class HeadlessModVerify {
             DetunedStringMod.name("phonon-transmitter"),
             DetunedStringMod.name("phonon-router"),
             DetunedStringMod.name("phonon-waveguide"));
-        System.out.printf("Block ID-index & vanilla-interleaved ordering checks passed (blocks=%d)%n", allBlocks.size);
+        int checked = 0;
+        int count = (int)Vars.logicVars.get("@blockCount").num();
+        for (int id = 0; id < count; id++) {
+            if (!(Vars.logicVars.lookupContent(ContentType.block, id) instanceof Block b)) continue;
+            if (b.getLogicId() != id) {
+                throw new AssertionError("Logic ID mismatch: " + b + " -> " + id);
+            }
+            checked++;
+        }
+        var code = LAssembler.assemble("sensor sid @conveyor @id\nlookup block result sid", false);
+        var executor = new LExecutor();
+        executor.load(code);
+        executor.runOnce();
+        executor.runOnce();
+        if (checked == 0 || executor.optionalVar("result").obj() != mindustry.content.Blocks.conveyor) {
+            throw new AssertionError("sensor @id / lookup block failed");
+        }
+        System.out.printf("[PASS] Placement order, registry identity and Mlog round-trips (%d mapped blocks)%n", checked);
 
-        if (total < 141) {
-            throw new AssertionError("Expected at least 141 loaded mod content items, got " + total);
+        for (String name : new String[]{"warp-gate", "heavy-warp-gate"}) {
+            var gate = Vars.content.block("detuned-string-" + name);
+            if (gate == null || !gate.getClass().getSimpleName().equals("WarpGateBlock")
+                || gate.configurable || !gate.consumesTap || !gate.commandable || !gate.sync
+                || !gate.acceptsUnitPayloads || !gate.hasItems || !gate.hasPower) {
+                throw new AssertionError("Invalid native gate " + name);
+            }
+        }
+        var warpDamage = Vars.content.statusEffect("detuned-string-warp-damage");
+        if (warpDamage == null || warpDamage.damage != 0f || warpDamage.healthMultiplier != 0.3f
+            || warpDamage.reloadMultiplier != 0f || !warpDamage.disarm) {
+            throw new AssertionError("Invalid warp damage modifiers");
+        }
+        if (total < 144) {
+            throw new AssertionError("Expected at least 144 loaded mod content items, got " + total);
         }
         // Query VanillaPatchLoader on the mod's own classloader (Vars.mods isolates mod classes)
         Class<?> patchLoaderClass = loaded.loader != null
@@ -198,8 +267,8 @@ public class HeadlessModVerify {
         int warningCount = (int) patchLoaderClass.getMethod("getLastWarningCount").invoke(null);
         System.out.printf("Verified patches from mod classloader: applied=%d errors=%d warnings=%d%n",
             appliedCount, errorCount, warningCount);
-        if (appliedCount != 6 || errorCount != 0) {
-            throw new AssertionError("Expected 6 patches applied with 0 errors, got applied="
+        if (appliedCount != 7 || errorCount != 0) {
+            throw new AssertionError("Expected 7 patches applied with 0 errors, got applied="
                 + appliedCount + " errors=" + errorCount);
         }
 
@@ -223,6 +292,16 @@ public class HeadlessModVerify {
             }
         }
         System.out.println("JAR sprites count (excluding generated/): " + spriteCount);
+        for (String action : new String[]{"mcv-deploy", "mcv-pack"}) {
+            Fi icon = zip.child("sprites").child("ui").child(action + ".png");
+            if (!icon.exists()) throw new AssertionError("Missing command icon " + icon);
+            try (var stream = icon.read()) {
+                var image = javax.imageio.ImageIO.read(stream);
+                if (image == null || image.getWidth() != 32 || image.getHeight() != 32 || !image.getColorModel().hasAlpha()) {
+                    throw new AssertionError("Expected 32x32 transparent command icon " + icon);
+                }
+            }
+        }
         if (generatedCount != 0) {
             throw new AssertionError("Unexpected generated/ entries found in JAR: " + generatedCount);
         }

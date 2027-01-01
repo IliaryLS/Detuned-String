@@ -1,22 +1,15 @@
 package detunedstring.content;
 
-import arc.struct.ObjectMap;
-import arc.struct.ObjectSet;
+import arc.func.Boolf;
+import arc.util.Reflect;
 import arc.struct.Seq;
 import arc.util.Log;
 import detunedstring.DetunedStringMod;
 import mindustry.Vars;
-import mindustry.content.Blocks;
+import mindustry.ui.fragments.PlacementFragment;
 import mindustry.world.Block;
 
-/**
- * Interleaves Detuned String buildable blocks directly after matching vanilla anchor blocks
- * in Vars.content.blocks() (which PlacementFragment.getByCategory() preserves).
- *
- * Runs inside ContentInitEvent — after ContentLoader.loadColors() has already populated
- * vanilla mapColors — and re-syncs Block.id deterministically for every slot while keeping
- * Blocks.air at index 0. Saves/maps remap blocks by name, not numeric ID.
- */
+/** Applies the AtomicStates palette order to the placement menu and its hotkey list only. */
 public final class DetunedBlockOrder {
     private static final class AnchorGroup {
         final String anchorName;
@@ -85,69 +78,44 @@ public final class DetunedBlockOrder {
         new AnchorGroup("hyper-processor", "quantum-processor", "entangle-controller", "operator-synthesizer")
     };
 
-    private static boolean applied = false;
-
     private DetunedBlockOrder() {}
 
-    public static void apply() {
-        if (applied || Vars.content == null) return;
-        Seq<Block> blocks = Vars.content.blocks();
-        if (blocks == null || blocks.isEmpty()) return;
-        applied = true;
-
-        ObjectMap<String, Block> byShortName = new ObjectMap<>();
-        ObjectSet<Block> toMove = new ObjectSet<>();
-        for (AnchorGroup g : ANCHORS) {
-            for (String shortName : g.modShortNames) {
-                Block mb = Vars.content.block(DetunedStringMod.name(shortName));
-                if (mb != null && toMove.add(mb)) {
-                    byShortName.put(shortName, mb);
+    public static void install(PlacementFragment menu) {
+        // v160.8 builds both lists using Seq.selectFrom. Never reorder the content registry:
+        // GlobalVars, save mappings and other mods all depend on its assigned IDs.
+        if (menu == null) return;
+        try {
+            for (String field : new String[]{"returnArray", "returnArray2"}) {
+                Seq<Block> list = Reflect.get(PlacementFragment.class, menu, field);
+                // Leave custom lists from other mods intact.
+                if (list.getClass() == Seq.class) {
+                    Reflect.set(PlacementFragment.class, menu, field, new MenuBlocks());
                 }
             }
+        } catch (RuntimeException e) {
+            Log.warn("[@] Placement menu ordering unavailable: @", DetunedStringMod.MOD_NAME, e);
         }
+    }
 
-        if (toMove.isEmpty()) return;
-
-        blocks.removeAll(toMove::contains);
-
-        int placed = 0;
-        for (AnchorGroup g : ANCHORS) {
-            int anchorIdx = blocks.indexOf(b -> b != null && g.anchorName.equals(b.name));
-            if (anchorIdx < 0) {
-                Log.warn("[@] Vanilla anchor block '@' not found; appending mod group to end.", DetunedStringMod.MOD_NAME, g.anchorName);
-                for (String shortName : g.modShortNames) {
-                    Block mb = byShortName.get(shortName);
-                    if (mb != null) {
-                        blocks.add(mb);
-                        placed++;
-                    }
-                }
-                continue;
-            }
-            int insertPos = anchorIdx + 1;
-            for (String shortName : g.modShortNames) {
-                Block mb = byShortName.get(shortName);
-                if (mb != null) {
-                    blocks.insert(insertPos++, mb);
-                    placed++;
+    private static class MenuBlocks extends Seq<Block> {
+        @Override
+        public Seq<Block> selectFrom(Seq<Block> source, Boolf<Block> filter) {
+            super.selectFrom(source, filter);
+            if (source != Vars.content.blocks()) return this;
+            for (AnchorGroup group : ANCHORS) {
+                Block anchor = Vars.content.block(group.anchorName);
+                int at = indexOf(anchor, true);
+                if (at < 0) continue;
+                for (String name : group.modShortNames) {
+                    Block block = Vars.content.block(DetunedStringMod.name(name));
+                    int pos = indexOf(block, true);
+                    if (pos < 0) continue; // hidden, locked or in another category
+                    remove(pos);
+                    if (pos < at) at--;
+                    insert(++at, block);
                 }
             }
+            return this;
         }
-
-        // Guarantee Blocks.air remains at index 0
-        if (blocks.first() != Blocks.air) {
-            blocks.remove(Blocks.air, true);
-            blocks.insert(0, Blocks.air);
-        }
-
-        // Re-sync Block.id for every slot deterministically
-        for (int i = 0; i < blocks.size; i++) {
-            Block b = blocks.get(i);
-            if (b != null) {
-                b.id = (short) i;
-            }
-        }
-
-        Log.info("[@] Interleaved @ mod blocks after vanilla anchors (total blocks=@).", DetunedStringMod.MOD_NAME, placed, blocks.size);
     }
 }

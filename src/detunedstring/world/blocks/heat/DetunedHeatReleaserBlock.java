@@ -2,7 +2,13 @@ package detunedstring.world.blocks.heat;
 
 import arc.Core;
 import arc.math.Mathf;
-import arc.scene.ui.Label;
+import arc.graphics.Color;
+import arc.input.KeyCode;
+import arc.scene.ui.TextField;
+import arc.util.Align;
+import arc.util.Strings;
+import mindustry.gen.Icon;
+import mindustry.graphics.Pal;
 import arc.scene.ui.Slider;
 import arc.scene.ui.layout.Table;
 import arc.util.io.Reads;
@@ -24,7 +30,7 @@ import mindustry.world.blocks.heat.HeatProducer;
  * Logic- and UI-configurable heat output point.
  * Defaults to Auto mode ({@link #AUTO_MODE} = -1), which automatically matches
  * the exact heat required for the facing consumer (or downstream through up to
- * 4 heat conductor hops) to reach full efficiency without overheating.
+ * 4 heat conductor hops) to reach its safe operating point.
  */
 public class DetunedHeatReleaserBlock extends HeatProducer {
     public static final float AUTO_MODE = -1f;
@@ -174,60 +180,104 @@ public class DetunedHeatReleaserBlock extends HeatProducer {
 
         @Override
         public void buildConfiguration(Table table) {
-            table.background(Styles.black6);
-            table.margin(6f);
+            table.table(Styles.grayPanelDark, panel -> {
+                panel.margin(8f);
+                panel.defaults().width(304f);
+                panel.table(header -> {
+                    header.add(Core.bundle.get("ui.detuned-string-heat-current")).color(Color.lightGray);
+                    header.label(() -> Strings.autoFixed(heat, 2)).growX().padLeft(8f).color(Pal.accent);
+                    header.add(Core.bundle.get("ui.detuned-string-heat-target")).color(Color.lightGray);
+                    header.label(() -> Strings.autoFixed(resolveTargetHeat(), 3)).padLeft(8f).color(Pal.accent);
+                }).pad(3f, 3f, 10f, 3f).row();
+                panel.table(modes -> {
+                    modes.button(Core.bundle.get("ui.detuned-string-heat-auto-btn"), Styles.flatTogglet, () -> {
+                        if (configuredHeat >= 0) configure(AUTO_MODE);
+                    }).name("heat-auto").checked(b -> configuredHeat < 0f).size(150f, 42f).padRight(4f);
+                    modes.button(Core.bundle.get("ui.detuned-string-heat-manual-btn"), Styles.flatTogglet, () -> {
+                        if (configuredHeat < 0) configure(resolveTargetHeat());
+                    }).name("heat-manual").checked(b -> configuredHeat >= 0f).size(150f, 42f);
+                }).row();
 
-            Label statusLabel = new Label("");
-            Runnable refreshLabel = () -> {
-                float target = resolveTargetHeat();
-                if (configuredHeat < 0f) {
-                    statusLabel.setText(Core.bundle.format("ui.detuned-string-heat-auto", Math.round(target * 10f) / 10f));
-                } else {
-                    statusLabel.setText(Core.bundle.format("ui.detuned-string-heat-manual", Math.round(configuredHeat * 10f) / 10f));
+                Table controls = new Table();
+                panel.add(controls).padTop(6f);
+                // Follow the authoritative value, including logic writes and changes from other players.
+                controls.update(new Runnable() {
+                    Boolean manual;
+                    @Override public void run() {
+                        if (manual != null && manual == (configuredHeat >= 0)) return;
+                        manual = configuredHeat >= 0;
+                        controls.clearChildren();
+                        if (manual) {
+                            manualControls(controls);
+                        } else {
+                            controls.labelWrap(() -> Core.bundle.get(resolveTargetHeat() > 0f
+                                ? "ui.detuned-string-heat-follow" : "ui.detuned-string-heat-idle"))
+                                .color(Color.lightGray).width(294f).pad(5f).get().setAlignment(Align.center);
+                        }
+                        table.pack();
+                    }
+                });
+            });
+        }
+
+        private boolean validNumber(String text) {
+            if (text.isEmpty()) return false;
+            try {
+                float value = Float.parseFloat(text);
+                return Float.isFinite(value) && value >= 0f && value <= heatOutput;
+            } catch (NumberFormatException ignored) {
+                return false;
+            }
+        }
+
+        private void manualControls(Table controls) {
+            TextField field = new TextField();
+            field.setAlignment(Align.center);
+            field.setMaxLength(12);
+            field.setFilter((f, c) -> c >= '0' && c <= '9' || c == '.');
+            field.setValidator(this::validNumber);
+            Slider slider = new Slider(0f, heatOutput, 0.1f, false);
+            slider.moved(value -> configure(Math.round(value * 10f) / 10f));
+            slider.update(new Runnable() {
+                float seen = Float.NaN;
+                @Override public void run() {
+                    if (configuredHeat < 0f || slider.isDragging()) return;
+                    slider.setValue(configuredHeat, false);
+                    if (seen != configuredHeat && !field.hasKeyboard()) {
+                        seen = configuredHeat;
+                        field.setText(heatNumber(seen));
+                    }
                 }
+            });
+            Runnable commit = () -> {
+                if (!field.isValid()) return;
+                float value = Float.parseFloat(field.getText());
+                configure(value);
+                field.setText(heatNumber(value));
+                Core.scene.setKeyboardFocus(null);
             };
-            statusLabel.update(refreshLabel);
-            refreshLabel.run();
+            field.keyDown(KeyCode.enter, commit);
+            controls.table(row -> {
+                row.add(field).name("heat-input").growX().height(42f);
+                row.button(Icon.ok, Styles.grayi, 20f, commit).name("heat-apply")
+                    .disabled(b -> !field.isValid()).size(46f, 42f).padLeft(4f);
+            }).growX().row();
+            controls.add(slider).name("heat-slider").growX().height(36f).row();
+            controls.table(steps -> {
+                for (int step : new int[]{-10, -1, 1, 10}) {
+                    steps.button((step > 0 ? "+" : "") + step, Styles.grayt, () -> {
+                        float value = Mathf.clamp(configuredHeat + step, 0f, heatOutput);
+                        configure(value);
+                        field.setText(heatNumber(value));
+                    }).name("heat-step-" + step).size(72f, 38f).pad(2f);
+                }
+            }).row();
+            controls.add(Core.bundle.format("ui.detuned-string-heat-range", heatNumber(heatOutput)))
+                .update(l -> l.setColor(field.isValid() ? Color.lightGray : Pal.remove)).padTop(5f);
+        }
 
-            table.add(statusLabel).colspan(5).center().padBottom(4f).row();
-
-            Slider slider = new Slider(0f, heatOutput, 1f, false);
-            slider.setValue(configuredHeat >= 0f ? configuredHeat : resolveTargetHeat());
-            slider.moved(val -> configure(val));
-            table.add(slider).colspan(5).width(190f).padBottom(4f).row();
-
-            table.button("-10", Styles.defaultt, () -> {
-                float base = configuredHeat >= 0f ? configuredHeat : resolveTargetHeat();
-                float next = Mathf.clamp(base - 10f, 0f, heatOutput);
-                slider.setValue(next);
-                configure(next);
-            }).size(40f, 32f).pad(2f);
-
-            table.button("-1", Styles.defaultt, () -> {
-                float base = configuredHeat >= 0f ? configuredHeat : resolveTargetHeat();
-                float next = Mathf.clamp(base - 1f, 0f, heatOutput);
-                slider.setValue(next);
-                configure(next);
-            }).size(36f, 32f).pad(2f);
-
-            table.button(Core.bundle.get("ui.detuned-string-heat-auto-btn", "Auto"), Styles.flatTogglet, () -> {
-                configure(AUTO_MODE);
-                slider.setValue(resolveTargetHeat());
-            }).checked(b -> configuredHeat < 0f).size(50f, 32f).pad(2f);
-
-            table.button("+1", Styles.defaultt, () -> {
-                float base = configuredHeat >= 0f ? configuredHeat : resolveTargetHeat();
-                float next = Mathf.clamp(base + 1f, 0f, heatOutput);
-                slider.setValue(next);
-                configure(next);
-            }).size(36f, 32f).pad(2f);
-
-            table.button("+10", Styles.defaultt, () -> {
-                float base = configuredHeat >= 0f ? configuredHeat : resolveTargetHeat();
-                float next = Mathf.clamp(base + 10f, 0f, heatOutput);
-                slider.setValue(next);
-                configure(next);
-            }).size(40f, 32f).pad(2f);
+        private String heatNumber(float value) {
+            return value == (int)value ? Integer.toString((int)value) : Float.toString(value);
         }
 
         @Override

@@ -156,7 +156,7 @@ public class McvBehaviorTest {
         orderDeployMethod = placementClass.getMethod("orderDeploy", Unit.class, int.class, int.class);
 
         test1CommandRegisteredOnAllMcvs();
-        test2PackKeepLastAndOverflowReserve();
+        test2PackLastAndOverflowReserve();
         test3DeployInPlaceViaCommandAI();
         test4TerrainAndObstacleValidation();
         test5MoveToTargetDeployViaCommandAI();
@@ -166,8 +166,9 @@ public class McvBehaviorTest {
         test9UnitCapRetention();
         test10FogOfWarBuildZone();
         test11CrushSizeAndDatabaseStats();
+        test12CenteredDeployment(mcvClass.getMethod("deployProgress", Unit.class, int.class, int.class));
 
-        System.out.println("ALL 11 MCV BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 12 MCV BEHAVIORAL TESTS PASSED!");
     }
 
     private static void resetWorld() throws Exception {
@@ -218,12 +219,16 @@ public class McvBehaviorTest {
         System.out.println("[PASS] Test 1: detuned-string-mcv-deploy registered on aleph, bet, gimel");
     }
 
-    private static void test2PackKeepLastAndOverflowReserve() throws Exception {
+    private static void test2PackLastAndOverflowReserve() throws Exception {
         resetWorld();
         Team t = Team.sharded;
         CoreBlock.CoreBuild c1 = (CoreBlock.CoreBuild) place(Blocks.coreShard, 10, 10, t);
-        assertTrue(pack(c1, 0f) == null, "T2: packing the last remaining core must be blocked");
-        assertTrue(c1.isValid(), "T2: last core must remain intact");
+        c1.items.set(Items.lead, 1703);
+        Unit last = pack(c1, 0f);
+        assertTrue(last != null && t.cores().isEmpty(), "T2: last core did not pack");
+        assertEq(carriedItems(last).get(Items.lead, 0), 1703, "T2: lost stock on final pack");
+        c1 = deploy(last, 10, 10);
+        assertTrue(c1 != null && c1.items.get(Items.lead) == 1703, "T2: stock not restored");
 
         CoreBlock.CoreBuild c2 = (CoreBlock.CoreBuild) place(Blocks.coreShard, 20, 10, t);
         c1.items.set(Items.copper, 6000);
@@ -240,7 +245,7 @@ public class McvBehaviorTest {
         int onUnit = carriedItems(u).get(Items.copper, 0);
         assertTrue(onUnit > 0, "T2: overflow items must be stored on the DetunedMcvUnit");
         assertEq(inCore + inReserve + onUnit, 6000, "T2: copper must be 100% conserved between surviving core, reserve, and MCV");
-        System.out.println("[PASS] Test 2: Pack keep-last guard, HP transfer, and per-unit overflow item conservation");
+        System.out.println("[PASS] Test 2: Pack final core, HP transfer, and per-unit overflow item conservation");
     }
 
     private static void test3DeployInPlaceViaCommandAI() throws Exception {
@@ -598,6 +603,57 @@ public class McvBehaviorTest {
         Vars.content.block("detuned-string-peregrine").checkStats();
 
         System.out.println("[PASS] Test 11: crushSize enforcement (1x1 vs 2x2) and database checkStats() verified");
+    }
+
+    private static void test12CenteredDeployment(Method progress) throws Exception {
+        Block[] cores = {Blocks.coreShard, Blocks.coreFoundation, Blocks.coreNucleus};
+        UnitType[] types = {aleph, bet, gimel};
+        for (int i = 0; i < types.length; i++) {
+            resetWorld();
+            Unit mcv = types[i].create(Team.sharded);
+            float center = 16 * Vars.tilesize + cores[i].offset;
+            mcv.set(center - 14f, center - 5f);
+            mcv.rotation = 180f;
+            mcv.add();
+            assertTrue((boolean)orderDeployMethod.invoke(null, mcv, 16, 16), "T12: blueprint rejected for " + mcv.type);
+
+            int charging = 0;
+            int interruptedAt = -1;
+            for (int tick = 0; tick < 450 && mcv.isAdded(); tick++) {
+                Time.time++;
+                mcv.command().updateUnit();
+                float fill = (float)progress.invoke(null, mcv, 16, 16);
+                if (!mcv.isAdded()) {
+                    assertTrue(fill == 0f, "T12: stale preview after deployment");
+                    break;
+                }
+                if (interruptedAt >= 0 && tick == interruptedAt + 1) {
+                    assertTrue(fill == 0f, "T12: preview survived an interruption");
+                    charging = 0;
+                    if (i == 1) Vars.world.tile(17, 17).setAir();
+                }
+                if (fill > 0f) {
+                    assertTrue(mcv.within(center, center, 0.01f) && mcv.vel.isZero(),
+                        "T12: charging off-center or moving for " + mcv.type);
+                    charging++;
+                    assertTrue(Math.abs(fill - charging / 60f) < 0.001f, "T12: incorrect or stale deploy progress");
+                    if (interruptedAt < 0 && charging == 20) {
+                        // A shove or a newly occupied footprint must cancel the partial charge.
+                        if (i == 1) place(Blocks.copperWall, 17, 17, Team.sharded);
+                        else mcv.set(center - Vars.tilesize, center);
+                        interruptedAt = tick;
+                    }
+                } else {
+                    assertEq(charging, 0, "T12: lost charge without an interruption");
+                }
+                mcv.move(mcv.vel.x, mcv.vel.y);
+                mcv.vel.scl(0.85f);
+            }
+            assertTrue(interruptedAt >= 0 && !mcv.isAdded() && Vars.world.tile(16, 16).block() == cores[i],
+                "T12: did not center and deploy " + types[i]);
+            assertEq(charging, 59, "T12: must complete on the 60th uninterrupted tick");
+        }
+        System.out.println("[PASS] Test 12: All tiers center, stop and charge from zero after displacement or blockage");
     }
 
     private static void assertTrue(boolean cond, String msg) {
