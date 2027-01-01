@@ -2,7 +2,7 @@
 uniform sampler2D u_texture;
 uniform int u_pass;
 uniform vec4 u_delta;
-uniform float u_companion;
+uniform vec2 u_shares;
 uniform vec2 u_pixels;
 uniform sampler2D u_lamp;
 uniform vec4 u_cellRect;
@@ -151,8 +151,8 @@ void main(){
         // A faint directional shadow under aircraft still indicates altitude.
         float mask = iconAlpha(v_region.xy) * v_point.w;
         float target = mask;
-        if(u_companion > 0.0){
-            target = mix(shifted(u_delta.xy), shifted(u_delta.zw), u_companion) * v_point.w;
+        if(u_shares.y > 0.0 || u_shares.x < 1.0){
+            target = dot(vec2(shifted(u_delta.xy), shifted(u_delta.zw)), u_shares) * v_point.w;
         }
         target *= 1.0 - v_edge.g * wet * (1.0 - 0.12 * v_edge.b);
         // Destination already contains (1-mask). Correct that factor once,
@@ -181,7 +181,7 @@ void main(){
     float phase = u_time * 0.047 * u_motion;
     float y = floor(v_point.y * 0.8);
     float wave = sin(y * 0.82 + phase) + 0.55 * sin(y * 2.11 - phase * 1.13 + v_point.x * 0.028);
-    vec4 field = waveField(v_point.xy);
+    vec4 field = waveField(v_point.xy, vec3(0.0));
     vec2 tilt = (field.xy + vec2(1.18, 0.54) * v_surge) * wet;
     // The projected eye is fixed in map space. Facets grazing the eye catch
     // light. Fast changes of normal break up the image at a moving crest.

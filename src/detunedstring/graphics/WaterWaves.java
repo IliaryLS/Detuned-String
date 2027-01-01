@@ -29,6 +29,7 @@ final class WaterWaves {
     private static final Blending add = new Blending(Gl.one, Gl.one, Gl.zero, Gl.one);
     private final WaterProjection surface;
     private final WaterContacts contacts;
+    private final Sunlight sun;
     private final Mat saved = new Mat();
     private final Seq<Pass> passes = new Seq<>();
     private final float[] quad = new float[24];
@@ -42,9 +43,10 @@ final class WaterWaves {
     private boolean active, firstStep, fresh = true;
     int mode;
 
-    WaterWaves(WaterProjection surface, WaterContacts contacts) {
+    WaterWaves(WaterProjection surface, WaterContacts contacts, Sunlight sun) {
         this.contacts = contacts;
         this.surface = surface;
+        this.sun = sun;
     }
 
     // Extend the installed liquid shader's sampling coordinates, preserving its
@@ -52,10 +54,10 @@ final class WaterWaves {
     private static String extend(String source) {
         int main = source.indexOf("void main()");
         if (main < 0) throw new IllegalArgumentException("Unknown liquid shader");
-        return source.substring(0, main) + common() + "\nvec2 waveUV;\n" +
+        return source.substring(0, main) + common() + "\nuniform vec3 u_incident;\nvec2 waveUV;\n" +
             source.substring(main).replace("void main()", "void drawLiquid()").replace("v_texCoords", "waveUV") +
             "\nvoid main(){\n" +
-            "    vec4 field = waveField(v_texCoords * u_resolution + u_campos);\n" +
+            "    vec4 field = waveField(v_texCoords * u_resolution + u_campos, u_incident);\n" +
             "    waveUV = v_texCoords + field.xy / u_resolution;\n" +
             "    drawLiquid();\n" +
             "    gl_FragColor.rgb *= 1.0 + field.z;\n" +
@@ -84,6 +86,15 @@ final class WaterWaves {
         @Override public void apply() {
             super.apply();
             uniforms(this);
+            // Superpose both slope responses. Neither the wave solver nor
+            // the coordinates sampled for refraction depend on sunlight.
+            if (sun.binary()) {
+                float a = sun.shares.x, b = sun.shares.y;
+                setUniformf("u_incident", Sunlight.sy * (a * sun.primary.x + b * sun.secondary.x),
+                    Sunlight.sy * (a * sun.primary.y + b * sun.secondary.y), a + b);
+            } else {
+                setUniformf("u_incident", -0.678f, -0.735f, 1f);
+            }
         }
     }
 

@@ -2,23 +2,30 @@ package detunedstring.content;
 
 import arc.graphics.Color;
 import arc.graphics.Gl;
+import arc.graphics.Mesh;
+import arc.graphics.g3d.Camera3D;
+import arc.graphics.g3d.PlaneBatch3D;
 import arc.graphics.g3d.VertexBatch3D;
 import arc.math.geom.Mat3D;
+import arc.math.geom.Ray;
 import arc.math.geom.Vec3;
 import arc.util.Tmp;
+import detunedstring.graphics.g3d.RingShadowShader;
 import detunedstring.graphics.g3d.SkyRingMesh;
+import detunedstring.graphics.g3d.SkyRingPicker;
 import detunedstring.world.planet.TidalEphemeris;
 import detunedstring.world.planet.TideworldPlanetGenerator;
 import mindustry.Vars;
 import mindustry.content.Blocks;
 import mindustry.graphics.g3d.GenericMesh;
-import mindustry.graphics.g3d.HexMesh;
-import mindustry.graphics.g3d.HexSkyMesh;
+import mindustry.graphics.g3d.MeshBuilder;
 import mindustry.graphics.g3d.MultiMesh;
 import mindustry.graphics.g3d.NoiseMesh;
 import mindustry.graphics.g3d.PlanetParams;
 import mindustry.graphics.g3d.SunMesh;
 import mindustry.type.Planet;
+import mindustry.type.Sector;
+import mindustry.ui.dialogs.PlanetDialog;
 
 /**
  * Defines the Age of Tides ("潮汐时代") P-type binary star system:
@@ -35,6 +42,22 @@ public class DetunedPlanets {
     public static Planet chorda;
     public static Planet tideMoon;
     public static Planet frostMoon;
+
+    private static final class ChordaMesh extends MultiMesh {
+        final Mesh atmosphere;
+
+        ChordaMesh(Planet planet) {
+            super(RingShadowShader.surface(planet), new SkyRingMesh(planet));
+            // The stock 1.5 R shell lies in front of the near side of both inner rings.
+            // Keep the proxy just outside the scattering volume, including its flat facets.
+            atmosphere = MeshBuilder.buildHex(Color.white, 3, planet.radius + planet.atmosphereRadOut + .025f);
+        }
+
+        @Override public void dispose() {
+            super.dispose();
+            atmosphere.dispose();
+        }
+    }
 
     public static void load() {
         // Invisible gravitational barycenter root — must stay visible=true so PlanetRenderer traverses children.
@@ -109,6 +132,8 @@ public class DetunedPlanets {
 
         // Mother planet: Chorda (克罗多) — P-type orbit, period = 7.65 × binary period
         chorda = new Planet("chorda", barycenter, 1.0f, 2) {
+            private final SkyRingPicker ring = new SkyRingPicker(this);
+
             {
                 generator = new TideworldPlanetGenerator();
                 orbitRadius = 15.0f;
@@ -125,20 +150,22 @@ public class DetunedPlanets {
                 startSector = 41;
                 sectorSeed = 42;
                 hasAtmosphere = true;
-                atmosphereColor = Color.valueOf("368ec4");
+                atmosphereColor = Color.valueOf("163d5c");
                 atmosphereRadIn = 0.02f;
-                atmosphereRadOut = 0.30f;
+                atmosphereRadOut = 0.16f;
                 iconColor = Color.valueOf("4aa8d8");
                 // Wide clip radius so the 1.54 R broken Sky Ring is never frustum-clipped
                 clipRadius = 2.2f;
-                meshLoader = () -> new MultiMesh(
-                    new HexMesh(this, 6),
-                    new SkyRingMesh(this, yaoyang, chaoyang)
-                );
+                meshLoader = () -> new ChordaMesh(this);
                 cloudMeshLoader = () -> new MultiMesh(
-                    new HexSkyMesh(this, 11, 0.25f, 0.12f, 5, Color.valueOf("d8f0ff").a(0.62f), 2, 0.45f, 0.9f, 0.38f),
-                    new HexSkyMesh(this, 23, 0.42f, 0.15f, 5, Color.valueOf("ffffff").a(0.45f), 2, 0.50f, 1.1f, 0.42f)
+                    RingShadowShader.cloud(this, 11, 0.25f, 0.12f, Color.valueOf("d8f0ff").a(0.62f), 0.45f, 0.9f, 0.38f),
+                    RingShadowShader.cloud(this, 23, 0.42f, 0.15f, Color.white.cpy().a(0.45f), 0.50f, 1.1f, 0.42f)
                 );
+            }
+
+            @Override
+            public void drawAtmosphere(Mesh shell, Camera3D camera) {
+                super.drawAtmosphere(mesh instanceof ChordaMesh body ? body.atmosphere : shell, camera);
             }
 
             @Override
@@ -152,9 +179,39 @@ public class DetunedPlanets {
             }
 
             @Override
+            public Sector getSector(Ray ray, float radius) {
+                if (ring.hit(ray)) return ring.sector();
+                Sector ground = super.getSector(ray, radius);
+                return ground == ring.sector() ? null : ground;
+            }
+
+            @Override
+            public Vec3 lookAt(Sector sector, Vec3 out) {
+                return sector == ring.sector() ? ring.relative(out).nor() : super.lookAt(sector, out);
+            }
+
+            @Override
+            public Vec3 project(Sector sector, Camera3D cam, Vec3 out) {
+                return sector == ring.sector() ? cam.project(ring.relative(out).add(position)) : super.project(sector, cam, out);
+            }
+
+            @Override
+            public void setPlane(Sector sector, PlaneBatch3D projector) {
+                if (sector == ring.sector()) ring.plane(projector);
+                else super.setPlane(sector, projector);
+            }
+
+            @Override
+            public void renderSectors(VertexBatch3D batch, Camera3D camera, PlanetParams params) {
+                super.renderSectors(batch, camera, params);
+                ring.draw(batch, camera, params);
+            }
+
+            @Override
             public void drawArc(VertexBatch3D batch, Vec3 a, Vec3 b, Color from, Color to,
                                 float length, float timeScale, int pointCount) {
-                if (!isCrossPlanetLaunch(this)) {
+                if (ring.route(batch, a, b, from, to, length, timeScale, pointCount, 0f)) return;
+                if (!isCrossPlanetLaunch(this, a)) {
                     super.drawArc(batch, a, b, from, to, length, timeScale, pointCount);
                     return;
                 }
@@ -185,7 +242,8 @@ public class DetunedPlanets {
             @Override
             public void drawArcLine(VertexBatch3D batch, Vec3 a, Vec3 b, Color from, Color to,
                                     float length, float timeScale, int pointCount, float width) {
-                if (!isCrossPlanetLaunch(this)) {
+                if (ring.route(batch, a, b, from, to, length, timeScale, pointCount, width)) return;
+                if (!isCrossPlanetLaunch(this, a)) {
                     super.drawArcLine(batch, a, b, from, to, length, timeScale, pointCount, width);
                     return;
                 }
@@ -264,9 +322,10 @@ public class DetunedPlanets {
         };
     }
 
-    private static boolean isCrossPlanetLaunch(Planet target) {
-        return Vars.ui != null && Vars.ui.planet != null
-            && Vars.ui.planet.launchSector != null
-            && Vars.ui.planet.launchSector.planet != target;
+    private static boolean isCrossPlanetLaunch(Planet target, Vec3 source) {
+        PlanetDialog dialog = Vars.ui == null ? null : Vars.ui.planet;
+        return dialog != null && dialog.mode == PlanetDialog.Mode.planetLaunch
+            && dialog.launchSector != null && dialog.launchSector.planet != target
+            && dialog.launchSector.tile.v == source;
     }
 }

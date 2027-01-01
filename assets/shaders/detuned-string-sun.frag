@@ -1,6 +1,6 @@
 #define HIGHP
 uniform vec4 u_rays;
-uniform float u_companion;
+uniform vec2 u_shares;
 uniform vec4 u_map;
 uniform float u_length;
 uniform sampler2D u_footprint;
@@ -86,7 +86,7 @@ float buildings(vec2 ray){
     vec2 middle = vec2(0.83), pair = vec2(0.76, 0.92);
     float shade = 2.0 * castShape(d, middle).x;
     // Keep the twin penumbras close to the single-sun sampling budget.
-    if(u_companion > 0.0){
+    if(u_shares.y > 0.0 || u_shares.x < 1.0){
         vec2 edges = castShape(d + side * 0.65, pair) + castShape(d - side * 0.65, pair);
         return open * (shade + edges.x + edges.y) / 6.0;
     }
@@ -115,12 +115,15 @@ void main(){
     float shade;
     if(u_unit) shade = silhouette() * (v_near.a / 2.04);
     else{
-        float first = max(visibilityLoss(u_rays.xy), buildings(u_rays.xy));
-        if(u_companion > 0.0){
-            float second = max(visibilityLoss(u_rays.zw), buildings(u_rays.zw));
-            first = mix(first, second, u_companion);
+        float loss = 0.0;
+        if(u_shares.x > 0.0){
+            loss = max(visibilityLoss(u_rays.xy), buildings(u_rays.xy)) * u_shares.x;
         }
-        shade = 0.40 * first;
+        if(u_shares.y > 0.0){
+            float second = max(visibilityLoss(u_rays.zw), buildings(u_rays.zw));
+            loss += second * u_shares.y;
+        }
+        shade = 0.40 * loss;
     }
     gl_FragColor = vec4(0.0, 0.0, 0.0, shade);
 }

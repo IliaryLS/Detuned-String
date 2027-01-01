@@ -4,6 +4,7 @@ import arc.Core;
 import arc.Events;
 import arc.func.Boolf;
 import arc.func.Boolf2;
+import arc.func.Cons3;
 import arc.graphics.Color;
 import arc.graphics.g2d.Draw;
 import arc.graphics.g2d.Lines;
@@ -11,6 +12,7 @@ import arc.graphics.g2d.TextureRegion;
 import arc.graphics.gl.Shader;
 import arc.math.Mathf;
 import arc.math.geom.Rect;
+import arc.math.geom.Vec2;
 import arc.struct.IntMap;
 import arc.struct.ObjectFloatMap;
 import arc.struct.Seq;
@@ -25,6 +27,7 @@ import mindustry.gen.Legsc;
 import mindustry.gen.Unit;
 import mindustry.gen.WaterMovec;
 import mindustry.graphics.Layer;
+import mindustry.type.Sector;
 import mindustry.type.UnitType;
 
 import static mindustry.Vars.*;
@@ -37,12 +40,12 @@ public final class WaterRenderer {
     private final Boolf2<Unit, Team> concealed;
     private final Color tint = new Color();
     private Shader wake;
-    private final Sunlight sunlight = new Sunlight();
+    private final Sunlight sunlight;
     private WaterReflection reflection;
     private final Rect view = new Rect();
     private final WaterProjection surface = new WaterProjection();
     private final WaterContacts contacts = new WaterContacts(surface, view);
-    private final WaterWaves waves = new WaterWaves(surface, contacts);
+    private final WaterWaves waves;
     private final WaterCrash crash = new WaterCrash();
     private WaterImpact.WreckShader wreckShader;
     private final WaterOrdnance ordnance = new WaterOrdnance();
@@ -60,8 +63,14 @@ public final class WaterRenderer {
     }
 
     public WaterRenderer(Boolf<Unit> submerged, Boolf2<Unit, Team> concealed) {
+        this(submerged, concealed, null);
+    }
+
+    public WaterRenderer(Boolf<Unit> submerged, Boolf2<Unit, Team> concealed, Cons3<Sector, Vec2, Vec2> sky) {
         this.submerged = submerged;
         this.concealed = concealed;
+        sunlight = new Sunlight(sky);
+        waves = new WaterWaves(surface, contacts, sunlight);
         Events.on(EventType.ClientLoadEvent.class, e -> {
             try {
                 wake = new Shader(tree.get("shaders/detuned-string-water.vert"), tree.get("shaders/detuned-string-water.frag")) {
@@ -91,6 +100,7 @@ public final class WaterRenderer {
                     table.checkPref(setting, true);
                     table.checkPref(iceSetting, true);
                     table.checkPref(Sunlight.setting, true);
+                    if (sky != null) table.checkPref(Sunlight.ambientSetting, true);
                     table.sliderPref(Sunlight.lengthSetting, 100, 50, 150, 5, value -> value + "%");
                     table.checkPref(Sunlight.solarSetting, false);
                     if (sunlight.lightingPack) table.checkPref(Sunlight.binarySetting, false);
@@ -116,6 +126,7 @@ public final class WaterRenderer {
         Events.run(EventType.Trigger.draw, this::draw);
         Events.run(EventType.Trigger.drawOver, this::hideTrails);
         Events.run(EventType.Trigger.postDraw, this::restoreTrails);
+        Events.run(EventType.Trigger.postDraw, sunlight::restoreLight);
         // Recover before the next simulation tick if another draw handler aborted the frame.
         Events.run(EventType.Trigger.update, this::restoreTrails);
     }
@@ -245,7 +256,7 @@ public final class WaterRenderer {
         float z = Draw.z(), stroke = Lines.getStroke();
         Draw.z(Layer.debris - 1.2f);
         sunlight.schedule(viewer, reflect ? reflection::replaces : null);
-        if (reflection != null && (reflect || ice || sunlight.companion > 0f)) reflection.schedule(viewer, reflect, ice);
+        if (reflection != null && (reflect || ice || sunlight.binary())) reflection.schedule(viewer, reflect, ice);
         contacts.begin(now);
         Groups.unit.intersect(view.x, view.y, view.width, view.height, this::unit);
         contacts.end();
@@ -374,7 +385,7 @@ public final class WaterRenderer {
         }
         if (dived || !visible) return;
         sunlight.unit(u);
-        if (reflection != null && (reflect || ice || sunlight.companion > 0f)) reflection.add(u);
+        if (reflection != null && (reflect || ice || sunlight.binary())) reflection.add(u);
     }
 
     /** Sample in world space. Old samples stay behind when a ship turns or stops. */
