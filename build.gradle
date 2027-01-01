@@ -427,6 +427,11 @@ if (project.hasProperty('mindustryClientJar')) {
         'Checks water caustics and indirect light at the shoreline', [lightingJar])
     registerUi('testLightBounceBoth', 'light-bounce-both', 'detunedstring.LightBounceUiTest',
         'Checks indirect light with both mods installed', [lightingJar, fullJar])
+    registerUi('benchmarkLights', 'light-benchmark', 'detunedstring.LightBenchmark',
+        'Times mixed aircraft and ground lights on a coastal map', [lightingJar]).configure {
+        systemProperty 'detuned.quickBench', project.hasProperty('quickBench')
+        timeout = java.time.Duration.ofMinutes(15)
+    }
     registerUi('testLightBoostUi', 'light-boost-ui', 'detunedstring.LightBoostUiTest',
         'Checks light height during ground support mech boost and landing', [lightingJar])
     registerUi('testLightBoostBoth', 'light-boost-both', 'detunedstring.LightBoostUiTest',
