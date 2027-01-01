@@ -14,7 +14,7 @@ import java.util.Set;
 import static detunedstring.DetunedStringMod.name;
 import static mindustry.Vars.*;
 
-/** Local, world-scoped orders. The world remains the sole owner of every ship. */
+/** Local orders reference live entities only. Detached ships belong to a voyage. */
 public final class FleetPlans {
     // The Wake line, including both branches after Momentum. Carrier craft are separate types.
     private static final Set<String> oceanHulls = Set.of(
@@ -23,12 +23,13 @@ public final class FleetPlans {
 
     /** Capture both values. An ID alone may be reused, and pooled entities can receive a new ID. */
     public record Ship(int id, Unit unit) {}
-    public record Fleet(int number, List<Ship> members, Sector destination) {}
+    public record Fleet(int number, List<Ship> members, Sector destination, Sector via) {}
 
     public final Sector origin;
     private final Team team;
     private final List<Fleet> fleets = new ArrayList<>();
-    private int nextNumber = 1;
+    final Set<Ship> reserved = new HashSet<>();
+    int nextNumber = 1;
 
     public FleetPlans(Sector origin, Team team) {
         this.origin = origin;
@@ -39,7 +40,8 @@ public final class FleetPlans {
         Sector here = state.getSector();
         if (here == null || here.planet != content.planet(name("chorda")) || here.tile.tiles.length == 0
             || !state.isGame() || state.gameOver || state.isEditor() || net.active()
-            || player == null || player.team() != state.rules.defaultTeam || player.team().core() == null) return null;
+            || player == null || player.team() != state.rules.defaultTeam
+            || player.team().core() == null && !FleetSea.active()) return null;
         return here;
     }
 
@@ -57,8 +59,9 @@ public final class FleetPlans {
     }
 
     public SeaChart chart() {
-        // No passage is earned until an encounter can actually be won.
-        return new SeaChart(origin, Set.of());
+        Set<Sector> passages = new HashSet<>();
+        for (Sector sector : origin.planet.sectors) if (FleetSea.cleared(sector)) passages.add(sector);
+        return new SeaChart(origin, passages);
     }
 
     public List<Fleet> fleets() {
@@ -76,12 +79,15 @@ public final class FleetPlans {
         List<Ship> ships = new ArrayList<>();
         Set<Integer> seen = new HashSet<>();
         for (Unit unit : selection) {
-            if (eligible(unit, team) && seen.add(unit.id) && assigned(unit) == null) ships.add(new Ship(unit.id, unit));
+            if (eligible(unit, team) && seen.add(unit.id) && assigned(unit) == null) {
+                var ship = new Ship(unit.id, unit);
+                if (!reserved.contains(ship)) ships.add(ship);
+            }
         }
         return ships;
     }
 
-    private boolean live(Ship ship) {
+    boolean live(Ship ship) {
         return ship.unit.id == ship.id && eligible(ship.unit, team);
     }
 
@@ -96,7 +102,7 @@ public final class FleetPlans {
             var survivors = new ArrayList<>(fleet.members);
             if (!survivors.removeIf(ship -> !live(ship))) continue;
             if (survivors.isEmpty()) fleets.remove(i);
-            else fleets.set(i, new Fleet(fleet.number, List.copyOf(survivors), fleet.destination));
+            else fleets.set(i, new Fleet(fleet.number, List.copyOf(survivors), fleet.destination, fleet.via));
         }
     }
 
@@ -107,20 +113,25 @@ public final class FleetPlans {
         if (source != null && (index < 0 || fleets.get(index) != source)) return null;
         Set<Integer> seen = new HashSet<>();
         for (Ship ship : selected) {
-            if (!live(ship) || !seen.add(ship.id) || assigned(ship.unit) != source) return null;
+            if (!live(ship) || reserved.contains(ship) || !seen.add(ship.id) || assigned(ship.unit) != source) return null;
         }
         if (source != null) {
             var remaining = new ArrayList<>(source.members);
             remaining.removeIf(ship -> seen.contains(ship.id));
             if (remaining.isEmpty()) {
-                var updated = new Fleet(source.number, source.members, destination);
+                var updated = new Fleet(source.number, source.members, destination, source.via);
                 fleets.set(index, updated);
                 return updated;
             }
-            fleets.set(index, new Fleet(source.number, List.copyOf(remaining), source.destination));
+            fleets.set(index, new Fleet(source.number, List.copyOf(remaining), source.destination, source.via));
         }
-        var created = new Fleet(nextNumber++, List.copyOf(selected), destination);
+        return restore(nextNumber++, selected, destination, source == null ? null : source.via);
+    }
+
+    Fleet restore(int number, List<Ship> members, Sector destination, Sector via) {
+        var created = new Fleet(number, List.copyOf(members), destination, via);
         fleets.add(created);
+        nextNumber = Math.max(nextNumber, number + 1);
         return created;
     }
 

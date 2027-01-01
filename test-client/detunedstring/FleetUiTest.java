@@ -22,11 +22,15 @@ import mindustry.content.UnitTypes;
 import mindustry.game.EventType;
 import mindustry.game.Rules;
 import mindustry.game.Team;
+import mindustry.gen.Groups;
 import mindustry.gen.Unit;
 import mindustry.graphics.g3d.PlanetRenderer;
 import mindustry.type.Sector;
 import mindustry.ui.dialogs.PlanetDialog;
 import mindustry.world.Tile;
+
+import java.util.HashSet;
+import java.util.Set;
 
 import static mindustry.Vars.*;
 
@@ -37,6 +41,11 @@ public final class FleetUiTest extends ClientLauncher {
     private Sector origin, target;
     private Unit wake, flux, shortRange;
     private float hp;
+    private final Unit[] sailing = new Unit[5];
+    private Sector sea;
+    private boolean firstWave, fighting, closeShot;
+    private int elapsed, firstEnemy, survivors, securedFrames;
+    private final Set<Integer> enemies = new HashSet<>();
 
     public static void main(String[] args) {
         dir = new Fi(args[0]);
@@ -79,6 +88,9 @@ public final class FleetUiTest extends ClientLauncher {
         player.team(Team.sharded);
         logic.play();
         origin = content.sector("detuned-string-broken-moon-islands").sector;
+        saveDirectory = dir.child("test-saves").child(java.util.UUID.randomUUID().toString());
+        saveDirectory.mkdirs();
+        for (Sector sector : origin.planet.sectors) sector.save = null;
         origin.preset.unlock();
         content.sector("detuned-string-after-the-ebb").clearUnlock();
         origin.save = control.saves.new SaveSlot(control.saves.getSectorFile(origin));
@@ -154,11 +166,56 @@ public final class FleetUiTest extends ClientLauncher {
         ScreenUtils.saveScreenshot(dir.child(id + ".png"));
     }
 
+    private int stationed() {
+        return Groups.unit.count(u -> u.type == content.unit("detuned-string-wake") && u.team == Team.sharded);
+    }
+
+    /** Run native movement, targeting, damage and deaths. No scripted kills or spawn commands. */
+    private void battle() {
+        String phase = state.rules.tags.get("detuned-string-sea-encounter");
+        check(!state.gameOver && !sea.hasBase() && !sea.isCaptured() && !"lost".equals(phase),
+            "unexpected result " + phase + " ships " + stationed() + " enemies " + enemies.size());
+        check(++elapsed < 4000, "combat stalled " + state.rules.mission + " ships " + stationed());
+        Groups.unit.each(u -> u.team == Team.crux, u -> enemies.add(u.id));
+        Unit foe = Groups.unit.find(u -> u.team == Team.crux);
+        if (firstWave) {
+            if (foe == null) return;
+            check(enemies.size() == 1 && stationed() == 5, "bad initial wave");
+            firstEnemy = foe.id;
+            firstWave = false;
+            Time.setDeltaProvider(() -> 1f);
+            ui.planet.show();
+            return;
+        }
+        Unit hull = Groups.unit.find(u -> u.type == content.unit("detuned-string-wake"));
+        if (hull != null && foe != null && hull.within(foe, 320f)) {
+            Core.camera.position.set((hull.x + foe.x) / 2f, (hull.y + foe.y) / 2f);
+            if (!closeShot && hull.within(foe, 158f) && !Groups.bullet.isEmpty()) {
+                closeShot = true;
+                shot("ambush");
+            }
+        }
+        if (!"passage".equals(phase) || ++securedFrames < 15) return;
+        survivors = stationed();
+        check(survivors > 0 && foe == null && enemies.size() == 5 && closeShot, "bad victory " + enemies + " shot " + closeShot);
+        check(sea.save.meta.rules.tags.get("detuned-string-sea-encounter", "").equals("passage"), "victory not saved");
+        shot("secured");
+        System.out.println("[PASS] Actual naval battle and mid-wave return, five unique enemies, surviving ships " + survivors);
+        Time.setDeltaProvider(() -> 1f);
+        fighting = false;
+        ui.planet.show();
+    }
+
     @Override public void update() {
         try {
             super.update();
             if (!clientLoaded) return;
-            if (frame > 12) Core.camera.position.set(576f, 455f);
+            if (firstWave || fighting) {
+                battle();
+                return;
+            }
+            if (frame > 12 && frame < 369) Core.camera.position.set(576f, 455f);
+            if (frame >= 369 && frame <= 610) Core.camera.position.set(984f, 448f);
             switch (++frame) {
                 case 12 -> start();
                 case 32 -> select(false);
@@ -260,6 +317,133 @@ public final class FleetUiTest extends ClientLauncher {
                 case 308 -> {
                     check(state.isPlaying() && wake.health == hp && wake.isValid() && !target.hasBase(), "ship or base changed");
                     System.out.println("[PASS] Fleet dispatch, map tap, split, live roster, disband and return to native campaign");
+                    ui.planet.show();
+                }
+                case 329 -> click("detuned-string-fleets");
+                case 337 -> click("fleet-disband");
+                case 339 -> click("fleet-close");
+                case 345 -> ui.planet.hide();
+                case 365 -> {
+                    var input = control.input;
+                    input.commandMode = true;
+                    input.selectedUnits.clear().add(wake);
+                    for (int i = 0; i < sailing.length; i++) {
+                        sailing[i] = ship("wake", 1050 - i * 14, 382 + i * 29);
+                        input.selectedUnits.add(sailing[i]);
+                    }
+                    sailing[0].health = 131.5f;
+                    Events.fire(EventType.Trigger.unitCommandChange);
+                }
+                case 377 -> control.input.commandMode = true;
+                case 383 -> click("detuned-string-dispatch");
+                case 398 -> {
+                    sea = origin.planet.sectors.get(40);
+                    pick(target);
+                }
+                case 402 -> click("fleet-save");
+                case 408 -> click("fleet-save");
+                case 450 -> {
+                    check(state.isPlaying() && wake.command().targetPos != null && sailing[0].x > 1054f,
+                        "did not sail " + wake.command().targetPos + " " + sailing[0].x);
+                    shot("rally");
+                }
+                case 660 -> {
+                    for (var u : sailing) check(!u.isAdded(), "blocked at " + u.x + "," + u.y + " " + u.command().targetPos);
+                    check(wake.isValid(), "straggler vanished");
+                    ui.planet.show();
+                }
+                case 686 -> click("detuned-string-fleets");
+                case 705 -> {
+                    check(label("fleet-status").contains("5/6"), "wrong crossing count " + label("fleet-status"));
+                    shot("progress");
+                    click("fleet-early");
+                }
+                case 713 -> {
+                    check(label("fleet-status").contains("30") && wake.isValid() && wake.command().targetPos == null,
+                        "early departure " + label("fleet-status"));
+                    shot("underway");
+                    click("fleet-close");
+                }
+                case 722 -> ui.planet.hide();
+                case 740 -> {
+                    universe.setSeconds(universe.secondsf() + 31);
+                    ui.planet.show();
+                }
+                case 765 -> click("detuned-string-fleets");
+                case 779 -> {
+                    shot("arrived");
+                    click("fleet-enter");
+                }
+                case 838 -> {
+                    check(state.isPlaying() && state.getSector() == sea && !state.gameOver && !sea.hasBase()
+                        && !sea.isCaptured() && Groups.unit.count(u -> u.type == content.unit("detuned-string-wake")) == 5,
+                        "bad sea landing " + state.getSector() + " units " + Groups.unit.size() + " gameOver " + state.gameOver);
+                    check(Groups.unit.contains(u -> u.health == 131.5f), "damaged hull lost");
+                    shot("sea");
+                    ui.minimapfrag.toggle();
+                    Reflect.set(ui.minimapfrag, "zoom", Core.graphics.getHeight() / (world.height() * 6.5f));
+                    Reflect.set(ui.minimapfrag, "panx", 0f);
+                    Reflect.set(ui.minimapfrag, "pany", 0f);
+                }
+                case 843 -> {
+                    shot("hex");
+                    ui.minimapfrag.hide();
+                    firstWave = true;
+                    Time.setDeltaProvider(() -> 3f);
+                }
+                case 864 -> click("detuned-string-fleets");
+                case 880 -> {
+                    check(label("fleet-count").contains("5/5"), "fleet no longer grouped");
+                    check(label("fleet-encounter").contains("1/3"), "missing wave progress");
+                    shot("landed");
+                    click("fleet-close");
+                }
+                case 894 -> {
+                    ui.planet.hide();
+                    control.playSector(origin);
+                }
+                case 950 -> {
+                    check(state.getSector() == origin && Groups.unit.count(u -> u.type == content.unit("detuned-string-wake")) == 1,
+                        "departure map duplicated units");
+                    ui.planet.show();
+                }
+                case 975 -> click("detuned-string-fleets");
+                case 988 -> click("fleet-seas");
+                case 1000 -> click("fleet-sea-40");
+                case 1060 -> {
+                    check(state.getSector() == sea && !state.gameOver && !sea.isCaptured() && !sea.hasBase()
+                        && Groups.unit.count(u -> u.type == content.unit("detuned-string-wake")) == 5,
+                        "coreless sector overwritten or duplicated");
+                    System.out.println("[PASS] Native movement, 5/6 early departure, sea entry and round trip without duplication");
+                    check(Groups.unit.count(u -> u.team == Team.crux) == 1 && Groups.unit.getByID(firstEnemy) != null,
+                        "first wave missing or duplicated after real sector switch");
+                    fighting = true;
+                    Time.setDeltaProvider(() -> 3f);
+                }
+                case 1086 -> click("detuned-string-fleets");
+                case 1102 -> {
+                    check(label("fleet-count").contains(survivors + "/" + survivors), "lost surviving members");
+                    shot("passage");
+                    pick(target);
+                }
+                case 1105 -> {
+                    check(label("fleet-route").contains("86"), "onward route still locked");
+                    pick(origin);
+                }
+                case 1108 -> click("fleet-save");
+                case 1115 -> click("fleet-save");
+                case 1300 -> {
+                    check(Groups.unit.count(u -> u.type == content.unit("detuned-string-wake")) == 0,
+                        "ships failed to cross the hex boundary");
+                    universe.setSeconds(universe.secondsf() + 31);
+                    ui.planet.show();
+                }
+                case 1326 -> click("detuned-string-fleets");
+                case 1342 -> click("fleet-enter");
+                case 1415 -> {
+                    check(state.getSector() == origin && stationed() == survivors + 1,
+                        "physical return failed");
+                    System.out.println("[PASS] Every survivor sailed home across the hex edge with the straggler still present");
                     System.exit(0);
                 }
             }

@@ -11,6 +11,10 @@ import arc.util.Strings;
 import detunedstring.world.campaign.FleetPlans;
 import detunedstring.world.campaign.FleetPlans.Fleet;
 import detunedstring.world.campaign.FleetPlans.Ship;
+import detunedstring.world.campaign.FleetSea;
+import detunedstring.world.campaign.FleetVoyages;
+import detunedstring.world.campaign.SeaExit;
+import detunedstring.world.campaign.Voyage;
 import mindustry.game.EventType;
 import mindustry.gen.Icon;
 import mindustry.gen.Iconc;
@@ -29,18 +33,21 @@ import java.util.Set;
 
 import static mindustry.Vars.*;
 
-/** Single-player campaign preview. Closing the map cancels the current edit. */
+/** Edits live plans and inspects committed orders without changing native core-launch state. */
 public final class FleetDialog extends BaseDialog {
     private static final String key = "detuned-string.fleet.";
-    private static FleetPlans plans;
+    private final FleetVoyages campaign;
+    private final FleetPlans plans;
     private final FleetMap map;
     private final Table panel = new Table(Styles.black8);
     private final Set<Ship> selected = new LinkedHashSet<>();
     private Fleet editing;
+    private String hint;
+    private Sector bearing;
+    private SeaExit gate;
 
     public static void install() {
-        Events.on(EventType.ResetEvent.class, e -> plans = null);
-        Events.on(EventType.WorldLoadEvent.class, e -> plans = null);
+        Events.run(EventType.Trigger.drawOver, FleetDialog::drawExits);
         // PlanetDialog rebuilds the full-screen stack every time it opens.
         PlanetDialog dialog = ui.planet;
         dialog.shown(() -> {
@@ -55,6 +62,16 @@ public final class FleetDialog extends BaseDialog {
         });
     }
 
+    private static void drawExits() {
+        if (state.isMenu() || !ui.hudfrag.shown || FleetPlans.currentBase() == null) return;
+        for (var v : FleetVoyages.current().voyages()) {
+            if (!v.assembling()) continue;
+            float x = v.exit.wx(), y = v.exit.wy();
+            mindustry.graphics.Drawf.dashCircle(x, y, 24f, Pal.accent);
+            mindustry.graphics.Drawf.square(x, y, 7f, Pal.accent);
+        }
+    }
+
     public static void dispatch() {
         open(true);
     }
@@ -62,11 +79,12 @@ public final class FleetDialog extends BaseDialog {
     private static void open(boolean fromSelection) {
         Sector origin = FleetPlans.currentBase();
         if (origin == null || Core.scene.getDialog() instanceof FleetDialog) return;
-        if (plans == null || !plans.active()) plans = new FleetPlans(origin, player.team());
+        var campaign = FleetVoyages.current();
+        var plans = campaign.plans;
         plans.refresh();
         var units = control.input.selectedUnits;
         var draft = fromSelection ? plans.available(units) : List.<Ship>of();
-        var dialog = new FleetDialog();
+        var dialog = new FleetDialog(campaign);
         if (!draft.isEmpty()) {
             dialog.edit(null, draft, units.size - draft.size());
         } else if (fromSelection) {
@@ -76,7 +94,17 @@ public final class FleetDialog extends BaseDialog {
                 first = plans.assigned(unit);
                 if (first != null) break;
             }
-            if (first == null) return;
+            if (first == null) {
+                for (Unit unit : units) {
+                    var order = campaign.assigned(unit);
+                    if (order != null) {
+                        dialog.inspect(order);
+                        dialog.show();
+                        return;
+                    }
+                }
+                return;
+            }
             int inFleet = 0;
             for (Ship ship : first.members()) if (units.contains(ship.unit(), true)) inFleet++;
             dialog.edit(first, first.members(), units.size - inFleet);
@@ -87,8 +115,10 @@ public final class FleetDialog extends BaseDialog {
         dialog.show();
     }
 
-    private FleetDialog() {
+    private FleetDialog(FleetVoyages campaign) {
         super("", Styles.fullDialog);
+        this.campaign = campaign;
+        plans = campaign.plans;
         shouldPause = true;
         closeOnBack();
         clearChildren();
@@ -105,16 +135,36 @@ public final class FleetDialog extends BaseDialog {
                 hint.margin(12f);
                 hint.label(this::mapHint).color(Color.sky);
             }).pad(10f).row();
+            if (FleetSea.active()) {
+                right.table(Styles.black8, status -> {
+                    status.margin(12f);
+                    status.label(() -> state.rules.mission).name("fleet-encounter")
+                        .color(FleetSea.cleared(plans.origin) ? Pal.heal : Pal.accent);
+                }).right().padRight(10f).row();
+            }
             right.add().grow().row();
+            var seas = plans.origin.planet.sectors.select(s -> s != plans.origin && FleetSea.saved(s));
+            if (seas.any()) {
+                right.button(text("seas"), Icon.map, () -> {
+                    var list = new BaseDialog(text("seas"));
+                    list.cont.pane(rows -> seas.each(s -> rows.button(describe(s), Icon.map, () -> {
+                        list.hide();
+                        hide();
+                        FleetSea.enter(s);
+                    }).name("fleet-sea-" + s.id).size(320f, 54f).row()));
+                    list.addCloseButton();
+                    list.show();
+                }).name("fleet-seas").right().height(48f).padRight(10f).row();
+            }
             right.table(Styles.black8, footer -> {
                 footer.margin(10f);
                 footer.image(Icon.infoSmall).color(Pal.accent).padRight(8f);
-                footer.add(text("preview")).color(Color.lightGray).wrap().width(300f);
+                footer.label(() -> text(hint)).color(Color.lightGray).wrap().width(300f);
             }).pad(10f).right();
         }).grow();
         stack(map, overlay).grow();
         update(() -> {
-            if (isShown() && (plans == null || !plans.active())) hide();
+            if (isShown() && !plans.active()) hide();
         });
     }
 
@@ -123,7 +173,13 @@ public final class FleetDialog extends BaseDialog {
     }
 
     private String describe(Sector sector) {
-        return text("sector", sector.name(), text(map.chart.kind(sector).name()));
+        String status = switch (FleetSea.status(sector)) {
+            case "fighting" -> "[accent]" + text("fighting") + "[]";
+            case "lost" -> "[scarlet]" + text("lost") + "[]";
+            case "passage" -> "[green]" + text("passage") + "[]";
+            default -> text(map.chart.kind(sector).name());
+        };
+        return text("sector", sector.name(), status);
     }
 
     private String mapHint() {
@@ -141,14 +197,22 @@ public final class FleetDialog extends BaseDialog {
     private void browse(Fleet fleet) {
         var fleets = plans.fleets();
         if (fleet == null && !fleets.isEmpty()) fleet = fleets.get(0);
+        if (fleet == null && !campaign.voyages().isEmpty()) {
+            inspect(campaign.voyages().get(0));
+            return;
+        }
         edit(fleet, fleet == null ? List.of() : fleet.members(), 0);
     }
 
-    private void edit(Fleet fleet, List<Ship> members, int excluded) {
-        editing = fleet;
-        selected.clear();
-        selected.addAll(members);
-        map.select(fleet == null ? null : fleet.destination());
+    private void page(int index) {
+        var fleets = plans.fleets();
+        var voyages = campaign.voyages();
+        index = Math.floorMod(index, fleets.size() + voyages.size());
+        if (index < fleets.size()) browse(fleets.get(index));
+        else inspect(voyages.get(index - fleets.size()));
+    }
+
+    private void header(int index, int number) {
         panel.clearChildren();
         panel.top().margin(14f);
         panel.table(header -> {
@@ -157,27 +221,40 @@ public final class FleetDialog extends BaseDialog {
             header.button(Icon.cancel, Styles.clearNonei, this::hide).name("fleet-close").size(44f).tooltip("@back");
         }).growX().row();
         panel.image().color(Pal.accent).height(3f).growX().padBottom(10f).row();
-        if (members.isEmpty()) {
-            panel.add(text("empty")).wrap().growX().color(Color.lightGray).padTop(20f);
+        if (number < 0) {
+            panel.add(text(FleetSea.active() ? "emptysea" : "empty")).wrap().growX().color(Color.lightGray).padTop(20f);
             return;
         }
         panel.table(row -> {
-            var fleets = plans.fleets();
-            int index = fleet == null ? -1 : fleets.indexOf(fleet);
-            if (fleets.size() > 1 && fleet != null) {
-                row.button(Icon.left, Styles.clearNonei, () -> browse(fleets.get(Math.floorMod(index - 1, fleets.size()))))
+            boolean cycle = index >= 0 && plans.fleets().size() + campaign.voyages().size() > 1;
+            if (cycle) {
+                row.button(Icon.left, Styles.clearNonei, () -> page(index - 1))
                     .name("fleet-prev").size(42f);
             }
-            row.add(fleet == null ? text("new") : text("number", fleet.number())).growX().labelAlign(Align.center);
-            if (fleets.size() > 1 && fleet != null) {
-                row.button(Icon.right, Styles.clearNonei, () -> browse(fleets.get((index + 1) % fleets.size())))
+            row.add(number == 0 ? text("new") : text("number", number)).growX().labelAlign(Align.center);
+            if (cycle) {
+                row.button(Icon.right, Styles.clearNonei, () -> page(index + 1))
                     .name("fleet-next").size(42f);
             }
         }).height(44f).growX().row();
+    }
+
+    private void edit(Fleet fleet, List<Ship> members, int excluded) {
+        hint = FleetSea.cleared(plans.origin) ? "openwater" : FleetSea.active() ? "atsea" : "preview";
+        editing = fleet;
+        selected.clear();
+        selected.addAll(members);
+        map.fixed = false;
+        map.select(fleet == null ? null : fleet.destination());
+        header(fleet == null ? -1 : plans.fleets().indexOf(fleet), members.isEmpty() ? -1 : fleet == null ? 0 : fleet.number());
+        if (members.isEmpty()) return;
         panel.table(Tex.pane, route -> {
             route.margin(10f);
             route.button(Icon.home, Styles.clearNonei, () -> map.focus(map.chart.origin)).size(42f);
             route.add(text("from", map.chart.origin.name())).color(Pal.accent).growX().wrap().left().row();
+            if (fleet != null && fleet.via() != null) {
+                route.add(text("via", fleet.via().name())).colspan(2).color(Color.lightGray).growX().wrap().row();
+            }
             route.button(Icon.map, Styles.clearNonei, () -> map.focus(map.target)).size(42f).disabled(b -> map.target == null);
             route.label(() -> map.target == null ? text("pick") :
                 (map.path.isEmpty() ? "[scarlet]" : "[sky]") + describe(map.target) + "[]")
@@ -208,16 +285,98 @@ public final class FleetDialog extends BaseDialog {
         panel.button(text("save"), Icon.ok, this::save).name("fleet-save").height(54f).growX().padTop(6f)
             .update(b -> {
                 boolean split = fleet != null && selected.size() < members.size();
-                b.setText(text(split ? "split" : "save"));
-                b.setDisabled(selected.isEmpty() || map.path.isEmpty() || fleet != null && !split && map.target == fleet.destination());
+                b.setText(text(split ? "split" : fleet != null && map.target == fleet.destination() && map.target != null ? "start" : "save"));
+                b.setDisabled(selected.isEmpty() || map.path.isEmpty() ||
+                    fleet != null && !split && map.target == fleet.destination() && exit() == null);
             });
     }
 
+    private void inspect(Voyage v) {
+        map.fixed = true;
+        map.path = v.path;
+        map.target = v.destination;
+        map.stop = v.stop();
+        header(plans.fleets().size() + campaign.voyages().indexOf(v), v.number);
+        int count = v.crossed().size(), total = count + v.waiting().size();
+        boolean local = plans.origin == v.origin();
+        Sector to = v.returning() ? v.origin() : v.stop();
+        boolean enter = local && !v.returning() && !v.assembling() && v.remaining() == 0 &&
+            (v.stop().hasBase() || campaign.canEnter(v.stop()) && (v.stop().save == null || FleetSea.saved(v.stop())));
+        hint = v.assembling() ? "waiting" : v.remaining() > 0 || enter ? "transit" :
+            v.returning() || !local ? "landing" : "noentry";
+        panel.table(Tex.pane, route -> {
+            route.margin(12f);
+            route.add(text("from", v.origin().name())).left().growX().wrap().color(Color.lightGray).row();
+            route.add(text("to", v.destination.name())).left().growX().wrap().padTop(5f).row();
+            if (v.assembling()) {
+                route.add(text("gate", text("dir" + v.exit.side()), v.exit.x(), v.exit.y()))
+                    .left().color(Color.sky).padTop(5f).row();
+            } else {
+                route.add(text(v.returning() ? "returning" : "stop", to.name())).left().growX().wrap().color(Color.sky).padTop(5f).row();
+            }
+            String status = v.assembling() ? text("crossed", count, total) : v.remaining() > 0 ?
+                text("sailing", v.remaining()) : text(local && !v.returning() ? "arrived" : "landing");
+            route.add(status).name("fleet-status").color(Pal.accent).wrap().growX().padTop(12f).row();
+            if (v.assembling()) {
+                route.add(new Bar(() -> "", () -> Pal.accent, () -> (float)count / total)).growX().height(8f).padTop(6f);
+            }
+        }).growX().padBottom(8f).row();
+        panel.pane(Styles.smallPane, list -> {
+            list.top();
+            for (var u : v.crossed()) {
+                if (u.type() == null) list.add(u.name()).color(Pal.remove).row();
+                else member(list, u.type(), u.id(), u.hp(), u.type().health, v.assembling());
+            }
+            for (var ship : v.waiting()) member(list, ship.unit().type, ship.id(), ship.unit().health, ship.unit().maxHealth, false);
+        }).scrollX(false).grow().minHeight(0f).row();
+        if (campaign.canRecall(v)) {
+            panel.button(text(v.assembling() ? "cancel" : "recall"), Icon.undo, Styles.flatt, () -> {
+                campaign.recall(v);
+                browse(null);
+            }).name("fleet-recall").height(44f).growX().row();
+        }
+        if (v.assembling()) {
+            panel.button(text("early", count), Icon.right, () -> {
+                if (campaign.departEarly(v)) inspect(v);
+            }).name("fleet-early").disabled(count == 0).height(54f).growX().padTop(6f);
+        } else if (enter) {
+            panel.button(text("enter", v.stop().name()), Icon.map, () -> {
+                hide();
+                if (v.stop().hasBase()) control.playSector(v.stop());
+                else FleetSea.enter(v.stop());
+            }).name("fleet-enter").height(54f).growX().padTop(6f);
+        }
+    }
+
+    private void member(Table list, mindustry.type.UnitType type, int id, float hp, float max, boolean crossed) {
+        list.table(Styles.black6, b -> {
+            b.margin(6f);
+            b.image(type.uiIcon).size(42f).scaling(Scaling.fit).padRight(10f);
+            b.table(details -> {
+                details.add(type.localizedName + " [lightgray]#" + id + "[]").left().row();
+                details.add(new Bar(() -> Strings.autoFixed(hp, 1) + " / " + Strings.autoFixed(max, 1),
+                    () -> hp < max * .5f ? Pal.health : Pal.heal, () -> hp / max)).growX().height(20f).padTop(4f);
+            }).growX();
+            if (crossed) b.image(Icon.okSmall).color(Pal.accent).padLeft(8f);
+        }).height(66f).growX().padBottom(3f).row();
+    }
+
     private String summary() {
-        if (map.target == null) return text("choose");
+        if (map.target == null) return text(FleetSea.active() && !FleetSea.cleared(plans.origin) ? "choosebase" : "choose");
         if (map.target == map.chart.origin) return text("same");
         if (map.path.isEmpty()) return text("blocked");
-        return text("route", map.path.size() - 1, map.stop.name());
+        var exit = exit();
+        return text("route", map.path.size() - 1, map.stop.name()) + "\n" +
+            (exit == null ? "[scarlet]" + text("noexit") + "[]" : text("gate", text("dir" + exit.side()), exit.x(), exit.y()));
+    }
+
+    private SeaExit exit() {
+        Sector next = map.path.get(1);
+        if (next != bearing) {
+            bearing = next;
+            gate = SeaExit.find(plans.origin, next);
+        }
+        return gate;
     }
 
     private void addMember(Table list, Ship ship) {
@@ -237,7 +396,15 @@ public final class FleetDialog extends BaseDialog {
     }
 
     private void save() {
-        if (plans == null) return;
+        if (editing != null && selected.size() == editing.members().size() && map.target == editing.destination()) {
+            var v = campaign.dispatch(editing);
+            if (v == null) ui.showInfoFade("@" + key + "noexit");
+            else {
+                hide();
+                ui.planet.hide();
+            }
+            return;
+        }
         Fleet result = plans.plan(editing, List.copyOf(selected), map.target);
         if (result == null) {
             hide();

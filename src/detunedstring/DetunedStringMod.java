@@ -35,6 +35,7 @@ import detunedstring.world.blocks.entangle.EntangleNetwork;
 import detunedstring.world.blocks.entangle.EntangleVaultBlock;
 import detunedstring.world.blocks.entangle.OperatorSynthesizerBlock;
 import detunedstring.world.campaign.CampaignStorySystem;
+import detunedstring.world.campaign.FleetVoyages;
 import detunedstring.world.campaign.SkyRingMission;
 import detunedstring.world.command.BuildingCommandSystem;
 import detunedstring.world.doralia.DoraliaSystem;
@@ -91,6 +92,7 @@ public class DetunedStringMod extends Mod {
         SkyRingMission.registerEvents();
         InterplanetaryWarpFx.registerEvents();
         WaterSurface.registerEvents();
+        FleetVoyages.registerEvents();
         if (!Vars.headless) new WaterRenderer(SubmarineUnitType::belowSurface,
             (u, viewer) -> u.type instanceof StealthAircraftType air && air.concealed(u, viewer),
             SkyRingLayout::daylight);

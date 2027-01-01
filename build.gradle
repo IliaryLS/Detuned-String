@@ -270,6 +270,15 @@ tasks.register('testFleetPlans', JavaExec) {
     args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
 }
 
+tasks.register('testFleetVoyages', JavaExec) {
+    dependsOn tasks.named('jar'), tasks.named('compileTestJava')
+    group = 'verification'
+    description = 'Exercises ship exits, handoffs, sea encounters and persistent passage across campaign saves'
+    classpath = sourceSets.test.runtimeClasspath + files(tasks.named('jar').get().archiveFile)
+    mainClass = 'detunedstring.world.campaign.FleetVoyageTest'
+    args = [tasks.named('jar').get().archiveFile.get().asFile.absolutePath]
+}
+
 tasks.register('testHeatOverheat', JavaExec) {
     dependsOn tasks.named('jar'), tasks.named('compileTestJava')
     group = 'verification'
@@ -318,7 +327,7 @@ tasks.register('testEmbrittlement', JavaExec) {
 }
 
 tasks.register('checkMod') {
-    dependsOn 'testFleetPlans'
+    dependsOn 'testFleetPlans', 'testFleetVoyages'
     dependsOn 'testEmbrittlement'
     dependsOn 'testWater'
     group = 'verification'
@@ -383,9 +392,9 @@ if (project.hasProperty('mindustryClientJar')) {
     }
     def fullJar = tasks.named('jar')
     registerUi('testFleetUi', 'fleet-ui', 'detunedstring.FleetUiTest',
-        'Exercises mixed RTS selection, fleet management and map picks without launching a core', [fullJar])
+        'Exercises RTS selection, fleet dispatch, a live sea ambush, passage and return', [fullJar])
     registerUi('testFleetUiEn', 'fleet-ui-en', 'detunedstring.FleetUiTest',
-        'Checks fleet planning in English at a smaller window size', [fullJar]).configure {
+        'Checks dispatch and an entire sea encounter in English at a smaller window size', [fullJar]).configure {
         systemProperty 'user.language', 'en'
         systemProperty 'user.country', 'US'
     }

@@ -31,6 +31,7 @@ final class FleetMap extends Element implements PlanetRenderer.PlanetInterfaceRe
     private final Vec3 axis = new Vec3();
     final SeaChart chart;
     Sector target, hover, stop;
+    boolean fixed;
     List<Sector> path = List.of();
 
     FleetMap(SeaChart chart) {
@@ -60,7 +61,7 @@ final class FleetMap extends Element implements PlanetRenderer.PlanetInterfaceRe
             }
 
             @Override public void tap(InputEvent event, float x, float y, int count, KeyCode button) {
-                if (button != KeyCode.mouseLeft) return;
+                if (fixed || button != KeyCode.mouseLeft) return;
                 Vec2 p = Core.scene.getViewport().project(new Vec2(event.stageX, event.stageY));
                 Sector hit = view.planet.getSector(planets.cam.getPickRay(p.x, p.y), PlanetRenderer.outlineRad * view.planet.radius);
                 if (hit != null) select(hit);

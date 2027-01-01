@@ -46,12 +46,18 @@ public final class SeaChart {
 
     private Kind classify(Sector sector, Set<Sector> passages) {
         if (sector.tile.tiles.length == 0) return Kind.orbital;
+        // A generated water battlefield is authoritative even if a later revision of
+        // the globe moves the estimated coastline across the centre of the sector.
+        if (sector.preset == null) {
+            if (passages.contains(sector)) return Kind.passage;
+            if (FleetSea.saved(sector) || (sector == mindustry.Vars.state.getSector() && FleetSea.active())) return Kind.unknown;
+        }
         if (sector == origin || sector.hasBase()) return Kind.base;
         if (sector.isShielded() || sector.preset != null && sector.preset.locked()) return Kind.locked;
         // Chorda's globe clamps sea level and everything below it to zero. This is a
         // chart estimate at the sector centre, not a claim about every tile in a generated map.
         if (sector.preset == null && sector.planet.generator.getHeight(sector.tile.v) > 0f) return Kind.land;
-        return passages.contains(sector) ? Kind.passage : Kind.unknown;
+        return Kind.unknown;
     }
 
     public Kind kind(Sector sector) {
@@ -68,11 +74,13 @@ public final class SeaChart {
         for (Sector s = target; s != origin; s = previous[s.id]) path.add(s);
         path.add(origin);
         Collections.reverse(path);
+        // Unresolved encounters cannot be used as stepping stones into the next unknown sea.
+        if (kind(origin) == Kind.unknown && path.stream().skip(1).anyMatch(s -> kind(s) == Kind.unknown)) return List.of();
         return path;
     }
 
     public Sector firstStop(List<Sector> path) {
-        for (Sector s : path) if (kind(s) == Kind.unknown) return s;
+        for (Sector s : path) if (s != origin && kind(s) == Kind.unknown) return s;
         return path.isEmpty() ? null : path.get(path.size() - 1);
     }
 }
