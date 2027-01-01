@@ -38,12 +38,12 @@ public final class DetunedBlockOrder {
 
         // liquid
         new AnchorGroup("liquid-junction", "copper-junction"),
-        new AnchorGroup("liquid-router", "steam-router"),
+        new AnchorGroup("liquid-router", "steam-router", "liquid-unloader"),
         new AnchorGroup("liquid-tank", "highpress-tank"),
 
         // power
         new AnchorGroup("combustion-generator", "current-generator"),
-        new AnchorGroup("steam-generator", "turbofan-generator"),
+        new AnchorGroup("steam-generator", "steam-turbine-generator"),
         new AnchorGroup("differential-generator", "stirling-generator"),
         new AnchorGroup("thorium-reactor", "spc-thorium-reactor"),
         new AnchorGroup("impact-reactor", "paradox-reactor"),

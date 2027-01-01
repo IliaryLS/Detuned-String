@@ -18,7 +18,7 @@ import static mindustry.Vars.*;
 public final class FleetPlans {
     // The Wake line, including both branches after Momentum. Carrier craft are separate types.
     private static final Set<String> oceanHulls = Set.of(
-        name("wake"), name("flux"), name("momentum"), name("apex"), name("frontier"), name("marine-mcv")
+        name("wake"), name("flux"), name("momentum"), name("apex"), name("frontier"), name("breeze")
     );
 
     /** Capture both values. An ID alone may be reused, and pooled entities can receive a new ID. */

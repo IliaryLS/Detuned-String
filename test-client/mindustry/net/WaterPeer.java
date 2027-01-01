@@ -11,6 +11,7 @@ import mindustry.ClientLauncher;
 import mindustry.ai.UnitStance;
 import mindustry.async.PhysicsProcess;
 import mindustry.content.Blocks;
+import mindustry.content.Liquids;
 import mindustry.content.UnitTypes;
 import mindustry.game.EventType;
 import mindustry.game.Rules;
@@ -152,6 +153,10 @@ public class WaterPeer extends ClientLauncher {
         if (lighting) {
             boat = UnitTypes.risso.spawn(red, 368, 384);
         } else {
+            world.tile(78, 44).setBlock(content.block("detuned-string-core-marine"), red);
+            var marine = world.build(78, 44);
+            marine.health = marine.maxHealth * .75f;
+            marine.setProp(Liquids.water, 520d);
             boat = create("cyanonorm", red, 368, 384);
             other = create("cyanonorm", gold, 416, 384);
             skim = create("skim", gold, 384, 428);
@@ -269,7 +274,10 @@ public class WaterPeer extends ClientLauncher {
                 check(!boat.command().hasStance(dive) && boat.targetable(gold), "surface failed");
                 check(boat.collisionLayer() == PhysicsProcess.layerGround, "host shallow layer");
                 if (dir.parent().child("pass-" + port).exists()) {
-                    System.out.println("[PASS] Host validated actions, damage and auto-surface");
+                    check(world.build(78, 44) == null && control.input.selectedUnits.isEmpty()
+                        && Groups.unit.contains(u -> u.type == content.unit("detuned-string-breeze")
+                            && u.team == red && u.healthf() == .75f), "host selection or marine health");
+                    System.out.println("[PASS] Host validated actions, damage, auto-surface and remote core rally");
                     System.exit(0);
                 }
             }
@@ -319,8 +327,28 @@ public class WaterPeer extends ClientLauncher {
                 if (boat.command().hasStance(dive) || boat.tileX() != 50) return;
                 check(boat.targetable(gold) && boat.health == 120, "surface state");
                 check(boat.collisionLayer() == PhysicsProcess.layerGround, "client shallow layer");
-                dir.parent().child("pass-" + port).writeString("pass");
                 System.out.println("[PASS] Client received real snapshots, stealth, fog, HP and surfaced stance");
+                var marine = world.build(78, 44);
+                check(marine != null && marine.healthf() == .75f && marine.sense(Liquids.water) == 520d
+                    && marine.power.status > 0f, "marine core initial world transfer");
+                Core.settings.put("commandmodehold", true);
+                control.input.commandMode = true;
+                control.input.commandBuildings.clear();
+                control.input.commandBuildings.add(marine);
+                Events.fire(EventType.Trigger.unitCommandChange);
+                var point = Core.camera.project(66 * tilesize, 44 * tilesize);
+                control.input.commandTap(point.x, point.y, false);
+                control.input.commandMode = false; // release the command key before the response
+                next("guest rallied marine core");
+            }
+            case 5 -> {
+                if (world.build(78, 44) != null || control.input.selectedUnits.isEmpty()) return;
+                Unit ship = control.input.selectedUnits.first();
+                check(!control.input.commandMode && control.input.selectedUnits.size == 1 && control.input.commandBuildings.isEmpty()
+                    && ship.type == content.unit("detuned-string-breeze") && ship.isValid()
+                    && ship.team == red && ship.healthf() == .75f, "remote rally replacement");
+                dir.parent().child("pass-" + port).writeString("pass");
+                System.out.println("[PASS] Remote issuer selected the new marine MCV after the entity snapshot");
                 System.exit(0);
             }
         }
@@ -351,6 +379,11 @@ public class WaterPeer extends ClientLauncher {
             // Prevent a respawned core drone following the test camera into radar range.
             if (!player.dead() && player.unit().spawnedByCore) player.unit().set(host ? 64 : 688, 64);
             if (frame % 180 == 0 && boat != null && other != null) {
+                if (stage == 5) {
+                    System.out.printf("[WATER] rally core=%s mcv=%s command=%b selected=%d buildings=%d%n",
+                        world.build(78, 44), Groups.unit.find(u -> u.type.name.equals("detuned-string-breeze")),
+                        control.input.commandMode, control.input.selectedUnits.size, control.input.commandBuildings.size);
+                }
                 System.out.printf("[WATER] stage=%d local=%s id=%d team=%s ctrl=%s status=%b/%s/%s health=%s other=%b/%s%n",
                     stage, player.team(), boat.id, boat.team, boat.controller().getClass().getSimpleName(),
                     boat.isCommandable() && boat.command().hasStance(dive), boat.abilities[0].data, boat.healthMultiplier,

@@ -1,0 +1,13 @@
+{
+  "type": "DetunedLiquidUnloader",
+  "size": 1,
+  "category": "liquid",
+  "buildVisibility": "shown",
+  "alwaysUnlocked": true,
+  "shownPlanets": ["serpulo"],
+  "requirements": [
+    {"item": "metaglass", "amount": 10},
+    {"item": "titanium", "amount": 10},
+    {"item": "silicon", "amount": 5}
+  ]
+}

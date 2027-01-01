@@ -627,6 +627,8 @@ public class CommandUiTest extends ClientLauncher {
                     require(!core.isValid() && Team.sharded.cores().size == 1, "pack button did not pack the selected core");
                     mcv = findMcv();
                     require(mcv != null && mcv.command().targetPos == null, "button should pack in place");
+                    require(control.input.selectedUnits.isEmpty() && control.input.commandBuildings.contains(turret),
+                        "explicit pack replaced the mixed selection");
                 }
                 case 153 -> {
                     require(mcv.within(40 * tilesize, 40 * tilesize, 0.01f), "button moved the vehicle");
@@ -689,6 +691,7 @@ public class CommandUiTest extends ClientLauncher {
                     mcv = findMcv();
                     require(mcv != null && mcv.command().targetPos != null
                         && mcv.command().targetPos.within(32 * tilesize, 40 * tilesize, 0.5f), "packed MCV lost rally point");
+                    require(control.input.selectedUnits.isEmpty(), "rally reclaimed a cleared selection");
                 }
                 case 312 -> {
                     require(mcv.x < 37 * tilesize, "packed MCV did not start moving to the rally");
@@ -701,14 +704,25 @@ public class CommandUiTest extends ClientLauncher {
                     foundation = world.build(30, 28);
                     shard = world.build(40, 28);
                     select(foundation, shard);
-                    commandTap(36, 32);
+                    commandTap(36, 34);
                 }
-                case 389 -> require(foundation.isValid() && shard.isValid(), "group rally packed early");
+                case 374 -> commandTap(36, 32);
+                case 389 -> require(foundation.isValid() && shard.isValid() && control.input.selectedUnits.isEmpty(),
+                    "group rally packed or selected an MCV early");
                 case 390 -> {
                     require(!foundation.isValid() && !shard.isValid() && Team.sharded.cores().size == 1,
                         "selecting multiple tiers of cores must allow rallying both");
+                    var selected = control.input.selectedUnits;
+                    require(control.input.commandMode && control.input.commandBuildings.isEmpty() && selected.size == 2
+                        && !selected.contains(mcv, true) && selected.contains(u -> u.type == content.unit("detuned-string-aleph"))
+                        && selected.contains(u -> u.type == content.unit("detuned-string-bet")),
+                        "rally must select exactly the two replacement MCVs");
+                    require(selected.allMatch(u -> u.command().targetPos != null
+                        && u.command().targetPos.within(36 * tilesize, 32 * tilesize, .5f)), "rally lost retargeted waypoint");
+                    System.out.println("[PASS] Group rally transfers only its replacement MCVs and respects deselection");
                     System.out.println("[PASS] Core-only rally, mixed ground commands and turret cancellation");
                     System.out.println("[PASS] Drove to center in " + drivingFrames + " frames, rendered progress bar and deployed");
+                    selected.clear();
                     select();
                     control.input.commandMode = false;
                     control.input.controlledType = null;

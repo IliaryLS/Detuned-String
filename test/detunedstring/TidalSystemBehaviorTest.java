@@ -261,7 +261,18 @@ public class TidalSystemBehaviorTest {
         float r1 = (float) ringDeg.invoke(null, 0.05);
         assertTrue(r0 != r1, "T5: Sky Ring epoch angle must advance smoothly");
 
-        System.out.println("[PASS] Test 5: signed orbital periods and binary opposition");
+        Method current = eph.getMethod("currentMultiplier", mindustry.type.Sector.class, double.class);
+        double sum = 0d;
+        float min = Float.MAX_VALUE, max = 0f;
+        for (int i = 0; i < 24000; i++) {
+            float multiplier = (float)current.invoke(null, null, i / 24d);
+            min = Math.min(min, multiplier);
+            max = Math.max(max, multiplier);
+            sum += multiplier;
+        }
+        assertNear((float)(60d * sum / 24000d), 60f, .01f, "T5: average current power");
+        assertTrue(min >= .5f && min < .55f && max > 1.45f && max <= 1.5f, "T5: current range");
+        System.out.println("[PASS] Test 5: signed orbital periods, binary opposition and ocean current generation");
     }
 
     private static void test6InterplanetaryWarpCurves() throws Exception {

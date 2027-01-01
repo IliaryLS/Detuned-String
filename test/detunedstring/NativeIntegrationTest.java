@@ -13,6 +13,7 @@ import mindustry.ai.UnitCommand;
 import mindustry.ai.types.MissileAI;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
+import mindustry.content.Liquids;
 import mindustry.content.UnitTypes;
 import mindustry.entities.units.WeaponMount;
 import mindustry.world.blocks.payloads.BuildPayload;
@@ -673,15 +674,17 @@ public class NativeIntegrationTest {
         var marine = (CoreBlock)Vars.content.block(mod + "core-marine");
         var home = (CoreBuild)put(marine, 10, 10, own);
         home.health *= .75f;
-        float hp = home.health;
+        home.power.status = .4f;
+        home.handleLiquid(put(Blocks.conduit, 9, 10, own), Liquids.water, 375f);
+        float fraction = home.healthf();
         int stock = Math.min(5, home.storageCapacity);
         home.items.set(Items.lead, stock);
         Unit packed = (Unit)mcv.getMethod("packCore", CoreBuild.class, float.class).invoke(null, home, 90f);
-        check(packed.type == Vars.content.unit(mod + "marine-mcv") && own.cores().isEmpty(), "marine pack");
+        check(packed.type == Vars.content.unit(mod + "breeze") && own.cores().isEmpty(), "marine pack");
         reload();
         Vars.state.set(mindustry.core.GameState.State.playing);
         Unit vessel = Groups.unit.find(u -> u.type == packed.type);
-        check(vessel != null && vessel.isValid() && vessel.health == hp && own.cores().isEmpty()
+        check(vessel != null && vessel.isValid() && vessel.healthf() == fraction && own.cores().isEmpty()
             && !vessel.canPass(25, 10) && vessel.canPass(20, 10), "SaveIO lost mobile core at sea");
         Player p = waitingPlayer(vessel.x, vessel.y);
         advancePlayer(p, 179);
@@ -698,8 +701,14 @@ public class NativeIntegrationTest {
             "Cyano did not surface clear of the vessel");
         mcv.getMethod("deployMcv", Unit.class, int.class, int.class).invoke(null, vessel, 20, 10);
         check(own.cores().size == 1 && own.core().block == marine && !vessel.isAdded()
-            && own.core().health == hp && own.core().items.get(Items.lead) == stock, "water core lost after SaveIO");
-        System.out.println("[PASS] Marine-only SaveIO, survival, Cyano respawn and redeployment");
+            && own.core().healthf() == fraction && own.core().items.get(Items.lead) == stock, "water core lost after SaveIO");
+        check(own.core().power.status == .4f && own.core().sense(Liquids.water) == 375d,
+            "marine vessel lost its sealed power or water in transit");
+        own.core().health = 90f;
+        reload();
+        check(own.core().health == 90f && own.core().power.status == .4f && own.core().sense(Liquids.water) == 375d,
+            "redeployed marine core did not survive a second save");
+        System.out.println("[PASS] Marine-only SaveIO, survival, Cyano respawn, power, water and redeployment");
     }
 
     private static Unit standAt(Building gate, float dx, Team team, boolean enter) {

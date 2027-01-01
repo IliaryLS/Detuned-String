@@ -24,6 +24,7 @@ import mindustry.game.EventType;
 import mindustry.game.Team;
 import mindustry.game.Teams;
 import mindustry.gen.Building;
+import mindustry.gen.ClientBinaryPacketReliableCallPacket;
 import mindustry.gen.Groups;
 import mindustry.gen.Player;
 import mindustry.gen.Unit;
@@ -31,6 +32,7 @@ import mindustry.graphics.CacheLayer;
 import mindustry.logic.GlobalVars;
 import mindustry.mod.Mods;
 import mindustry.net.Net;
+import mindustry.net.NetConnection;
 import mindustry.type.UnitType;
 import mindustry.world.Block;
 import mindustry.world.Tile;
@@ -41,6 +43,7 @@ import mindustry.world.blocks.storage.CoreBlock;
 import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 
@@ -146,7 +149,8 @@ public class BuildingCommandBehaviorTest {
         test9PackAuthorityAndGroup();
 
         test10ControlOwnership();
-        System.out.println("ALL 10 BUILDING COMMAND BEHAVIORAL TESTS PASSED!");
+        test11PackRecipient();
+        System.out.println("ALL 11 BUILDING COMMAND BEHAVIORAL TESTS PASSED!");
     }
 
     private static void resetWorld() throws Exception {
@@ -512,6 +516,62 @@ public class BuildingCommandBehaviorTest {
                 "T9: missing group rally after pack");
         }
         System.out.println("[PASS] Test 9: Client cannot pack, pause freezes progress, batch packs all cores and shares rally");
+    }
+
+    private static void test11PackRecipient() throws Exception {
+        resetWorld();
+        class Peer extends NetConnection {
+            int replies;
+            ByteBuffer result;
+
+            Peer() {
+                super("127.0.0.1");
+                player = Player.create();
+                player.team(Team.sharded);
+                player.con = this;
+            }
+
+            @Override public void send(Object message, boolean reliable) {
+                if (message instanceof ClientBinaryPacketReliableCallPacket packet
+                    && "detuned-string-packed-core".equals(packet.type)) {
+                    assertTrue(reliable, "T11: unreliable handoff");
+                    replies++;
+                    result = ByteBuffer.wrap(packet.contents);
+                }
+            }
+            @Override public void close() {}
+        }
+        var first = new Peer();
+        var last = new Peer();
+        Building rally = place(Blocks.coreShard, 10, 10, Team.sharded);
+        Building button = place(Blocks.coreFoundation, 20, 10, Team.sharded);
+        int position = rally.pos();
+        Net original = Vars.net;
+        try {
+            Vars.net = new Net(null) {
+                @Override public boolean active() { return true; }
+                @Override public boolean server() { return true; }
+                @Override public void send(Object message, boolean reliable) {
+                    assertTrue(!(message instanceof ClientBinaryPacketReliableCallPacket packet)
+                        || !"detuned-string-packed-core".equals(packet.type), "T11: broadcast selection to other players");
+                }
+            };
+            Events.fire(new EventType.BuildingCommandEvent(first.player, rally, new Vec2(160f, 180f)));
+            Events.fire(new EventType.BuildingCommandEvent(first.player, button, new Vec2(button.x, button.y)));
+            ticks(15);
+            Events.fire(new EventType.BuildingCommandEvent(last.player, rally, new Vec2(192f, 180f)));
+            ticks(14);
+            assertTrue(first.replies == 0 && last.replies == 0, "T11: premature handoff");
+            ticks(1);
+            assertTrue(first.replies == 0 && last.replies == 1 && last.result.getInt() == position,
+                "T11: notify only the last rally issuer, never the in-place button");
+            Unit unit = Groups.unit.getByID(last.result.getInt());
+            assertTrue(unit != null && unit.type == aleph && unit.command().targetPos.within(192f, 180f, .01f),
+                "T11: handoff did not identify the newly packed vehicle");
+        } finally {
+            Vars.net = original;
+        }
+        System.out.println("[PASS] Test 11: Only the last remote rally issuer receives the replacement vehicle ID");
     }
 
     private static void assertTrue(boolean cond, String msg) {

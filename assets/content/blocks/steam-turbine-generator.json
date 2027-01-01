@@ -13,7 +13,7 @@
     {"item": "lead", "amount": 40},
     {"item": "silicon", "amount": 30}
   ],
-  "fullOverride": "detuned-string-turbofan-generator-full",
+  "fullOverride": "detuned-string-steam-turbine-generator-full",
   "drawer": {
     "type": "DrawMulti",
     "iconOverride": ["-full"],

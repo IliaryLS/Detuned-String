@@ -77,7 +77,7 @@ public final class McvVictory {
     }
 
     public static boolean hasMarine(Team team) {
-        var marine = Vars.content.unit(detunedstring.DetunedStringMod.name("marine-mcv"));
+        var marine = Vars.content.unit(detunedstring.DetunedStringMod.name("breeze"));
         if (Groups.unit.contains(u -> u.team == team && u.type == marine && u.isValid() && u.health > 0)) return true;
         collect();
         return inTransit.contains(b -> b.team == team && b.getPayload() instanceof UnitPayload p && p.unit.type == marine);

@@ -109,6 +109,16 @@ public final class TidalEphemeris {
         return orbitAngleDeg(epochDays, 210f, FROST_MOON_PERIOD_DAYS);
     }
 
+    /** Both flood and ebb drive the turbines. Each moon has two tides per local lunar day. */
+    public static float currentMultiplier(Sector sector, double days) {
+        double meridian = sector != null && sector.planet == DetunedPlanets.chorda && sector.tile != null
+            ? longitude(sector) : homeLongitude();
+        double rotation = chordaRotationDeg(days) - 360d * meridian;
+        double tide = Math.toRadians(rotation + tideMoonAngleDeg(days));
+        double frost = Math.toRadians(rotation + frostMoonAngleDeg(days));
+        return (float)(1d - .4d * Math.cos(4d * tide) - .1d * Math.cos(4d * frost));
+    }
+
     public static float skyRingAngleDeg(double epochDays) {
         return orbitAngleDeg(epochDays, 0f, SKY_RING_PERIOD_DAYS);
     }

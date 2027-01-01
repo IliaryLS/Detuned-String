@@ -102,7 +102,7 @@ public final class FleetPlanTest {
         var own = Team.sharded;
         var plans = new FleetPlans(origin, own);
         check(content.units().count(FleetPlans::oceanGoing) == 6
-            && FleetPlans.oceanGoing(content.unit("detuned-string-marine-mcv")), "five Wake hulls and marine MCV");
+            && FleetPlans.oceanGoing(content.unit("detuned-string-breeze")), "five Wake hulls and marine MCV");
         var selection = new ArrayList<Unit>();
         for (String hull : List.of("wake", "flux", "momentum", "apex", "frontier")) {
             selection.add(content.unit("detuned-string-" + hull).spawn(own, 160f, 160f));

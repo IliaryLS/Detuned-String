@@ -31,8 +31,10 @@ import mindustry.net.Net;
 
 import java.io.DataOutputStream;
 import java.io.File;
+import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.Properties;
 
 /**
  * Headless Mindustry v160.8 mod loader verification harness.
@@ -225,7 +227,7 @@ public class HeadlessModVerify {
         assertAdjacent(palette, "plastanium-conveyor", DetunedStringMod.name("entangle-conveyor"));
         assertAdjacent(palette, "tsunami", DetunedStringMod.name("cutstream"));
         assertAdjacent(palette, "ripple", DetunedStringMod.name("wasteland"));
-        assertAdjacent(palette, "steam-generator", DetunedStringMod.name("turbofan-generator"));
+        assertAdjacent(palette, "steam-generator", DetunedStringMod.name("steam-turbine-generator"));
         assertAdjacent(palette, "thorium-reactor", DetunedStringMod.name("spc-thorium-reactor"));
         assertAdjacent(palette, "hyper-processor",
             DetunedStringMod.name("quantum-processor"),
@@ -288,8 +290,23 @@ public class HeadlessModVerify {
                 + appliedCount + " errors=" + errorCount);
         }
 
-        // Verify sprite coverage inside the JAR and ensure generated/ is excluded
         ZipFi zip = new ZipFi(new Fi(jarFile));
+        var english = new Properties();
+        english.load(new StringReader(zip.child("bundles").child("bundle.properties").readString()));
+        for (var unit : Vars.content.units()) {
+            if (unit.minfo.mod != loaded || unit.hidden) continue;
+            String label = english.getProperty("unit." + unit.name + ".name");
+            if (label != null && !arc.util.Strings.stripColors(label).matches("[A-Za-z]+")) {
+                throw new AssertionError("Expected one English word for " + unit.name + ", got " + label);
+            }
+        }
+        if (!"Breeze".equals(english.getProperty("unit.detuned-string-breeze.name"))
+            || !"Steam Turbine Generator".equals(english.getProperty("block.detuned-string-steam-turbine-generator.name"))) {
+            throw new AssertionError("Missing English names for Breeze or the steam turbine generator");
+        }
+        System.out.println("[PASS] Single-word English names for visible units and steam turbine localization");
+
+        // Verify sprite coverage inside the JAR and ensure generated/ is excluded
         int spriteCount = 0;
         int generatedCount = 0;
         Seq<Fi> stack = new Seq<>();

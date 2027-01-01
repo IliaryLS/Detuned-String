@@ -236,11 +236,11 @@ final class StoryLandingTest {
 
     private static void cityMission() throws Exception {
         reload(ebb);
-        var marine = content.unit("detuned-string-marine-mcv").spawn(own, 480f, 480f);
+        var marine = content.unit("detuned-string-breeze").spawn(own, 480f, 480f);
         cargo(marine).put(Items.lead, 631);
         dispatch(ebb, city, List.of(marine));
         var data = first(city);
-        check(ships() == 1 && cargo(hull("marine-mcv")).get(Items.lead, 0) == 631, "marine cargo");
+        check(ships() == 1 && cargo(hull("breeze")).get(Items.lead, 0) == 631, "marine cargo");
         for (int i = 0; i < 150; i++) {
             tickProcessor(9, 5);
         }
@@ -254,7 +254,7 @@ final class StoryLandingTest {
         check(!city.info.wasCaptured, "last wave alive");
         save(city);
         data = reload(city);
-        check(data.encounter.surviving() && ships() == 1 && cargo(hull("marine-mcv")).get(Items.lead, 0) == 631,
+        check(data.encounter.surviving() && ships() == 1 && cargo(hull("breeze")).get(Items.lead, 0) == 631,
             "marine lost during reload");
         for (var unit : Groups.unit.copy()) if (unit.team == Team.crux) unit.remove();
         data.update();
@@ -265,7 +265,7 @@ final class StoryLandingTest {
         data = reload(city);
         check(city.isCaptured() && !city.hasBase() && !state.rules.waves && !state.rules.disableWorldProcessors,
             "occupation lost on reload");
-        hull("marine-mcv").remove();
+        hull("breeze").remove();
         UnitTypes.flare.spawn(own, 88f, 88f);
         data.update();
         check(state.gameOver, "temporary aircraft prevented defeat");
@@ -285,12 +285,12 @@ final class StoryLandingTest {
         dispatch(west, city, List.of(fresh));
         check(reload(west).canEnter(city), "lost city unavailable");
         var retry = first(city);
-        check(ships() == 1 && hull("marine-mcv") == null && retry.receipts.size() == 2
+        check(ships() == 1 && hull("breeze") == null && retry.receipts.size() == 2
             && !state.rules.tags.containsKey(StoryMission.cleared), "resurrected MCV after defeat");
         save(city);
-        check(reload(ebb).orders.isEmpty() && hull("marine-mcv") == null, "stale offer after new landing");
+        check(reload(ebb).orders.isEmpty() && hull("breeze") == null, "stale offer after new landing");
         save(ebb);
-        var replacement = content.unit("detuned-string-marine-mcv").spawn(own, 400f, 550f);
+        var replacement = content.unit("detuned-string-breeze").spawn(own, 400f, 550f);
         dispatch(ebb, city, List.of(replacement));
         var held = reload(city);
         state.wave = 91;
@@ -303,11 +303,11 @@ final class StoryLandingTest {
         held.receive();
         held.update();
         StoryMission.update();
-        check(ships() == 2 && hull("marine-mcv") != null && held.receipts.size() == 3
+        check(ships() == 2 && hull("breeze") != null && held.receipts.size() == 3
             && city.isCaptured() && state.rules.tags.containsKey(StoryMission.occupied), "late MCV did not occupy");
         save(city);
         reload(city).update();
-        check(ships() == 2 && hull("wake") != null && hull("marine-mcv") != null,
+        check(ships() == 2 && hull("wake") != null && hull("breeze") != null,
             "reinforcement save has " + ships() + " ships, cap " + state.rules.unitCap);
         check(reload(west).orders.isEmpty(), "sea arrival still in transit");
         check(reload(ebb).orders.isEmpty(), "MCV still in transit");

@@ -412,7 +412,7 @@ if (project.hasProperty('mindustryClientJar')) {
     registerUi('testAcceleratorUi', 'accelerator-ui', 'detunedstring.AcceleratorUiTest',
         'Checks interplanetary launch selection and landing in the desktop client', [fullJar])
     registerUi('testMarineContentUi', 'marine-content-ui', 'detunedstring.MarineContentUiTest',
-        'Checks material icons, ore variants, turbofan layers and the marine MCV', [fullJar])
+        'Checks material icons, ore variants, steam turbine layers and Breeze', [fullJar])
     registerUi('testParadoxLensUi', 'paradox-lens-ui', 'detunedstring.ParadoxLensUiTest',
         'Checks the Paradox Reactor lens against an undistorted industrial scene', [fullJar])
     registerUi('testMcvAlerts', 'mcv-alerts', 'detunedstring.CommandUiTest',

@@ -1,7 +1,7 @@
 {
   "alwaysUnlocked": true,
-  "type": "AttributeCrafter",
-  "ambientSound": "detuned-string-as-mantle-drill",
+  "type": "DetunedMantleDrill",
+  "ambientSound": "as-mantle-drill",
   "ambientSoundVolume": 0.055,
   "category": "production",
   "databaseTag": "production",
@@ -11,7 +11,7 @@
   ],
   "size": 3,
   "health": 640,
-  "buildCostMultiplier": 4.5,
+  "drillingTimeMultiplier": 3.5,
   "hasPower": true,
   "hasLiquids": true,
   "liquidCapacity": 80,

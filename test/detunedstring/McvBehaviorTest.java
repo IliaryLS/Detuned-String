@@ -19,6 +19,7 @@ import mindustry.ai.ControlPathfinder;
 import mindustry.ai.UnitCommand;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
+import mindustry.content.Liquids;
 import mindustry.content.Planets;
 import mindustry.content.UnitTypes;
 import mindustry.core.ContentLoader;
@@ -35,6 +36,7 @@ import mindustry.gen.Groups;
 import mindustry.gen.Unit;
 import mindustry.graphics.CacheLayer;
 import mindustry.logic.GlobalVars;
+import mindustry.logic.LAccess;
 import mindustry.mod.Mods;
 import mindustry.net.Net;
 import mindustry.type.Item;
@@ -169,11 +171,15 @@ public class McvBehaviorTest {
         test11CrushSizeAndDatabaseStats();
         test12CenteredDeployment(mcvClass.getMethod("deployProgress", Unit.class, int.class, int.class));
         test13MarineCore();
+        test14CoreHealth();
+        test15MarineStores();
+        MarineCorePowerTest.run();
+        LiquidUnloaderTest.run();
 
-        System.out.println("ALL 13 MCV BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL MCV BEHAVIORAL TESTS PASSED!");
     }
 
-    private static void resetWorld() throws Exception {
+    static void resetWorld() throws Exception {
         clearAllMethod.invoke(null);
         Groups.clear();
         Vars.state.teams = new Teams();
@@ -662,7 +668,7 @@ public class McvBehaviorTest {
         resetWorld();
         Team team = Team.sharded;
         var core = (CoreBlock)Vars.content.block("detuned-string-core-marine");
-        UnitType type = Vars.content.unit("detuned-string-marine-mcv");
+        UnitType type = Vars.content.unit("detuned-string-breeze");
         assertTrue(type.naval && !type.canDrown && type.commands.contains(deployCmd)
             && type.pathCost == ControlPathfinder.costNaval, "T13: expected naval movement and deployment");
         var base = (CoreBlock.CoreBuild)place(core, 10, 10, team);
@@ -672,6 +678,7 @@ public class McvBehaviorTest {
         }
         Unit ship = pack(base, 90f);
         assertTrue(ship != null && ship.type == type && mcvUnitClass.isInstance(ship), "T13: wrong marine vehicle");
+        assertTrue(ship.health == ship.maxHealth, "T13: full marine core packed to " + ship.health + "/" + ship.maxHealth);
         assertEq((int)mcvUnitClass.getMethod("coreUnitCapBonus").invoke(ship), core.unitCapModifier,
             "T13: unit cap changed when packing");
         assertTrue(ship.canPass(11, 10) && ship.canPass(12, 10) && !ship.canPass(20, 10),
@@ -693,11 +700,100 @@ public class McvBehaviorTest {
         }
         assertTrue(!ship.isAdded() && team.core() != null && team.core().block == core
             && team.core().tileX() == 14 && team.core().tileY() == 10, "T13: failed to deploy at 2x2 centre");
+        assertTrue(team.core().health == team.core().maxHealth, "T13: full marine vehicle lost health on deployment");
         assertTrue(core.solid && !type.create(team).canPass(14, 10) && !canDeploy(team, core, 14, 10, null),
             "T13: a ship can pass through or replace a deployed marine core");
         assertTrue(!core.customShadow && core.displayShadow(team.core().tile) && type.shadowElevation > 0f,
             "T13: marine core or MCV excluded from normal shadows");
         System.out.println("[PASS] Test 13: Marine core mapping, water movement, coastline, deep-water deployment");
+    }
+
+    private static void test14CoreHealth() throws Exception {
+        Team team = Team.sharded;
+        Block marine = Vars.content.block("detuned-string-core-marine");
+        for (Block block : new Block[]{marine, Blocks.coreShard, Blocks.coreFoundation, Blocks.coreNucleus}) {
+            resetWorld();
+            if (block == marine) {
+                for (int x = 9; x <= 12; x++) for (int y = 9; y <= 12; y++) {
+                    Vars.world.tile(x, y).setFloor(Blocks.deepwater.asFloor());
+                }
+            }
+            var core = (CoreBlock.CoreBuild)place(block, 10, 10, team);
+            core.health = 0f;
+            assertTrue(pack(core, 90f) == null && core.isValid(), "T14: packed a destroyed core: " + block);
+            core.health = core.maxHealth * .75f;
+            Unit vehicle = pack(core, 90f);
+            assertTrue(vehicle != null && vehicle.healthf() == .75f, "T14: lost health fraction on pack: " + block);
+            vehicle.health = 0f;
+            assertTrue(deploy(vehicle, 10, 10) == null && vehicle.isAdded(), "T14: deployed a destroyed MCV: " + block);
+            vehicle.health = vehicle.maxHealth * .25f;
+            core = deploy(vehicle, 10, 10);
+            assertTrue(core != null && core.healthf() == .25f, "T14: ignored damage while moving: " + block);
+            assertTrue(Vars.indexer.getDamaged(team).contains(core, true),
+                "T14: damaged core missing from repair targets: " + block);
+            vehicle = pack(core, 90f);
+            vehicle.health = 1f;
+            for (int cycle = 0; cycle < 5; cycle++) {
+                core = deploy(vehicle, 10, 10);
+                assertTrue(core != null && core.health > 0f && Math.abs(core.healthf() - 1f / vehicle.maxHealth) < .000001f,
+                    "T14: critical HP rounded or lost on deploy: " + block);
+                vehicle = pack(core, 90f);
+                assertTrue(vehicle != null && Math.abs(vehicle.health - 1f) < .0001f,
+                    "T14: repeated conversion changed critical HP: " + block);
+            }
+        }
+        System.out.println("[PASS] Test 14: Core/MCV health fractions, mobile damage, repair indexing and critical HP");
+    }
+
+    private static void test15MarineStores() throws Exception {
+        resetWorld();
+        Team team = Team.sharded;
+        for (int x = 8; x <= 22; x++) for (int y = 8; y <= 12; y++) {
+            Vars.world.tile(x, y).setFloor(Blocks.deepwater.asFloor());
+        }
+        var marine = Vars.content.block("detuned-string-core-marine");
+        var land = place(Blocks.coreShard, 5, 20, team);
+        var first = (CoreBlock.CoreBuild)place(marine, 10, 10, team);
+        var second = (CoreBlock.CoreBuild)place(marine, 20, 10, team);
+        // Emulate the old plain CoreBuild layout, including the missing power/liquid modules.
+        land.health = 120f;
+        var bytes = new ByteArrayOutputStream();
+        land.writeAll(new Writes(new DataOutputStream(bytes)));
+        first.readAll(new Reads(new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()))), land.version());
+        assertTrue(first.health == 1350f && first.version() == 2, "T15: 120/160 HP legacy save migration");
+        first.power.status = .4f;
+        second.power.status = .9f;
+        Building pipe = place(Blocks.conduit, 9, 10, team);
+        pipe.liquids.add(Liquids.water, 5f);
+        assertTrue(pipe.moveLiquid(first, Liquids.water) == 5f && second.sense(Liquids.water) == 5d,
+            "T15: direct pipe did not fill the shared pool");
+        first.handleLiquid(pipe, Liquids.water, 1395f);
+        first.handleLiquid(pipe, Liquids.oil, 100f);
+        first.handleLiquid(pipe, Liquids.cryofluid, 2100f);
+        first.setProp(Liquids.oil, 5000d);
+        assertTrue(second.sense(Liquids.oil) == 2000d && second.sense(LAccess.totalLiquids) == 5400d,
+            "T15: world processor bypassed shared pool limit");
+        second.setProp(Liquids.oil, 100d);
+        assertTrue(first.sense(LAccess.totalLiquids) == 3500d && second.liquids.get(Liquids.oil) == 50f,
+            "T15: world processor only updated one tank");
+        assertTrue(second.sense(LAccess.liquidCapacity) == 2000d && second.sense(Liquids.cryofluid) == 2000d
+            && !first.acceptLiquid(pipe, Liquids.cryofluid) && first.acceptLiquid(pipe, Liquids.oil)
+            && land.liquids == null, "T15: per-liquid capacity or land core isolation");
+        Unit a = pack(first, 90f);
+        assertTrue(second.sense(Liquids.water) == 1000d && second.sense(Liquids.oil) == 100d
+            && second.sense(Liquids.cryofluid) == 1000d && second.power.status == .9f,
+            "T15: early pack should only seal excess by liquid kind");
+        Unit b = pack(second, 90f);
+        first = deploy(a, 10, 10);
+        assertTrue(first.power.status == .4f && first.sense(Liquids.water) == 400d
+            && first.sense(Liquids.oil) == 0d && first.sense(Liquids.cryofluid) == 1000d,
+            "T15: wrong overflow charge or cargo");
+        second = deploy(b, 20, 10);
+        assertTrue(second.power.status == .9f && first.power.status == .4f
+            && second.sense(Liquids.water) == 1400d && first.sense(Liquids.oil) == 100d
+            && second.sense(Liquids.cryofluid) == 2000d && first.liquids.get(Liquids.water) == 700f,
+            "T15: last marine core cargo was lost or duplicated");
+        System.out.println("[PASS] Test 15: Legacy HP, shared marine tanks, per-liquid overflow and sealed energy");
     }
 
     private static void assertTrue(boolean cond, String msg) {

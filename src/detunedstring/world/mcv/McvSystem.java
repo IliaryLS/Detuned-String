@@ -17,6 +17,8 @@ import detunedstring.entities.units.DetunedMcvUnit;
 import detunedstring.graphics.McvFx;
 import detunedstring.type.DetunedMcvUnitType;
 import detunedstring.world.blocks.entangle.EntangleNetwork;
+import detunedstring.world.blocks.storage.MarineCoreBlock.MarineCoreBuild;
+import detunedstring.world.command.BuildingCommandSystem;
 import detunedstring.world.water.WaterSurface;
 import mindustry.Vars;
 import mindustry.ai.UnitCommand;
@@ -157,7 +159,7 @@ public final class McvSystem {
         registerPair(Blocks.coreFoundation, Vars.content.unit(DetunedStringMod.name("bet")));
         registerPair(Blocks.coreNucleus, Vars.content.unit(DetunedStringMod.name("gimel")));
         Block waterCore = Vars.content.block(DetunedStringMod.name("core-marine"));
-        UnitType vessel = Vars.content.unit(DetunedStringMod.name("marine-mcv"));
+        UnitType vessel = Vars.content.unit(DetunedStringMod.name("breeze"));
         if (waterCore instanceof CoreBlock && vessel instanceof DetunedMcvUnitType marine) {
             marine.coreUnitCapBonus = waterCore.unitCapModifier;
             registerPair(waterCore, vessel);
@@ -425,6 +427,7 @@ public final class McvSystem {
     public static boolean canPackCore(CoreBlock.CoreBuild core) {
         return core != null
             && core.isValid()
+            && core.health > 0f
             && core.team != null
             && (!core.block.requiresWater || core.tile.getLinkedTiles(tmpWaterTiles).allMatch(WaterSurface::water))
             && isMcvUnlockedForCore(core.block);
@@ -432,16 +435,21 @@ public final class McvSystem {
 
     /** Both RTS gestures arrive through the same native building command, including on remote clients. */
     public static boolean commandPack(CoreBlock.CoreBuild core, Vec2 target) {
+        return commandPack(core, target, null);
+    }
+
+    public static boolean commandPack(CoreBlock.CoreBuild core, Vec2 target, Player issuer) {
         if (target == null || !canPackCore(core)) return false;
         for (PackOrder order : packOrders) {
             if (order.team != core.team || !order.valid()) continue;
             if (order.core == core) {
                 // Retarget without restarting the animation or spawning a second vehicle.
                 order.target.set(target);
+                order.issuer = issuer;
                 return true;
             }
         }
-        packOrders.add(new PackOrder(core, target));
+        packOrders.add(new PackOrder(core, target, issuer));
         return true;
     }
 
@@ -467,6 +475,7 @@ public final class McvSystem {
             if (mcv != null && !inPlace && mcv.isCommandable()) {
                 mcv.command().command(UnitCommand.moveCommand);
                 mcv.command().commandPosition(order.target);
+                BuildingCommandSystem.packed(core, mcv, order.issuer);
             }
         }
     }
@@ -479,9 +488,10 @@ public final class McvSystem {
         Tile coreTile = core.tile;
         float coreX = core.x;
         float coreY = core.y;
-        float coreHp = core.health;
         // Construct the replacement before touching shared storage or removing the tile.
         Unit u = uType.create(team);
+        // The building and its mobile form can have very different maximum health.
+        u.health = Mathf.clamp(core.healthf()) * u.maxHealth;
 
         // Snapshot all non-zero items before removing core
         ObjectIntMap<Item> snapshot = new ObjectIntMap<>();
@@ -508,10 +518,9 @@ public final class McvSystem {
             return null;
         }
 
-        // Spawn matching MCV unit preserving health
         u.set(coreX, coreY);
         u.rotation = facingRotation;
-        u.health = Math.min(coreHp, u.maxHealth);
+        if (core instanceof MarineCoreBuild marine && u instanceof DetunedMcvUnit ship) marine.seal(ship);
 
         // Credit the surviving pool up to its new capacity. A separately populated
         // pool belongs to someone else, so keep the withdrawal aboard the vehicle.
@@ -537,13 +546,13 @@ public final class McvSystem {
     }
 
     public static CoreBlock.CoreBuild deployMcv(Unit mcv, int anchorX, int anchorY) {
-        if (mcv == null || mcv.dead || !mcv.isAdded() || mcv.team == null) return null;
+        if (mcv == null || mcv.dead || mcv.health <= 0f || !mcv.isAdded() || mcv.team == null) return null;
         Block coreBlock = coreForUnit(mcv.type);
         if (coreBlock == null) return null;
         if (!canDeployAt(mcv.team, coreBlock, anchorX, anchorY, mcv)) return null;
 
         Team team = mcv.team;
-        float hp = mcv.health;
+        float healthFraction = Mathf.clamp(mcv.healthf());
         Tile anchorTile = Vars.world.tile(anchorX, anchorY);
         if (anchorTile == null) return null;
 
@@ -559,7 +568,8 @@ public final class McvSystem {
             return null;
         }
 
-        core.health = Math.min(hp, core.maxHealth);
+        core.health = healthFraction * core.maxHealth;
+        if (healthFraction < 1f) core.healthChanged(); // Repair targets and server health snapshots.
 
         // Transfer per-unit carried cargo back into the deployed core (overflow falls back to team reserve)
         if (mcv instanceof DetunedMcvUnit dm) {
@@ -581,6 +591,7 @@ public final class McvSystem {
                 }
             }
             dm.carriedItems.clear();
+            if (core instanceof MarineCoreBuild marine) marine.unpack(dm);
         }
 
         // Cleanly despawn MCV without death explosion
@@ -811,10 +822,12 @@ public final class McvSystem {
         final CoreBlock.CoreBuild core;
         final Team team;
         final Vec2 target;
+        Player issuer;
         float elapsed;
 
-        PackOrder(CoreBlock.CoreBuild core, Vec2 target) {
+        PackOrder(CoreBlock.CoreBuild core, Vec2 target, Player issuer) {
             this.core = core;
+            this.issuer = issuer;
             this.team = core.team;
             this.target = target.cpy();
         }
