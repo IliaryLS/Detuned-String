@@ -48,6 +48,7 @@ import static mindustry.Vars.*;
 /** Isolated, real desktop client. No user settings, saves, network or mods are read. */
 public class WaterUiTest extends ClientLauncher {
     private static final String key = "detuned-string-reflections";
+    private static final boolean diveOnly = "1".equals(System.getenv("DETUNED_DIVE_ONLY"));
     private static Fi dir;
     private static final Team own = Team.sharded, enemy = Team.crux;
     private static final int cx = 512, cy = 416;
@@ -568,7 +569,7 @@ public class WaterUiTest extends ClientLauncher {
 
     private void materials(int tick) {
         if (tick >= 30) {
-            underwater(tick - 30);
+            diveSequence(tick - 30);
             return;
         }
         Core.camera.position.set(cx, 74 * 8);
@@ -659,6 +660,112 @@ public class WaterUiTest extends ClientLauncher {
         }
     }
 
+    private float previousDepth;
+
+    private void diveShot(String name) {
+        ScreenUtils.saveScreenshot(dir.child(name + ".png"), (Core.graphics.getWidth() - 960) / 2,
+            (Core.graphics.getHeight() - 540) / 2, 960, 540);
+    }
+
+    // The dry orange stripe is visible only on the exposed end at half depth.
+    // Sample clear of the waterline, the stance marker and the reflected hull.
+    private void checkWaterline(boolean bowExposed) {
+        int cx = Core.graphics.getWidth() / 2, cy = Core.graphics.getHeight() / 2;
+        for (int side : new int[]{-1, 1}) {
+            byte[] pixels = ScreenUtils.getFrameBufferPixels(cx + (side > 0 ? 30 : -83), cy - 69, 53, 138, false);
+            int orange = 0;
+            for (int i = 0; i < pixels.length; i += 4) {
+                int red = pixels[i] & 255;
+                if (red > 170 && (pixels[i+1] & 255) < red * 0.76f && (pixels[i+2] & 255) < 100) orange++;
+            }
+            check((side > 0) == bowExposed ? orange > 100 : orange < 20,
+                "waterline at " + (side > 0 ? "bow" : "stern") + " (orange pixels=" + orange + ")");
+        }
+    }
+
+    // Keep the camera fixed for an uninterrupted five-second dive and ascent.
+    // Reversal, pause and weapon warmup probes run after the recording.
+    private void diveSequence(int tick) {
+        if (tick >= 410) {
+            underwater(tick - 410);
+            return;
+        }
+        if (tick == 0) {
+            map();
+            ui.hudfrag.shown = false;
+            Core.settings.put("animatedwater", true);
+            renderer.maxZoom = renderer.maxZoomInGame = 20f;
+            renderer.setScale(20f);
+            renderer.camerascale = renderer.getScale();
+            sub = spawn("cyanonorm", own, cx, 38 * 8, 32);
+            previousDepth = 0f;
+        }
+        Core.camera.position.set(cx, 38 * 8);
+        float depth = Reflect.invoke(sub, "diveDepth");
+        check(depth >= 0f && depth <= 1f && Math.abs(depth - previousDepth) <= 0.026f,
+            "dive depth jumped from " + previousDepth + " to " + depth);
+        if (state.isPaused()) check(depth == previousDepth, "dive advanced while paused");
+        if (Boolean.getBoolean("detuned.recordWater") && tick >= 20 && tick < 320 && tick % 2 == 0) {
+            diveShot("dive-animation-%03d".formatted((tick - 20) / 2));
+        }
+        switch (tick) {
+            case 74 -> {
+                check(depth == 0f && sub.targetable(enemy), "initial surface");
+                diveShot("dive-surface");
+                Call.setUnitStance(player, new int[]{sub.id}, dive, true);
+            }
+            case 101 -> {
+                check(Math.abs(depth - 0.5f) < 0.06f && !sub.targetable(enemy), "dive midpoint " + depth);
+                diveShot("dive-enter");
+                checkWaterline(false);
+            }
+            case 154 -> {
+                check(depth == 1f && !sub.targetable(enemy), "full dive");
+                diveShot("dive-deep");
+            }
+            case 210 -> Call.setUnitStance(player, new int[]{sub.id}, dive, false);
+            case 231 -> {
+                check(Math.abs(depth - 0.5f) < 0.06f && sub.targetable(enemy), "ascent midpoint " + depth);
+                diveShot("dive-rise");
+                checkWaterline(true);
+            }
+            case 291 -> {
+                check(depth == 0f && sub.targetable(enemy), "full ascent");
+                diveShot("dive-return");
+            }
+            case 328 -> Call.setUnitStance(player, new int[]{sub.id}, dive, true);
+            case 350 -> {
+                check(depth > 0.3f && depth < 0.5f, "interrupted dive " + depth);
+                state.set(State.paused);
+            }
+            case 358 -> {
+                state.set(State.playing);
+                Call.setUnitStance(player, new int[]{sub.id}, dive, false);
+            }
+            case 364 -> {
+                check(depth > 0f && depth < previousDepth && sub.targetable(enemy), "ascent did not reverse the dive");
+                diveShot("dive-reverse");
+            }
+            case 390 -> {
+                check(depth == 0f, "interrupted ascent failed to finish");
+                Core.settings.put("animatedwater", false);
+                state.set(State.paused);
+            }
+            case 396 -> {
+                bare = ScreenUtils.getFrameBufferPixels(560, 320, 160, 160, false);
+                for (var mount : sub.mounts) mount.warmup = 1f;
+            }
+            case 398 -> {
+                check(Arrays.equals(bare, ScreenUtils.getFrameBufferPixels(560, 320, 160, 160, false)),
+                    "weapon warmup changed the surfaced hull");
+                Core.settings.put("animatedwater", true);
+                state.set(State.playing);
+                System.out.println("[PASS] Dive, ascent, pause, mid-dive reversal and stable surfaced weapon colour");
+            }
+        }
+        previousDepth = depth;
+    }
+
     private boolean sonarRed(byte[] image, int i) {
         return (image[i] & 255) > 180 && (image[i+1] & 255) < 115 && (image[i+2] & 255) < 130;
     }
@@ -685,21 +792,22 @@ public class WaterUiTest extends ClientLauncher {
                 Call.setUnitStance(other, new int[]{enemySub.id, escort.id}, dive, true);
             }
             case 8 -> escort.apply(content.statusEffect("detuned-string-echoing"), 150f);
-            case 17 -> {
+            case 72 -> {
                 check(!sub.targetable(enemy) && !enemySub.targetable(own) && escort.targetable(own), "sonar states");
+                check(Reflect.<Float>invoke(sub, "diveDepth") == 1f, "sonar capture before full dive");
                 state.set(State.paused);
             }
-            case 20 -> {
+            case 75 -> {
                 shot("underwater");
                 bare = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
                 Time.setInternalTime(Time.getInternalTime() + 42);
             }
-            case 23 -> {
+            case 78 -> {
                 shot("underwater-wave");
                 cast = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
                 Core.settings.put("animatedwater", false);
             }
-            case 26 -> {
+            case 81 -> {
                 shot("underwater-still");
                 var still = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
                 int outline = 0, outside = 0, moved = 0, fixed = 0;
@@ -959,6 +1067,10 @@ public class WaterUiTest extends ClientLauncher {
             if (frame >= 8 && frame < 22 && Core.scene.hasDialog()) Core.scene.getDialog().hide(null);
             if (frame >= 9) Core.camera.position.set(cx, frame >= 520 && frame < 865 ? 284 : cy);
             if (frame >= 9 && !player.dead()) player.unit().set(150, 650);
+            if (diveOnly) {
+                if (frame >= 24) diveSequence(frame - 24);
+                return;
+            }
             switch (frame) {
                 case 8 -> map();
                 case 24 -> ui.settings.show();

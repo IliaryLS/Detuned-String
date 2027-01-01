@@ -14,6 +14,7 @@ import mindustry.content.UnitTypes;
 import mindustry.core.GameState;
 import mindustry.entities.Units;
 import mindustry.entities.abilities.SpawnDeathAbility;
+import mindustry.entities.part.RegionPart;
 import mindustry.game.EventType;
 import mindustry.game.Rules;
 import mindustry.game.Team;
@@ -21,6 +22,7 @@ import mindustry.gen.*;
 import mindustry.io.SaveIO;
 import mindustry.net.Net;
 import mindustry.type.UnitType;
+import mindustry.type.weapons.RepairBeamWeapon;
 import mindustry.world.Block;
 import mindustry.world.blocks.defense.Radar.RadarBuild;
 import mindustry.world.blocks.payloads.UnitPayload;
@@ -58,6 +60,7 @@ public final class WaterBehaviorTest {
         check(dive != null && type("cyanonorm").stances.contains(dive), "dive stance registration");
         if (args.length > 1) oldSave(new Fi(args[1]));
         deaths();
+        surfacedWeapons();
         submarine();
         flight();
         radar();
@@ -192,11 +195,36 @@ public final class WaterBehaviorTest {
         mirror.readSync(Reads.get(new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()))));
     }
 
+    private static void surfacedWeapons() {
+        reset();
+        var diving = content.statusEffect(prefix + "diving");
+        var support = type("cyano");
+        check(!support.stances.contains(dive) && support.weapons.contains(w ->
+            w instanceof RepairBeamWeapon beam && beam.targetBuildings && beam.repairSpeed > 0f), "support boat changed");
+        for (UnitType hull : new UnitType[]{support, type("cyanonorm")}) {
+            // The old whole-hull tint followed weapon warmup even without a dive order.
+            check(!hull.parts.contains(p -> p instanceof RegionPart part && (hull.name + "-region").equals(part.name)
+                && part.colorTo != null), "legacy firing tint on " + hull.name);
+            check(!hull.weapons.contains(w -> w.shootStatus == diving), "weapon applies diving on " + hull.name);
+        }
+
+        Unit boat = type("cyanonorm").spawn(own, 160, 256);
+        boat.rotation = 0f;
+        boat.aim(224f, 256f);
+        boat.controlWeapons(true, true);
+        for (int i = 0; i < 60; i++) {
+            for (var m : boat.mounts) m.weapon.update(boat, m);
+            check(boat.getDuration(diving) == 0f && !boat.command().hasStance(dive) && boat.targetable(enemy),
+                "surface launch triggered a dive at tick " + i);
+        }
+        check(Groups.bullet.contains(b -> b.owner == boat && b.type.underwater), "surface torpedo missing");
+        System.out.println("[PASS] Surface torpedoes preserve visibility, no firing tint on either hull, repair beam retained");
+    }
+
     private static void submarine() {
         reset();
         Unit boat = construct();
         Unit escort = UnitTypes.risso.spawn(own, 190, 220);
-        check(!type("cyano").stances.contains(dive), "support boat changed");
         var p = player(own);
         Call.setUnitStance(player(enemy), new int[]{boat.id}, dive, true);
         check(!boat.command().hasStance(dive), "enemy order accepted");

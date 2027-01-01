@@ -71,14 +71,6 @@
   ],
   "parts": [
     {
-      "type": "RegionPart",
-      "name": "detuned-string-cyanonorm-region",
-      "colorTo": "4552a3ff",
-      "weaponIndex": 1.0,
-      "color": "ffffff00",
-      "outline": false
-    },
-    {
       "type": "ShapePart",
       "weaponIndex": 1,
       "sides": 4,
