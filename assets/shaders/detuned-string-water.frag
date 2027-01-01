@@ -66,7 +66,13 @@ void main(){
         float bowWave = outer * (0.48 + 0.46 * bow) * power;
         float aft = smoothstep(0.48, 0.9, y);
         float stern = filteredRim(x - (0.62 + 0.29 * d), width + 0.04 * d) * aft * power;
-        gl_FragColor = vec4(1.70 * bowWave + 0.16 * stern, 1.15 * stern, 0.0, 0.0);
+        // Aft of the propellers the displaced water closes over the wake.
+        // At a fixed point the two shoulders approach the centre as the
+        // ship passes. Both then travel freely in the same height field.
+        float lane = max(0.0, 0.85 - 1.22 * max(0.0, y - 0.76));
+        float inward = filteredRim(x - lane, width + 0.04 * d) * power
+            * smoothstep(0.62, 0.92, y) * (1.0 - smoothstep(1.40, 1.67, y));
+        gl_FragColor = vec4(1.70 * bowWave + 0.16 * stern + 0.28 * inward, 1.15 * stern, 0.0, 0.0);
         return;
     }
     float value = crest * (1.0 + 0.10 * facing) + echo - shadow;

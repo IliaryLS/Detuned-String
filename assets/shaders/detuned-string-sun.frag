@@ -1,5 +1,6 @@
 #define HIGHP
-uniform float u_slope;
+uniform vec4 u_rays;
+uniform float u_companion;
 uniform vec4 u_map;
 uniform float u_length;
 uniform sampler2D u_footprint;
@@ -30,10 +31,10 @@ float box(vec2 entry, vec2 stepSize, float height){
 
 // One result per receiver, including at shared corners and across the coastline.
 // A continuous row of equal-height casters has no internal shadow boundaries.
-float visibilityLoss(){
-    vec2 s = vec2(1.0 / u_slope, 1.0);
+float visibilityLoss(vec2 ray){
+    vec2 s = 1.0 / ray;
     vec2 p = -v_cell * s;
-    vec2 x = vec2(s.x, 0.0), y = vec2(0.0, 1.0);
+    vec2 x = vec2(s.x, 0.0), y = vec2(0.0, s.y);
     vec4 a = v_near, b = v_far;
     float result = max(box(p + x, s, a.r), box(p + y, s, a.g));
     result = max(result, box(p + s, s, a.b));
@@ -52,71 +53,46 @@ float visibilityLoss(){
     return result;
 }
 
-// The upper storey sits inside the footprint. Sample an eight-point ring
-// so narrow teeth and bevels cast only the short foundation shadow.
-float upperStorey(vec2 uv, float radius){
-    vec2 d = radius * u_map.zw;
-    vec2 x = vec2(d.x, 0.0), y = vec2(0.0, d.y);
-    float a = min(texture2D(u_footprint, uv+x).a, texture2D(u_footprint, uv-x).a);
-    a = min(a, min(texture2D(u_footprint, uv+y).a, texture2D(u_footprint, uv-y).a));
-    if(a <= 0.03) return 0.0;
-    vec2 l = 0.7071 * d, m = vec2(l.x, -l.y);
-    a = min(a, min(texture2D(u_footprint, uv+l).a, texture2D(u_footprint, uv-l).a));
-    a = min(a, min(texture2D(u_footprint, uv+m).a, texture2D(u_footprint, uv-m).a));
-    return smoothstep(0.03, 0.92, a);
+// Paired light samples share a ray and differ only in reach. Trace
+// the real sprite edges. Each light sees just the strongest occluder.
+vec2 castShape(vec2 dir, vec2 reach){
+    vec2 result = vec2(0.0);
+    float limit = v_profile.z * reach.y + v_soft + 0.074;
+    for(int i = 0; i < 82; i++){
+        float t = (float(i) + 0.5) / 32.0;
+        if(t > limit) break;
+        vec4 point = texture2D(u_footprint, v_profile.xy + t * dir);
+        if(point.a < 0.20) continue;
+        float h = point.r * 2.04 * u_length;
+        float blur = 0.074 + v_soft * min(1.0, 1.24 * t);
+        float contact = 1.0 - smoothstep(0.0, 0.42, t);
+        float weight = 0.50 + 0.47 * exp(-2.1 * t) + 0.16 * contact;
+        float edge = smoothstep(0.20, 0.87, point.a);
+        result = max(result, weight * edge * smoothstep(t - blur, t + blur, h * reach));
+        // Weight only decreases farther down the ray.
+        if(result.x >= weight) break;
+    }
+    return result;
 }
 
-// Trace both levels toward the sun. One maximum joins adjacent casters
-// without darkening their shared boundaries twice.
-float buildings(){
+// C: average the two sides of the light around the vanilla sun axis.
+// The penumbra spreads with distance, without a second contact shadow.
+float buildings(vec2 ray){
     if(v_profile.z <= 0.0) return 0.0;
     float open = 1.0 - smoothstep(0.10, 0.60, texture2D(u_footprint, v_profile.xy).a);
     if(open <= 0.0) return 0.0;
-    vec2 dir = vec2(u_slope, 1.0) * u_map.zw;
-    float result = 0.0;
-    for(int i = 0; i < 86; i++){
-        float t = (float(i) + 0.5) / 32.0;
-        if(t > v_profile.z + v_soft + 0.02) break;
-        vec2 uv = v_profile.xy + t * dir;
-        vec4 samplePoint = texture2D(u_footprint, uv);
-        if(samplePoint.a < 0.20) continue;
-        float h = samplePoint.r * 2.04 * u_length;
-        float base = min(0.55 * h, 0.34 * u_length);
-        float local = 1.0 - smoothstep(0.0, 0.42, t);
-        float edge = smoothstep(0.20, 0.87, samplePoint.a);
-        float blur = 0.024 + v_soft * min(1.0, 1.24 * t);
-        float low = smoothstep(t - blur, t + blur, base) * (0.83 + 0.32 * local);
-        result = max(result, edge * low);
-        // Skip the ring when the lower level already blocks more light.
-        float high = 0.61 + 0.13 * local;
-        if(t <= h + blur && edge * high > result){
-            float top = upperStorey(uv, clamp(0.235 * h, 0.10, 0.32));
-            top *= smoothstep(t - blur - 0.04, t + blur + 0.04, h) * high;
-            result = max(result, edge * top);
-        }
-        if(result > 0.98) break;
+    vec2 d = ray * u_map.zw;
+    vec2 side = vec2(ray.y, -ray.x) * u_map.zw * 0.116;
+    vec2 middle = vec2(0.83), pair = vec2(0.76, 0.92);
+    float shade = 2.0 * castShape(d, middle).x;
+    // Keep the twin penumbras close to the single-sun sampling budget.
+    if(u_companion > 0.0){
+        vec2 edges = castShape(d + side * 0.65, pair) + castShape(d - side * 0.65, pair);
+        return open * (shade + edges.x + edges.y) / 6.0;
     }
-    return open * result;
-}
-
-// Extrude the exposed base by up to seven sprite pixels. Its depth stays
-// fixed as daylight changes. The south and west faces use different greys.
-vec4 plinth(float shadow){
-    vec2 d = u_map.zw / 32.0;
-    for(int k = 1; k <= 7; k++){
-        vec2 uv = v_profile.xy + d * vec2(0.44, 1.0) * float(k);
-        vec4 b = texture2D(u_footprint, uv);
-        if(b.a < 0.43) continue;
-        if(float(k) > b.r * 13.0) break;
-        vec2 y = vec2(0.0, 1.4 * d.y), x = vec2(1.4 * d.x, 0.0);
-        float south = texture2D(u_footprint, uv+y).a - texture2D(u_footprint, uv-y).a;
-        float west = texture2D(u_footprint, uv+x).a - texture2D(u_footprint, uv-x).a;
-        float metal = 0.28 + 0.072 * south - 0.054 * west;
-        if(k == 1) metal += 0.068;
-        if(k >= 6) metal -= 0.072;
-        return vec4(metal * 0.92, metal * 0.95, metal + 0.052, 0.98);
-    }
-    return vec4(0.0, 0.0, 0.0, shadow);
+    shade += castShape(d + side, middle).x + castShape(d - side, middle).x;
+    vec2 wings = castShape(d + 0.5 * side, pair) + castShape(d - 0.5 * side, pair);
+    return open * (shade + wings.x + wings.y) * 0.125;
 }
 
 float mask(vec2 uv){
@@ -138,6 +114,13 @@ float silhouette(){
 void main(){
     float shade;
     if(u_unit) shade = silhouette() * (v_near.a / 2.04);
-    else shade = 0.40 * max(visibilityLoss(), buildings());
-    gl_FragColor = v_profile.z > 0.0 ? plinth(shade) : vec4(0.0, 0.0, 0.0, shade);
+    else{
+        float first = max(visibilityLoss(u_rays.xy), buildings(u_rays.xy));
+        if(u_companion > 0.0){
+            float second = max(visibilityLoss(u_rays.zw), buildings(u_rays.zw));
+            first = mix(first, second, u_companion);
+        }
+        shade = 0.40 * first;
+    }
+    gl_FragColor = vec4(0.0, 0.0, 0.0, shade);
 }

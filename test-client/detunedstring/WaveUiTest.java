@@ -219,9 +219,35 @@ public class WaveUiTest extends ClientLauncher {
     private float stopX, sailingPeak;
     private final int[] crest = new int[3];
 
-    // Follow a positive crest on each of three rays: forward from the bow
-    // and out to port and starboard just aft of the hull. Ignore the
-    // low-amplitude return wave travelling towards the vessel.
+    private int section;
+    private float runningReturn;
+
+    // Hold one world-space cross-section still while the stern moves away.
+    // Follow the two inner peaks until they meet at the centre of the wake.
+    private void returnFlow(int t) {
+        read("current");
+        if (t == 0) section = Math.round((ship.x - cx) / spacing) - 9;
+        for (int side : new int[]{1, -1}) {
+            int offset = 0;
+            float high = 0f;
+            for (int d = 0; d <= 4; d++) {
+                float h = height(section, side == 1 ? d : -1 - d);
+                if (h > high) {
+                    high = h;
+                    offset = d;
+                }
+            }
+            System.out.printf("[RETURN] sailing tick=%d side=%d offset=%d peak=%.5f%n", t, side, offset, high);
+            check(high > 0.003f && (t == 0 ? offset >= 2 : t == 4 ? offset <= 3 : offset <= 1),
+                "missing converging wake during motion");
+        }
+        if (t == 8) {
+            runningReturn = height(section, 0);
+            check(runningReturn > 0.007f, "return only appears after stop");
+        }
+    }
+
+    // Independently follow a crest on each of the three outward rays.
     private void followCrest(int t, int ray, int x, int dx, int dy, int limit) {
         int best = 0;
         float high = 0f;
@@ -268,6 +294,11 @@ public class WaveUiTest extends ClientLauncher {
             System.out.printf("[GPU] Unforced wake tick=%d peak=%.5f crest=%s%n", t, peak, Arrays.toString(crest));
             if (t == 10) for (int d : crest) check(d >= 18, "stalled wake");
         }
+        if (t == 7) {
+            float centre = height(x - 10, 0);
+            System.out.printf("[RETURN] sailing=%.6f stopped=%.6f%n", runningReturn, centre);
+            check(centre > 0f && centre < 1.30f * runningReturn, "sudden centreline surge");
+        }
         if (t == 22) shot("wave-stop");
         if (t != duration - 1) return;
         float near = 0, far = 0, tail = 0;
@@ -281,6 +312,46 @@ public class WaveUiTest extends ClientLauncher {
             near, first, far, second, tail);
         check(near > far && far > 0.005f && first < second && second < 64 && tail < far * 0.2f,
             "wake did not travel and fade after stopping");
+    }
+
+    // Full speed in deep water, then brake linearly for 18 ticks. Track the
+    // strongest crest ahead of the hull and in a stationary stern section.
+    private int brakeBow, brakeSide, brakeSection;
+
+    private void braking(int tick) {
+        if (tick == 0) {
+            map(false, false);
+            ship = spawn(UnitTypes.minke, -8);
+        }
+        int t = tick - 48;
+        ship.rotation = 0f;
+        ship.vel.set(ship.speed() * Math.min(1f, Math.max(0f, 1f - (t + 1) / 18f)), 0f);
+        if (t != 0 && t != 9 && t != 16 && t != 18) return;
+        read("input");
+        int bow = source(1, 0), stern = source(-2, 1);
+        if (t == 0) check(bow > 220 && stern > 210, "missing full-speed pressure");
+        if (t == 9) check(bow > 80 && bow < 165 && stern > 70 && stern < 130, "half speed pressure");
+        if (t == 16) check(bow > 0 && bow < 16 && stern > 0 && stern < 16, "slow hull still drives a high wave");
+        if (t == 18) check(bow == 0 && stern == 0, "braking left a stationary source");
+        read("current");
+        int x = Math.round((ship.x - cx) / spacing);
+        if (t == 0) brakeSection = x - 12;
+        int front = 8, side = 6;
+        for (int d = front + 1; d < 4 * density; d++) {
+            if (height(x + d, 0) > height(x + front, 0)) front = d;
+        }
+        for (int d = side + 1; d < 3 * density; d++) {
+            if (height(brakeSection, d) > height(brakeSection, side)) side = d;
+        }
+        System.out.printf("[BRAKE] tick=%d pressure=%d/%d bow=%d side=%d%n", t, bow, stern, front, side);
+        if (t == 0) {
+            brakeBow = front;
+            brakeSide = side;
+        }
+        if (t == 16) {
+            check(front >= brakeBow + 6 && height(x + front, 0) > 0.01f, "bow crest pinned while braking");
+            check(side >= brakeSide + 6 && height(brakeSection, side) > 0.001f, "stern crest pinned while braking");
+        }
     }
 
     private void shot(String name) {
@@ -805,6 +876,7 @@ public class WaveUiTest extends ClientLauncher {
                 liquids();
                 for (int x = 62; x <= 66; x++) world.tile(x, 54).setFloor(Blocks.deepwater.asFloor());
             }
+            if (frame == 64 || frame == 68 || frame == 72) returnFlow(frame - 64);
             if (frame < 72) {
                 ship.rotation = 0f;
                 ship.vel.set(1.05f, 0f);
@@ -813,8 +885,10 @@ public class WaveUiTest extends ClientLauncher {
                 wake();
             }
             if (frame >= 72 && frame < 72 + duration) stopping(frame - 72);
+            int brake = frame - 72 - duration;
+            if (brake >= 0 && brake < 67) braking(brake);
             // The first and third maps differ only in the viscosity of the same liquid.
-            int tick = frame - 90 - duration, interval = duration + 20;
+            int tick = brake - 67 - 18, interval = duration + 20;
             impact(tick, false, 0.5f, open, through);
             impact(tick - interval, true, 0.5f, coast, blocked);
             impact(tick - 2 * interval, false, 0.9f, null, thick);

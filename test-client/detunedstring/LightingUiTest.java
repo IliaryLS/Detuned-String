@@ -28,12 +28,15 @@ import mindustry.graphics.Layer;
 import mindustry.type.UnitType;
 import mindustry.world.Block;
 import mindustry.world.Tile;
+import mindustry.world.blocks.defense.turrets.BaseTurret.BaseTurretBuild;
+import mindustry.world.blocks.defense.turrets.Turret;
 
 import static mindustry.Vars.*;
 
 /** Stock client and sprites, with either the client-only mod or both jars installed. */
 public class LightingUiTest extends ClientLauncher {
     private static final String lighting = "detuned-string-lighting", iceKey = "detuned-string-ice-reflections";
+    private static final String binaryKey = "detuned-string-binary-sun";
     private static final int width = 1280, height = 800;
     private static Fi dir;
     private int frame;
@@ -76,6 +79,9 @@ public class LightingUiTest extends ClientLauncher {
         var categories = ui.settings.getCategories().select(c -> c.name.equals("光影"));
         check(categories.size == 1, "lighting categories: " + categories.size);
         var settings = categories.first().table.getSettings();
+        check(settings.count(s -> binaryKey.equals(s.name)) == 1 && Boolean.FALSE.equals(Core.settings.getDefault(binaryKey)),
+            "single opt-in binary switch");
+        Core.settings.put(binaryKey, false);
         check(settings.count(s -> iceKey.equals(s.name)) == 1 && Boolean.TRUE.equals(Core.settings.getDefault(iceKey)),
             "ice control and default");
     }
@@ -435,11 +441,16 @@ public class LightingUiTest extends ClientLauncher {
         Core.settings.put("detuned-string-solar-shadows", false);
     }
 
-    // Follow the light ray south-west from the centre of the south edge.
-    private float darkness(byte[] cast, Tile caster, float distance) {
+    // Probe the central ray at the projected sprite coordinates, in art pixels.
+    private float projected(byte[] cast, Tile caster, float x, float y) {
         float half = caster.block().size * 0.5f;
-        float wx = caster.drawx() - distance * 12f / 13f * tilesize;
-        float wy = caster.drawy() - (half + distance) * tilesize;
+        float h = Math.min(200, 48 + caster.block().size * 32) / 125f;
+        float reach = 0.83f * h;
+        return darkness(cast, caster.drawx() + (x / 32f - half - reach * 12f / 13f) * tilesize,
+            caster.drawy() + (y / 32f - half - reach) * tilesize);
+    }
+
+    private float darkness(byte[] cast, float wx, float wy) {
         var p = Core.camera.project(wx, wy);
         int px = Math.round(p.x), py = Math.round(p.y);
         check(px >= 2 && px < width - 1 && py >= 2 && py < height - 1, "offscreen contour probe");
@@ -453,30 +464,107 @@ public class LightingUiTest extends ClientLauncher {
         return 1f - (float)after / before;
     }
 
-    // Two source pixels down the metal face, measured from the lower left
-    // of the icon. Its blue-grey is distinct from the neutral floor below.
-    private boolean plinth(byte[] cast, Tile caster, int x) {
-        float half = caster.block().size * 0.5f;
-        var p = Core.camera.project(caster.drawx() + ((x - 2f * 0.44f) / 32f - half) * tilesize,
-            caster.drawy() - (half + 2f / 32f) * tilesize);
-        int i = ((int)p.y * width + (int)p.x) * 4;
-        int r = cast[i] & 255, b = cast[i + 2] & 255;
-        return r >= 80 && r <= 87 && b - r >= 18;
+    // Check both sides of each diagonal and the distance from the south edge.
+    private void checkEdges(int scale) {
+        byte[] cast = shot("foreshadow-" + scale);
+        Tile t = world.tile(63, 24);
+        float half = t.block().size * 0.5f;
+        int count = 0;
+        for (int sign : new int[]{1, -1}) {
+            for (float dist = 0.145f; dist <= 0.0092f * scale; dist += 0.025f) {
+                float x = t.drawx() + (sign * half - 12f / 13f * dist) * tilesize;
+                float y = t.drawy() - (sign * half + dist) * tilesize;
+                float offset = sign * (0.065f + 0.25f * dist) * tilesize;
+                float inside = darkness(cast, x - offset, y), outside = darkness(cast, x + offset, y);
+                check(inside > 0.12f && outside < 0.04f, "Foreshadow edge " + scale + "% side " + sign
+                    + " at " + dist + " inside=" + inside + " outside=" + outside);
+                count++;
+            }
+        }
+        float bottom = t.drawy() - half * tilesize;
+        float reach = 0.83f * 176f / 125f * scale / 100f;
+        float near = darkness(cast, t.drawx(), bottom - (reach * 0.82f) * tilesize);
+        float far = darkness(cast, t.drawx(), bottom - (reach * 1.26f) * tilesize);
+        float edge = darkness(cast, t.drawx(), bottom - reach * tilesize);
+        System.out.printf("[SOFT] %d%% inside=%.3f edge=%.3f outside=%.3f%n", scale, near, edge, far);
+        check(near > 0.17f && near - edge > 0.045f && edge > 0.045f && far < 0.04f,
+            "soft edge at " + scale + "%");
+        System.out.printf("[CORNERS] Foreshadow %d%% both edges, %d probe pairs%n", scale, count);
     }
 
     private void checkContours() {
         byte[] cast = shot("shadow-contours");
         Tile core = world.tile(67, 23), node = world.tile(60, 22);
-        for (int x : new int[]{59, 79, 113, 133}) check(!plinth(cast, core, x), "Acropolis recess at " + x);
-        for (int x : new int[]{37, 70, 96, 122, 155}) check(plinth(cast, core, x), "Acropolis tooth at " + x);
-        check(!plinth(cast, node, 4) && plinth(cast, node, 32) && !plinth(cast, node, 60),
-            "power node must retain both bevels");
-        float low = darkness(cast, core, 0.24f), high = darkness(cast, core, 0.80f);
-        float beyond = darkness(cast, core, 1.54f), middle = darkness(cast, node, 0.49f);
-        System.out.printf("[CONTOURS] foundation=%.3f upper=%.3f beyond=%.3f node=%.3f%n",
-            low, high, beyond, middle);
-        check(low > high + 0.06f && high > 0.15f && beyond < 0.05f, "two shadow levels with inset upper storey");
-        check(middle > 0.12f, "power node must cast a shadow past the base");
+        float gaps = 0f, teeth = 1f;
+        for (int x : new int[]{59, 79, 113, 133}) gaps = Math.max(gaps, projected(cast, core, x, 2.5f));
+        for (int x : new int[]{37, 70, 96, 122, 155}) teeth = Math.min(teeth, projected(cast, core, x, 2.5f));
+        float bevel = Math.max(projected(cast, node, 4, 4), projected(cast, node, 60, 4));
+        float middle = projected(cast, node, 32, 4);
+        System.out.printf("[CONTOURS] core gaps=%.3f teeth=%.3f node bevel=%.3f middle=%.3f%n",
+            gaps, teeth, bevel, middle);
+        check(gaps < 0.10f && teeth > gaps + 0.02f, "Acropolis shadow must keep four recessed slots");
+        check(bevel < 0.08f && middle > 0.12f, "power node shadow must retain bevels");
+    }
+
+    // One light at each edge of a turret, a shared dark centre. No second
+    // shadow on the sunward edge. Probe in world units on the same floor.
+    private void twinEdge() {
+        var twin = shot("foreshadow-twin");
+        Tile t = world.tile(63, 24);
+        float x = t.drawx(), y = t.drawy(), half = 2f * tilesize;
+        float west = darkness(twin, x - half - 1.04f * tilesize, y);
+        float south = darkness(twin, x, y - half - 1.15f * tilesize);
+        float common = darkness(twin, x, y - half - 0.5f * tilesize);
+        float light = darkness(twin, x + half + 0.25f * tilesize, y);
+        System.out.printf("[TWIN] west=%.3f south=%.3f common=%.3f light=%.3f%n", west, south, common, light);
+        check(south > 0.025f && west > south + 0.03f && common > west && common < 0.34f && light < 0.015f,
+            "two weighted light directions");
+    }
+
+    private void twinScene() {
+        world.tile(63, 24).setAir();
+        for (int x = 65; x <= 81; x++) for (int y = 12; y <= 23; y++) {
+            world.tile(x, y).setFloor(Blocks.deepwater.asFloor());
+        }
+        world.tile(61, 25).setBlock(Blocks.foreshadow, Team.sharded);
+        ((BaseTurretBuild)world.tile(61, 25).build).rotation = 30f;
+        for (int x = 65; x < 71; x++) world.tile(x, 24).setBlock(Blocks.titaniumWall, Team.sharded);
+        world.tile(58, 26).setBlock(Blocks.stoneWall);
+        unit(UnitTypes.fortress, 60, 20, 37);
+        unit(UnitTypes.risso, 68, 21, 30);
+        plane = unit(UnitTypes.zenith, 68, 26, 15);
+        plane.elevation = plane.shadowAlpha = 1f;
+        Core.settings.put("animatedwater", false);
+        // The spatial index used by the renderer updates on simulation ticks.
+        state.set(State.playing);
+    }
+
+    private void twinUnits(byte[] from, byte[] to) {
+        int ground = 0, naval = 0, air = 0, wall = 0;
+        for (int i = 0; i < from.length; i += 4) {
+            if (Math.abs((from[i] & 255) - (to[i] & 255)) < 3) continue;
+            var p = Core.camera.unproject(i / 4 % width + 0.5f, i / 4 / width + 0.5f);
+            float x = p.x / tilesize, y = p.y / tilesize;
+            if (x < 62 && y < 21.5f) ground++;
+            if (x > 65 && y < 22.5f) naval++;
+            if (x > 65 && y > 24.5f) air++;
+            if (x > 68 && y > 22.6f && y < 23.5f) wall++;
+        }
+        System.out.printf("[TWIN] ground=%d naval=%d air=%d wall=%d%n", ground, naval, air, wall);
+        check(ground > 100 && naval > 100 && air > 100 && wall > 100, "missing twin shadow");
+    }
+
+    private float elevation;
+    private byte[] turret;
+
+    // Moving the vanilla shadow alone must leave the whole turret unchanged
+    // when enabled. With the setting off this same probe must see a difference.
+    private void checkTurret(boolean enabled) {
+        byte[] pixels = ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
+        int count = 0;
+        for (int i = 0; i < pixels.length; i += 4) if (changed(turret, pixels, i)) count++;
+        System.out.printf("[TURRET] directional=%b moved-shadow pixels=%d%n", enabled, count);
+        check(enabled ? count == 0 : count > 500, "stock turret shadow toggle");
     }
 
     @Override
@@ -613,7 +701,75 @@ public class LightingUiTest extends ClientLauncher {
                 }
                 case 672 -> {
                     checkContours();
-                    System.out.println("[PASS] Lighting, ice, vanilla wrecks and non-square building shadows");
+                    world.tile(67, 23).setAir();
+                    world.tile(64, 20).setAir();
+                    world.tile(60, 22).setAir();
+                    var t = world.tile(63, 24);
+                    t.setBlock(Blocks.foreshadow, Team.crux);
+                    ((BaseTurretBuild)t.build).rotation = 270f;
+                }
+                case 676 -> {
+                    checkEdges(100);
+                    Core.settings.put("detuned-string-shadow-length", 50);
+                }
+                case 680 -> {
+                    checkEdges(50);
+                    Core.settings.put("detuned-string-shadow-length", 150);
+                }
+                case 684 -> {
+                    checkEdges(150);
+                    Core.settings.put("detuned-string-shadow-length", 100);
+                }
+                case 688 -> {
+                    turret = ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
+                    elevation = ((Turret)Blocks.foreshadow).elevation;
+                    ((Turret)Blocks.foreshadow).elevation = elevation + 5f;
+                }
+                case 692 -> {
+                    checkTurret(true);
+                    ((Turret)Blocks.foreshadow).elevation = elevation;
+                    Core.settings.put("detuned-string-side-shadows", false);
+                }
+                case 696 -> {
+                    turret = shot("foreshadow-stock");
+                    ((Turret)Blocks.foreshadow).elevation = elevation + 5f;
+                }
+                case 700 -> {
+                    ((Turret)Blocks.foreshadow).elevation = elevation;
+                    checkTurret(false);
+                    Core.settings.put("detuned-string-side-shadows", true);
+                    Core.settings.put(binaryKey, true);
+                }
+                case 704 -> {
+                    twinEdge();
+                    twinScene();
+                    Core.settings.put(binaryKey, false);
+                }
+                case 707 -> state.set(State.paused);
+                case 710 -> {
+                    off = shot("sun-single");
+                    Core.settings.put(binaryKey, true);
+                }
+                case 713 -> {
+                    on = shot("sun-twin");
+                    twinUnits(off, on);
+                    Core.settings.put(binaryKey, false);
+                }
+                case 716 -> {
+                    check(java.util.Arrays.equals(off, ScreenUtils.getFrameBufferPixels(0, 0, width, height, false)),
+                        "single sun not restored");
+                    if (Boolean.getBoolean("lighting.both")) {
+                        state.rules.planet = content.planet("detuned-string-chorda");
+                        check(state.rules.planet != null, "missing Chorda");
+                    }
+                }
+                case 720 -> {
+                    if (Boolean.getBoolean("lighting.both")) {
+                        var chorda = shot("sun-chorda");
+                        check(!java.util.Arrays.equals(off, chorda), "Chorda should use both stars automatically");
+                        state.rules.planet = mindustry.content.Planets.serpulo;
+                    }
+                    System.out.println("[PASS] Lighting, ice, vanilla wrecks, building edges and twin suns");
                     System.exit(0);
                 }
             }

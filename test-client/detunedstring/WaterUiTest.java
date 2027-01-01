@@ -649,15 +649,14 @@ public class WaterUiTest extends ClientLauncher {
                 shadowLength.setValue(150);
             }
             case 29 -> {
-                // The upper storey is inset from the base. Its long shadow still
-                // reaches the third row, including the south-west corner.
-                shot("shadow-tiered-long");
+                // The central ray reaches 1.992 tiles across stone at maximum scale.
+                shot("shadow-building-long");
                 var pixels = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
-                check(darker(pixels, 64.8f, 64.56f, 66f, 64.70f, true) > 0, "long building shadow");
+                check(darker(pixels, 64.8f, 64.56f, 66f, 64.70f, true) > 0, "building shadow");
                 check(darker(pixels, 62.86f, 64.56f, 62.98f, 64.70f, true) > 0, "diagonal shadow");
-                check(darker(pixels, 64.8f, 64.15f, 66f, 64.29f, false) == 0, "upper storey inset");
+                check(darker(pixels, 64.8f, 64.04f, 66f, 64.14f, false) == 0, "beyond the penumbra");
                 shadowLength.setValue(100);
-                System.out.println("[PASS] Manual length, campaign sunlight and long building shadows");
+                System.out.println("[PASS] Manual length, campaign sunlight and soft building shadows");
             }
         }
     }
@@ -892,8 +891,8 @@ public class WaterUiTest extends ClientLauncher {
     }
 
     private void lighting(int tick) {
-        if (tick > 77) {
-            materials(tick - 78);
+        if (tick > 85) {
+            materials(tick - 86);
             return;
         }
         if (tick > 0) check(stock == mindustry.graphics.Shaders.darkness, "stock darkness shader not restored");
@@ -910,8 +909,8 @@ public class WaterUiTest extends ClientLauncher {
                 int north = darker(cast, 60.65f, 54.55f, 62.28f, 54.94f, false);
                 north += darker(cast, 69.6f, 57.55f, 75.4f, 57.94f, false);
                 north += darker(cast, 63.6f, 56.55f, 66.4f, 56.94f, false);
-                // The neighbouring three-tile turret actually shades the right end of the row.
-                darker(cast, 62.68f, 54.55f, 63.4f, 54.94f, true);
+                // The neighbouring three-tile turret shades the right end of the row.
+                darker(cast, 62.82f, 54.55f, 63.4f, 54.94f, true);
                 int east = darker(cast, 69.55f, 52.65f, 69.94f, 53.3f, false);
                 east += darker(cast, 66.55f, 53.6f, 66.94f, 56.4f, false);
                 int rock = darker(cast, 54.55f, 55.1f, 54.94f, 56.9f, false);
@@ -1015,6 +1014,37 @@ public class WaterUiTest extends ClientLauncher {
                 check(crossing > 100 && naval > 50 && mech > 20, "missing vanilla silhouette");
                 check(wall > 120 && hull > 120 && air > 60 && land == 0, "reflection coverage");
                 System.out.println("[PASS] Shoreline edges and unit hulls clipped to water");
+                // No lighting pack is installed. Default to the real binary
+                // ephemeris on Chorda, including with reflections turned off.
+                bare = dry;
+                state.rules.planet = content.planet("detuned-string-chorda");
+                check(state.rules.planet != null, "missing binary planet");
+            }
+            case 80 -> {
+                shot("chorda-twin-dry");
+                cast = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                check(!Arrays.equals(bare, cast), "Chorda did not enable binary lighting");
+                Core.settings.put(key, true);
+            }
+            case 83 -> {
+                shot("chorda-twin");
+                var wet = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                int water = 0, land = 0;
+                for (int i = 0; i < wet.length; i += 4) {
+                    if (wet[i] == cast[i] && wet[i + 1] == cast[i + 1] && wet[i + 2] == cast[i + 2]) continue;
+                    Vec2 p = Core.camera.unproject(i / 4 % 1280 + 0.5f, i / 4 / 1280 + 0.5f);
+                    if (world.tileWorld(p.x, p.y).floor().isLiquid) water++;
+                    else land++;
+                }
+                System.out.printf("[TWIN] reflected water=%d land=%d%n", water, land);
+                check(water > 100 && land == 0, "Chorda shadow changed on land with reflections");
+                Core.settings.put(sideKey, false);
+            }
+            case 85 -> {
+                shot("chorda-twin-stock");
+                Core.settings.put(key, false);
+                Core.settings.put(sideKey, true);
+                state.rules.planet = Planets.serpulo;
             }
         }
     }
@@ -1114,7 +1144,8 @@ public class WaterUiTest extends ClientLauncher {
                     check(cat != null && cat.table.getSettings().contains(s -> s.name.equals(key))
                         && cat.table.getSettings().contains(s -> s.name.equals(sideKey))
                         && cat.table.getSettings().contains(s -> s.name.equals(lengthKey))
-                        && cat.table.getSettings().contains(s -> s.name.equals(solarKey)), "settings category");
+                        && cat.table.getSettings().contains(s -> s.name.equals(solarKey))
+                        && !cat.table.getSettings().contains(s -> s.name.equals("detuned-string-binary-sun")), "settings category");
                     shadowLength = cat.table.find(e -> e instanceof Slider);
                     solarToggle = (Button)cat.table.getChildren().get(cat.table.getSettings().indexOf(s -> s.name.equals(solarKey)));
                     check(shadowLength != null && shadowLength.getMinValue() == 50 && shadowLength.getMaxValue() == 150

@@ -1,6 +1,8 @@
 #define HIGHP
 uniform sampler2D u_texture;
 uniform int u_pass;
+uniform vec4 u_delta;
+uniform float u_companion;
 uniform vec2 u_pixels;
 uniform sampler2D u_lamp;
 uniform vec4 u_cellRect;
@@ -134,6 +136,13 @@ vec4 underside(vec2 p, float mask, float fade, vec2 streak){
     return vec4(surface, coverage * fade * 1.17 * reflectionStrength);
 }
 
+// Transform a shadow displacement to sprite UVs, including the inverted V.
+float shifted(vec2 offset){
+    vec2 cs = v_region.zw;
+    vec2 d = vec2(dot(offset, cs), dot(offset, vec2(cs.y, -cs.x)));
+    return iconAlpha(v_region.xy + d * u_invSize * (4.0 * v_edge.r));
+}
+
 void main(){
     float wet = waterWeight();
     if(u_pass == 1){
@@ -141,7 +150,15 @@ void main(){
         // shoreline, independently of the vertical reflection's coordinates.
         // A faint directional shadow under aircraft still indicates altitude.
         float mask = iconAlpha(v_region.xy) * v_point.w;
-        gl_FragColor = vec4(vec3(wet * (1.0 - 0.12 * v_edge.b) * mask / (1.0 - mask)), 0.0);
+        float target = mask;
+        if(u_companion > 0.0){
+            target = mix(shifted(u_delta.xy), shifted(u_delta.zw), u_companion) * v_point.w;
+        }
+        target *= 1.0 - v_edge.g * wet * (1.0 - 0.12 * v_edge.b);
+        // Destination already contains (1-mask). Correct that factor once,
+        // before drawing the aircraft. Neither light duplicates the reflection.
+        float change = (mask - target) / (1.0 - mask);
+        gl_FragColor = vec4(vec3(max(0.0, change)), max(0.0, -change));
         return;
     }
     if(u_pass == 3){

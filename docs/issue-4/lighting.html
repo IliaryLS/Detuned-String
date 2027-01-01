@@ -43,7 +43,7 @@ img,video,.split{position:absolute;inset:0;width:100%;height:100%;user-select:no
 @media(max-width:480px){.selector button{padding:4px 7px;font-size:12px}.selector span{font-size:12px}}
 .controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 20px;margin-top:11px}
 .controls .selector{position:static;transform:none}
-#wave-options{max-width:100%;flex-wrap:wrap;justify-content:center}
+#wave-options,#shadow-options{max-width:100%;flex-wrap:wrap;justify-content:center}
 footer{min-height:34px;gap:16px;justify-content:center;color:var(--muted);font-size:13px}
 footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color:#e5edf1}
 #shore{position:absolute;inset:0;display:grid;grid-template-columns:1fr 1fr;gap:4px}
@@ -135,13 +135,16 @@ footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color
       </div>
     </section>
     <video controls muted playsinline loop preload="none" src="chorda-ac.mp4" aria-label="克罗多光影实录" hidden></video>
-    <video id="waves" controls muted playsinline loop preload="none" src="wave-stop.mp4" aria-label="停船余波" hidden></video>
+    <video id="waves" controls muted playsinline loop preload="none" src="wave-brake.mp4" aria-label="减速对照，上旧下新" hidden></video>
     <img id="crossing" src="ice-crossing.png" alt="跨冰面飞行" hidden>
   </figure>
   <div class="controls">
     <div id="shadow-options" class="selector" role="group" aria-label="侧影对照" hidden>
       <button aria-pressed="true">开关对照</button>
+      <button aria-pressed="false">双日</button>
       <button aria-pressed="false">不规则建筑</button>
+      <button aria-pressed="false">建筑 B / C</button>
+      <button aria-pressed="false">炮塔短影</button>
     </div>
     <div id="ice-options" class="selector" role="group" aria-label="冰面反射" hidden>
       <button aria-pressed="true" data-ice="off">开关对照</button>
@@ -149,7 +152,8 @@ footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color
       <button aria-pressed="false" data-ice="crossing">跨冰面</button>
     </div>
     <div id="wave-options" class="selector" role="group" aria-label="海试实录" hidden>
-      <button aria-pressed="true" data-video="wave-stop.mp4">停船余波 · 半速</button>
+      <button aria-pressed="true" data-video="wave-brake.mp4">减速 · 上旧下新</button>
+      <button aria-pressed="false" data-video="wave-stop.mp4">停船余波 · 半速</button>
       <button aria-pressed="false" data-video="wave-salvo.mp4">炮击 · 半速</button>
       <button aria-pressed="false" data-video="footsteps.mp4">多足踩水 · 上旧下新</button>
       <button aria-pressed="false" data-video="underpass.mp4">潜过舰底 · 原速</button>
@@ -211,9 +215,12 @@ function select(group, button) {
 }
 shadowOptions.querySelectorAll("button").forEach((button, i) => button.onclick = () => {
   select(shadowOptions, button);
-  document.querySelector("h1").textContent = i === 0 ? "克罗多 · 光影对照" : "原版 · 建筑分层投影";
+  document.querySelector("h1").textContent = i === 0 ? "克罗多 · 光影对照" : "原版 · " + button.textContent;
   if (i === 0) compare("chorda-light", "chorda-stock", "侧影关", "侧影开");
-  else compare("shadow-contours", "shadow-boxes", "旧版占地", "分层投影", true);
+  if (i === 1) compare("sun-twin", "sun-single", "单日", "双日", true);
+  if (i === 2) compare("shadow-contours", "shadow-boxes", "旧版占地", "柔和投影", true);
+  if (i === 3) compare("building-c", "building-b", "B 分层", "C 柔影", true);
+  if (i === 4) compare("foreshadow-100", "foreshadow-stock", "原版", "柔影", true);
 });
 iceOptions.querySelectorAll("button").forEach(button => button.onclick = () => {
   select(iceOptions, button);

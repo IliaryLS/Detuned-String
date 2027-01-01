@@ -76,7 +76,7 @@ public final class WaterRenderer {
             crash.load();
             sunlight.load();
             try {
-                reflection = new WaterReflection(surface, waves);
+                reflection = new WaterReflection(surface, waves, sunlight);
             } catch (RuntimeException ex) {
                 Log.warn("[detuned-string] Reflections unavailable: @", ex.getMessage());
             }
@@ -87,6 +87,7 @@ public final class WaterRenderer {
                     table.checkPref(Sunlight.setting, true);
                     table.sliderPref(Sunlight.lengthSetting, 100, 50, 150, 5, value -> value + "%");
                     table.checkPref(Sunlight.solarSetting, false);
+                    if (sunlight.lightingPack) table.checkPref(Sunlight.binarySetting, false);
                 });
         });
         Events.on(EventType.UnitDestroyEvent.class, e -> impact(e.unit));
@@ -234,7 +235,7 @@ public final class WaterRenderer {
         float z = Draw.z(), stroke = Lines.getStroke();
         Draw.z(Layer.debris - 1.2f);
         sunlight.schedule(viewer, reflect ? reflection::replaces : null);
-        if (reflect || ice) reflection.schedule(viewer, reflect, ice);
+        if (reflection != null && (reflect || ice || sunlight.companion > 0f)) reflection.schedule(viewer, reflect, ice);
         contacts.begin(now);
         Groups.unit.intersect(view.x, view.y, view.width, view.height, this::unit);
         contacts.end();
@@ -348,7 +349,7 @@ public final class WaterRenderer {
         }
         if (dived || !visible) return;
         sunlight.unit(u);
-        if (reflect || ice) reflection.add(u);
+        if (reflection != null && (reflect || ice || sunlight.companion > 0f)) reflection.add(u);
     }
 
     /** Sample in world space. Old samples stay behind when a ship turns or stops. */
@@ -361,6 +362,7 @@ public final class WaterRenderer {
             turns = new float[count], strengths = new float[count], births = new float[count];
         int cursor, seen;
         float last, angle, moving, bank, aeration;
+        float prevX, prevY, measured;
         float foamX, foamY, foamStart = -60f;
         float lost = -1f, bowX, bowY, heading;
         int samples;
@@ -373,27 +375,36 @@ public final class WaterRenderer {
             halfBeam = hull == null ? unit.hitSize * 0.5f : Mathf.clamp(hull.width * hull.scl() * 0.5f, unit.hitSize * 0.29f, unit.hitSize * 0.72f);
             last = now - 4f;
             angle = unit.rotation;
+            prevX = unit.x;
+            prevY = unit.y;
+            measured = now;
         }
 
         void sample() {
             seen = pass;
             if (state.isPaused()) return;
-            // Stop driving the solver immediately, even between path samples.
-            // Leave both height buffers intact so the existing waves keep moving.
-            float fullSpeed = Math.max(0.1f, unit.type.speed);
-            if (unit.vel.len2() < 0.06f * 0.06f * fullSpeed * fullSpeed) {
+            // Measure travel before the four-tick path sampler. Post-drag
+            // velocity underestimates cruise speed, and deltaLen lags a tick.
+            // speed() includes deep water, shallows and status modifiers.
+            float dt = now - measured;
+            if (dt <= 0f) return;
+            float fullSpeed = Math.max(0.1f, unit.speed());
+            float distance = Mathf.dst(prevX, prevY, unit.x, unit.y);
+            measured = now;
+            prevX = unit.x;
+            prevY = unit.y;
+            moving = Mathf.clamp(distance / (dt * fullSpeed));
+            if (moving < 0.06f) {
                 moving = 0f;
                 return;
             }
             if (now - last < 4f) return;
-            float speed = Mathf.clamp(unit.vel.len() / fullSpeed);
             float turn = Mathf.clamp(Mathf.mod(unit.rotation - angle + 180f, 360f) - 180f, -24f, 24f);
             angle = unit.rotation;
             last = now;
-            moving = Mathf.lerp(moving, speed, speed > moving ? 0.62f : 0.17f);
             bank = Mathf.lerp(bank, turn / 24f, 0.48f);
             aeration = moving;
-            if (!dived && speed > 0.55f && Math.abs(bank) > 0.055f && now - foamStart >= 32f) {
+            if (!dived && moving > 0.55f && Math.abs(bank) > 0.055f && now - foamStart >= 32f) {
                 // A small stock ripple breaks away on the outside of the turn.
                 float side = Mathf.sign(bank) * halfBeam;
                 foamX = unit.x + Mathf.sinDeg(angle) * side;
@@ -408,7 +419,7 @@ public final class WaterRenderer {
             ys[cursor] = unit.y - Mathf.sinDeg(angle) * stern;
             headings[cursor] = angle;
             turns[cursor] = turn / 24f;
-            strengths[cursor] = speed;
+            strengths[cursor] = moving;
             births[cursor] = now;
         }
 
@@ -433,7 +444,11 @@ public final class WaterRenderer {
         void breakers() {
             boolean wash = waves.mode == 3;
             if (samples == 0 || (!wash && moving < 0.035f)) return;
-            float strength = wash ? wash() : Mathf.sqrt(moving);
+            // Dynamic pressure scales with speed squared. Ease the response
+            // toward saturation at cruise so moderate wakes remain visible.
+            // Never scale the existing height or velocity of free waves.
+            float pressure = moving * moving;
+            float strength = wash ? wash() : pressure * (2f - pressure);
             if (strength <= 0f) return;
             float fade = lost < 0f ? 1f : Mathf.clamp(1f - (now - lost) / 66f);
             float rot = lost < 0f ? unit.rotation : heading;

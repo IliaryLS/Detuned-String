@@ -40,7 +40,7 @@ final class WaterReflection extends Shader {
         return 127 + Math.round(127f * level);
     }
 
-    private static final Blending unshadow = new Blending(Gl.dstColor, Gl.one, Gl.zero, Gl.one);
+    private static final Blending unshadow = new Blending(Gl.dstColor, Gl.oneMinusSrcAlpha, Gl.zero, Gl.one);
     private static final int bank = 0, lift = 1, silhouette = 2, mirror = 3;
     private boolean water, ice;
     private final Seq<Unit> images = new Seq<>();
@@ -54,14 +54,16 @@ final class WaterReflection extends Shader {
     private int pass;
     private final WaterProjection surface;
     private final WaterWaves field;
+    private final Sunlight sun;
     private final Rect bounds = new Rect();
     private final float[] quad = new float[24];
     private Team viewer;
 
-    WaterReflection(WaterProjection surface, WaterWaves field) {
+    WaterReflection(WaterProjection surface, WaterWaves field, Sunlight sun) {
         super(tree.get("shaders/detuned-string-reflection.vert").readString(),
             tree.get("shaders/detuned-string-reflection.frag").readString().replace("// WAVE_FIELD", WaterWaves.common()));
         this.field = field;
+        this.sun = sun;
         this.surface = surface;
         // Generated floor edges use the same alpha stencil regardless of their colour.
         stencil = Core.atlas.find("edge-stencil", "stone-edge");
@@ -87,8 +89,8 @@ final class WaterReflection extends Shader {
 
     void add(Unit u) {
         if (u.type.region == null || !u.type.region.found()) return;
-        images.add(u);
-        if (!water || (!u.isFlying() && u.type.shadowElevation <= 0f)) return;
+        if (water || ice) images.add(u);
+        if ((!water && sun.companion <= 0f) || (!u.isFlying() && u.type.shadowElevation <= 0f)) return;
         // Match UnitType.draw. Queue one correction per native layer after all of that
         // layer's stock shadows, but before its units, weapons and cell lights.
         float z = Math.min(Layer.darkness, (u.elevation > 0.5f ? u.type.flyingLayer : u.type.groundLayer) - 1f);
@@ -117,7 +119,7 @@ final class WaterReflection extends Shader {
         float z = Draw.z();
         // Every reflected image belongs to the surface, below ships and wrecks.
         // Only stock shadow compensation follows its caster's drawing layer.
-        Draw.draw(Layer.debris - 0.72f, this::drawBanks);
+        if (water || ice) Draw.draw(Layer.debris - 0.72f, this::drawBanks);
         Draw.draw(Layer.debris - 0.70f, () -> drawImages(images, false));
         Draw.z(z);
     }
@@ -127,6 +129,10 @@ final class WaterReflection extends Shader {
         setUniformf("u_time", Time.time);
         setUniformf("u_motion", renderer.animateWater ? 1f : 0f);
         setUniformi("u_pass", pass);
+        setUniformf("u_companion", sun.companion);
+        float x = UnitType.shadowTX, y = UnitType.shadowTY;
+        setUniformf("u_delta", x - y * sun.primary.x, y - y * sun.primary.y,
+            x - y * sun.secondary.x, y - y * sun.secondary.y);
         stencil.texture.bind(1);
         Gl.activeTexture(Gl.texture0);
         setUniformi("u_stencil", 1);
@@ -174,7 +180,7 @@ final class WaterReflection extends Shader {
         Draw.shader(this);
         try {
             Draw.blend(restoreShadow ? unshadow : Blending.normal);
-            if (water) {
+            if (water || restoreShadow) {
                 pass = restoreShadow ? lift : silhouette;
                 for (Unit u : units) project(u);
                 Draw.flush();
@@ -235,18 +241,28 @@ final class WaterReflection extends Shader {
         float height = lamp == null ? h : Math.max(h, lamp.height * lamp.scl());
         // Allow space for both components of the normal and stretched lights.
         float pad = !frozen && !undo && (field.active() || !waves.isEmpty()) ? 5f : 0f;
+        boolean split = undo && sun.companion > 0f;
+        if (split) pad = 2f + 4f * elevation;
         float rx = (Math.abs(c) * width + Math.abs(s) * height) / 2f + Math.max(2f, pad);
         float ry = (Math.abs(s) * width + Math.abs(c) * height) / 2f + pad;
         int left = World.toTile(x - rx), right = World.toTile(x + rx);
         int bottom = World.toTile(y - ry), top = World.toTile(y + ry);
         boolean prepared = false;
         for (int j = bottom; j <= top; j++) for (int i = left; i <= right; i++) {
-            if (frozen ? !surface.ice(i, j) : !surface.water(i, j)) continue;
+            boolean wet = water && !frozen && surface.water(i, j);
+            if (split && !wet) {
+                Tile tile = world.tile(i, j);
+                if (tile == null || !tile.floor().canShadow ||
+                    (state.rules.fog && !fogControl.isVisibleTile(viewer, i, j))) continue;
+            } else if (frozen ? !surface.ice(i, j) : !wet) continue;
             if (!prepared) {
                 material(r, lamp, u);
                 prepared = true;
             }
-            int n = frozen || undo ? 1 : density(i, j), shore = shore(i, j, frozen);
+            int n = frozen || undo ? 1 : density(i, j), shore = split && !wet ? 0 : shore(i, j, frozen);
+            // The lift pass has no hull lighting. Use RG for height and coast coverage.
+            int red = undo ? Math.round(Mathf.clamp(elevation / 4f) * 255f) : fore;
+            int green = undo ? (wet ? 255 : 0) : side;
             float gloss = undo ? Pal.shadow.a : !frozen ? 0.49f :
                 world.tile(i, j).floor() == Blocks.iceSnow ? 0.38f : 0.54f;
             for (int cell = 0; cell < n * n; cell++) {
@@ -256,7 +272,7 @@ final class WaterReflection extends Shader {
                     // The reflecting plane reverses altitude, not map Y. Translate
                     // the footprint without changing its bearing or aspect ratio.
                     float fade = undo ? 1f : Mathf.clamp(0.87f + 0.24f * dy / bodyRy);
-                    quad[q + 2] = Color.toFloatBits(fore, side, aircraft ? 255 : 0, (int)(255f * gloss * fade * alpha));
+                    quad[q + 2] = Color.toFloatBits(red, green, aircraft ? 255 : 0, (int)(255f * gloss * fade * alpha));
                     quad[q + 3] = 0.5f + (dx * c + dy * s) / w;
                     quad[q + 4] = 0.5f + (dx * s - dy * c) / h;
                 }
