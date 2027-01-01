@@ -51,12 +51,12 @@ final class WaterWaves {
     int mode;
 
     WaterWaves(WaterProjection surface, WaterContacts contacts, Sunlight sun) {
-        this.sun = sun;
         this.contacts = contacts;
         weather = new WaterWeather(surface);
         Events.run(EventType.Trigger.postDraw, weather::restore);
         Events.run(EventType.Trigger.update, weather::restore);
         this.surface = surface;
+        this.sun = sun;
     }
 
     // Extend the installed liquid shader's sampling coordinates, preserving its
@@ -96,10 +96,16 @@ final class WaterWaves {
         @Override public void apply() {
             super.apply();
             uniforms(this);
-            float b = sun.companion, a = 1f - b;
+            // Superpose both slope responses. Neither the wave solver nor
+            // the coordinates sampled for refraction depend on sunlight.
             float gain = WaterSettings.lighting();
-            setUniformf("u_incident", gain * Sunlight.sy * (a * sun.primary.x + b * sun.secondary.x),
-                gain * Sunlight.sy * (a * sun.primary.y + b * sun.secondary.y), gain);
+            if (sun.binary()) {
+                float a = sun.shares.x, b = sun.shares.y;
+                setUniformf("u_incident", gain * Sunlight.sy * (a * sun.primary.x + b * sun.secondary.x),
+                    gain * Sunlight.sy * (a * sun.primary.y + b * sun.secondary.y), gain * (a + b));
+            } else {
+                setUniformf("u_incident", -0.678f * gain, -0.735f * gain, gain);
+            }
         }
     }
 

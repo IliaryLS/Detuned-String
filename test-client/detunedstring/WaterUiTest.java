@@ -35,6 +35,7 @@ import mindustry.game.EventType;
 import mindustry.game.Rules;
 import mindustry.game.Team;
 import mindustry.gen.*;
+import mindustry.type.Sector;
 import mindustry.ui.Styles;
 import mindustry.world.Tile;
 import mindustry.world.blocks.defense.Radar.RadarBuild;
@@ -898,9 +899,94 @@ public class WaterUiTest extends ClientLauncher {
         check(change[0] <= 3 && change[1] > change[0] + 1 && change[2] > change[1] + 2, "sharp coast on " + name);
     }
 
+    private java.lang.reflect.Field timeScale;
+    private double oldScale;
+    private Sector ringSector;
+    private float oldSolar;
+    private final Color oldAmbient = new Color();
+    private boolean oldLighting;
+    private long epoch;
+    private mindustry.graphics.Shaders.LightShader lightShader;
+
+    // These Eclipse Shoal transits are also projected onto the actual globe by SkyRingUiTest.
+    private void transit(boolean primary) {
+        try {
+            var loader = state.rules.planet.getClass().getClassLoader();
+            if (primary) {
+                var eph = loader.loadClass("detunedstring.world.planet.TidalEphemeris");
+                timeScale = eph.getField("timeScale");
+                epoch = eph.getField("EPOCH_MILLIS").getLong(null);
+                oldScale = timeScale.getDouble(null);
+                oldSolar = state.rules.solarMultiplier;
+                oldAmbient.set(state.rules.ambientLight);
+                oldLighting = state.rules.lighting;
+                lightShader = mindustry.graphics.Shaders.light;
+                ringSector = state.rules.planet.sectors.get(2);
+            }
+            double day = (primary ? 91 : 734) / 144d;
+            Vec2 pair = new Vec2();
+            loader.loadClass("detunedstring.world.planet.SkyRingLayout")
+                .getMethod("transmissionAt", Sector.class, double.class, Vec2.class)
+                .invoke(null, ringSector, day, pair);
+            check(pair.epsilonEquals(primary ? .08f : 1f, primary ? 1f : .08f, .01f), "wrong transit");
+            setDay(day);
+            System.out.printf("[RING] sector=%d day=%.5f transmission=%s%n", ringSector.id, day, pair);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private void setDay(double day) {
+        try {
+            timeScale.setDouble(null, day * 86_400_000d / (System.currentTimeMillis() - epoch));
+        } catch (IllegalAccessException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private void skyFrame(String name, float low, float high, boolean warm) {
+        check(mindustry.graphics.Shaders.light == lightShader, "light shader leaked after " + name);
+        shot("chorda-" + name);
+        byte[] px = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+        float r = channelRatio(px, 64, 60, 0);
+        float g = channelRatio(px, 64, 60, 1);
+        float b = channelRatio(px, 64, 60, 2);
+        System.out.printf("[AMBIENT] %s RGB relative to baseline %.3f %.3f %.3f%n", name, r, g, b);
+        check(g >= low && g <= high, "ambient brightness " + name);
+        check(warm ? r > b + .03f : b > r + .03f, "ambient temperature " + name);
+        check(state.rules.solarMultiplier == oldSolar, "changed solar multiplier");
+    }
+
+    private float channelRatio(byte[] pixels, float x, float y, int channel) {
+        Vec2 p = Core.camera.project(x * tilesize, y * tilesize);
+        int before = 0, after = 0;
+        for (int j = -2; j <= 2; j++) for (int i = -5; i <= 5; i++) {
+            int n = ((Math.round(p.y) + j) * 1280 + Math.round(p.x) + i) * 4 + channel;
+            before += bare[n] & 255;
+            after += pixels[n] & 255;
+        }
+        return (float)after / before;
+    }
+
+    private void checkTransit(boolean primary) {
+        shot(primary ? "chorda-ring-yaoyang" : "chorda-ring-chaoyang");
+        var pixels = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+        float ground = channelRatio(pixels, 64, 60, 1);
+        float water = channelRatio(pixels, 59, 45, 1);
+        float shade = channelRatio(pixels, 71, 56.25f, 1);
+        float warmth = channelRatio(pixels, 64, 60, 0) - channelRatio(pixels, 64, 60, 2);
+        System.out.printf("[RING] ground=%.3f water=%.3f shaded=%.3f warmth=%.3f%n", ground, water, shade, warmth);
+        check(ground < 0.98f && water < 0.98f, "no eclipse over grass or water");
+        check(primary ? warmth < -0.03f : warmth > 0.02f, "wrong star temperature");
+        check(shade > ground + 0.015f, "ring darkened the map without reducing the wall's shadow");
+        check(state.rules.solarMultiplier == oldSolar && state.rules.ambientLight.equals(oldAmbient),
+            "ring mutated gameplay lighting");
+        state.rules.sector = null;
+    }
+
     private void lighting(int tick) {
-        if (tick > 85) {
-            materials(tick - 86);
+        if (tick > 119) {
+            materials(tick - 120);
             return;
         }
         if (tick > 0) check(stock == mindustry.graphics.Shaders.darkness, "stock darkness shader not restored");
@@ -1050,9 +1136,93 @@ public class WaterUiTest extends ClientLauncher {
             }
             case 85 -> {
                 shot("chorda-twin-stock");
-                Core.settings.put(key, false);
                 Core.settings.put(sideKey, true);
+                transit(true);
+            }
+            case 87, 91 -> {
+                bare = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                state.rules.sector = ringSector;
+            }
+            case 89 -> {
+                checkTransit(true);
+                transit(false);
+            }
+            case 93 -> checkTransit(false);
+            case 95 -> {
+                var pixels = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                check(Math.abs(channelRatio(pixels, 64, 60, 1) - 1f) < 0.01f, "ring persisted without a sector");
+                System.out.println("[PASS] Independent ring transits, surface tint, shadow contrast and sector exit");
+                state.rules.sector = ringSector;
+                setDay(.74);
+            }
+            case 97 -> {
+                shot("chorda-noon");
+                bare = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                setDay(.47);
+            }
+            case 99 -> {
+                skyFrame("twilight", .68f, .99f, true);
+                setDay(0d);
+            }
+            case 101 -> {
+                skyFrame("night", .45f, .74f, false);
+                state.rules.lighting = true;
+                state.rules.ambientLight.set(.01f, .01f, .04f, .65f);
+                state.rules.sector = null;
+            }
+            case 103 -> {
+                check(renderer.lights.enabled(), "native light pass unavailable");
+                bare = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                state.rules.sector = ringSector;
+            }
+            case 105 -> {
+                skyFrame("native-night", .95f, 1.30f, false);
+                check(state.rules.ambientLight.a == .65f, "overwrote campaign ambient alpha");
+                state.rules.ambientLight.set(.07f, .10f, .16f, .78f);
+            }
+            case 107 -> {
+                bare = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                check(state.rules.ambientLight.a == .78f, "overwrote ruins lighting");
+                state.rules.ambientLight.a = .11f;
+            }
+            case 109 -> {
+                var pixels = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                check(channelRatio(pixels, 64, 60, 1) > 1.4f && state.rules.ambientLight.a == .11f,
+                    "ignored scripted restoration");
+                state.rules.ambientLight.set(oldAmbient);
+                state.rules.lighting = oldLighting;
+                state.rules.sector = null;
+            }
+            case 111 -> {
+                check(mindustry.graphics.Shaders.light == lightShader, "leaked ambient shader");
+                setDay(91 / 144d);
+                Core.settings.put("detuned-string-sky-light", false);
+            }
+            case 113 -> {
+                bare = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                state.rules.sector = ringSector;
+            }
+            case 115 -> {
+                byte[] px = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
+                check(Math.abs(channelRatio(px, 64, 60, 1) - 1f) < .01f, "environment toggle left a tint");
+                check(channelRatio(px, 71, 56.25f, 1) > 1.04f, "environment toggle disabled eclipse shadows");
+                Core.settings.put(sideKey, false);
+                Core.settings.put("detuned-string-sky-light", true);
+            }
+            case 117 -> {
+                skyFrame("ambient-only", .60f, .85f, false);
+                Core.settings.put(sideKey, true);
+                state.rules.sector = null;
+            }
+            case 119 -> {
+                try {
+                    timeScale.setDouble(null, oldScale);
+                } catch (IllegalAccessException e) {
+                    throw new AssertionError(e);
+                }
+                Core.settings.put(key, false);
                 state.rules.planet = Planets.serpulo;
+                System.out.println("[PASS] Binary noon, twilight, night, native light mask, scripted restoration and independent switches");
             }
         }
     }

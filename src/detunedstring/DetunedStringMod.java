@@ -34,6 +34,7 @@ import detunedstring.world.blocks.entangle.EntangleNetwork;
 import detunedstring.world.blocks.entangle.EntangleVaultBlock;
 import detunedstring.world.blocks.entangle.OperatorSynthesizerBlock;
 import detunedstring.world.campaign.CampaignStorySystem;
+import detunedstring.world.campaign.SkyRingMission;
 import detunedstring.world.command.BuildingCommandSystem;
 import detunedstring.world.doralia.DoraliaSystem;
 import detunedstring.world.blocks.heat.DetunedHeatReleaserBlock;
@@ -42,6 +43,7 @@ import detunedstring.world.blocks.heat.GeothermalCollector;
 import detunedstring.world.heat.HeatProduction;
 import detunedstring.world.heat.OverheatSystem;
 import detunedstring.world.mcv.McvSystem;
+import detunedstring.world.planet.SkyRingLayout;
 import detunedstring.world.radar.AirRadar;
 import detunedstring.world.radar.RadarStats;
 import detunedstring.world.water.WaterSurface;
@@ -84,10 +86,12 @@ public class DetunedStringMod extends Mod {
         McvSystem.registerEvents();
         DoraliaSystem.registerEvents();
         CampaignStorySystem.registerEvents();
+        SkyRingMission.registerEvents();
         InterplanetaryWarpFx.registerEvents();
         WaterSurface.registerEvents();
         if (!Vars.headless) new WaterRenderer(SubmarineUnitType::belowSurface,
-            (u, viewer) -> u.type instanceof StealthAircraftType air && air.concealed(u, viewer));
+            (u, viewer) -> u.type instanceof StealthAircraftType air && air.concealed(u, viewer),
+            SkyRingLayout::daylight);
         OverheatSystem.registerEvents();
         McvDeployPlacement.registerEvents();
         BuildingCommandSystem.registerEvents();

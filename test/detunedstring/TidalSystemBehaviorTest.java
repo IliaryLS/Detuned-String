@@ -1,10 +1,13 @@
 package detunedstring;
 
 import arc.math.Mathf;
+import arc.math.geom.Mat3D;
+import arc.math.geom.Vec2;
 import arc.math.geom.Vec3;
 import mindustry.Vars;
 import mindustry.mod.Mods;
 import mindustry.type.Planet;
+import mindustry.type.Sector;
 
 import java.io.File;
 import java.lang.reflect.Method;
@@ -28,8 +31,9 @@ public class TidalSystemBehaviorTest {
         test4TideworldGeneratorOceanCoverage();
         test5TidalEphemerisEpochMath();
         test6InterplanetaryWarpCurves();
+        test7RingShadows();
 
-        System.out.println("ALL 6 TIDAL SYSTEM BEHAVIORAL TESTS PASSED!");
+        System.out.println("ALL 7 TIDAL SYSTEM BEHAVIORAL TESTS PASSED!");
     }
 
     private static Planet findPlanet(String baseName) {
@@ -98,9 +102,32 @@ public class TidalSystemBehaviorTest {
         float[] verts = (float[]) build.invoke(null, 1.0f);
         assertTrue(verts != null && verts.length > 0, "T3: SkyRingMesh geometry must be non-empty");
         assertTrue(verts.length % floatsPerTri == 0, "T3: buffer length must be a multiple of triangle stride (" + floatsPerTri + ")");
+        verifyFaces(verts, floatsPerVertex);
+        Method debris = loaded.loader.loadClass("detunedstring.graphics.g3d.SkyRingGeometry")
+            .getMethod("debris", float.class, int.class);
+        int stride = floatsPerVertex + 3;
+        for (int group = 0; group < 3; group++) {
+            float[] shards = (float[])debris.invoke(null, 1f, group);
+            verifyFaces(shards, stride);
+            float span = 0f;
+            for (int i = 0; i < shards.length; i += stride) {
+                int p = i + floatsPerVertex;
+                float pivot = Mathf.len(shards[p], shards[p + 2]);
+                assertTrue(pivot > 1.25f && pivot < 1.65f, "T3: invalid independent debris pivot");
+                int first = p - (i / stride % 3) * stride;
+                for (int axis = 0; axis < 3; axis++) {
+                    assertTrue(shards[p + axis] == shards[first + axis], "T3: tumbling would split a triangle");
+                }
+                float distance = Vec3.len(shards[i] - shards[p], shards[i + 1] - shards[p + 1], shards[i + 2] - shards[p + 2]);
+                assertTrue(distance < .08f, "T3: debris rotating about a distant pivot");
+                span = Math.max(span, distance);
+            }
+            assertTrue(span > .045f, "T3: missing large wreckage assembly");
+        }
 
         float minR = Float.MAX_VALUE;
         float maxR = 0f;
+        int masts = 0;
         int vertCount = verts.length / floatsPerVertex;
         for (int i = 0; i < vertCount; i++) {
             int base = i * floatsPerVertex;
@@ -112,10 +139,17 @@ public class TidalSystemBehaviorTest {
             float nz = verts[base + 5];
             assertTrue(Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(z), "T3: non-finite vertex position");
             assertTrue(Float.isFinite(nx) && Float.isFinite(ny) && Float.isFinite(nz), "T3: non-finite vertex normal");
+            float angle = (float)Math.toDegrees(Math.atan2(z, x));
+            assertTrue(angle < 49f || angle > 68f, "T3: fixed structure bridges the main fracture");
+            if (Math.abs(y) > .075f) {
+                if (angle > 33f && angle < 38f) masts |= y > 0 ? 1 : 2;
+                if (angle > 78f && angle < 83f) masts |= y > 0 ? 4 : 8;
+            }
             float rad = Mathf.sqrt(x * x + z * z);
             if (rad < minR) minR = rad;
             if (rad > maxR) maxR = rad;
         }
+        assertTrue(masts == 15, "T3: both terminals need masts above and below the deck");
         assertTrue(minR >= 1.25f && maxR <= 1.65f,
             "T3: ring radial bounds must stay inside [1.25, 1.65], got [" + minR + ", " + maxR + "]");
 
@@ -133,6 +167,18 @@ public class TidalSystemBehaviorTest {
 
         System.out.printf("[PASS] Test 3: SkyRingMesh valid (%d verts, r=[%.3f, %.3f], gaps=%d/216)%n",
             vertCount, minR, maxR, gapCount);
+    }
+
+    private static void verifyFaces(float[] data, int stride) {
+        assertTrue(data.length > 0 && data.length % (3 * stride) == 0, "T3: incomplete triangle");
+        Vec3 u = new Vec3(), v = new Vec3(), n = new Vec3();
+        for (int i = 0; i < data.length; i += 3 * stride) {
+            int b = i + stride, c = b + stride;
+            u.set(data[b] - data[i], data[b + 1] - data[i + 1], data[b + 2] - data[i + 2]);
+            v.set(data[c] - data[i], data[c + 1] - data[i + 1], data[c + 2] - data[i + 2]);
+            n.set(data[i + 3], data[i + 4], data[i + 5]);
+            assertTrue(u.crs(v).nor().dot(n) > 0.999f, "T3: back-facing or degenerate triangle");
+        }
     }
 
     private static void test4TideworldGeneratorOceanCoverage() throws Exception {
@@ -223,6 +269,42 @@ public class TidalSystemBehaviorTest {
         assertNear(zEnd, 1.15f, 0.01f, "T6: warp zoom end must settle near 1.15");
 
         System.out.println("[PASS] Test 6: InterplanetaryWarpFx alpha & zoom easing curves verified");
+    }
+
+    private static float rayThrough(Method sample, float angle, float radius) throws Exception {
+        float x = Mathf.cosDeg(angle), z = Mathf.sinDeg(angle);
+        Vec3 p = new Vec3(.8660254f * x, .5f, .8660254f * z);
+        Vec3 ray = new Vec3(x * radius, 0f, z * radius).sub(p).nor();
+        return (float)sample.invoke(null, p, ray);
+    }
+
+    private static void test7RingShadows() throws Exception {
+        Class<?> layout = loaded.loader.loadClass("detunedstring.world.planet.SkyRingLayout");
+        Method sample = layout.getMethod("transmission", Vec3.class, Vec3.class);
+        for (float r : new float[]{1.35f, 1.435f, 1.52f}) {
+            assertNear(rayThrough(sample, 59f, r), 1f, .001f, "T7: light must pass through the main break");
+            assertTrue(rayThrough(sample, 130f, r) < .65f, "T7: intact tiers must shade the planet");
+        }
+        for (float a : new float[]{202f, 305f}) {
+            float bridge = rayThrough(sample, a, 1.435f);
+            assertTrue(bridge > .7f && bridge < .95f, "T7: trusses must only partially block sunlight");
+        }
+        assertNear(rayThrough(sample, 130f, 1.385f), 1f, .001f, "T7: clear channel between tiers");
+        assertNear((float)sample.invoke(null, Vec3.Y, Vec3.X), 1f, .001f, "T7: grazing incidence");
+        assertNear((float)sample.invoke(null, Vec3.Y, Vec3.Y), 1f, .001f, "T7: ring behind observer");
+
+        Method orientation = layout.getMethod("orientation", double.class, Mat3D.class);
+        Mat3D pose = (Mat3D)orientation.invoke(null, 0d, new Mat3D());
+        Mat3D later = (Mat3D)orientation.invoke(null, 2.501 / 24d, new Mat3D());
+        assertTrue(Mat3D.rot(Vec3.X.cpy(), pose).dst(Mat3D.rot(Vec3.X.cpy(), later)) < .001f,
+            "T7: orbital rotation must not inherit the planet's daily spin");
+        Method at = layout.getMethod("transmissionAt", Sector.class, double.class, Vec2.class);
+        Vec2 lights = new Vec2();
+        for (Sector sector : new Sector[]{null, mindustry.content.Planets.serpulo.sectors.first()}) {
+            at.invoke(null, sector, 0d, lights.setZero());
+            assertTrue(lights.x == 1f && lights.y == 1f, "T7: non-Chorda surface must remain unchanged");
+        }
+        System.out.println("[PASS] Test 7: shared ring gaps, trusses, orbital frame and non-Chorda fallback");
     }
 
     private static void assertTrue(boolean cond, String msg) {

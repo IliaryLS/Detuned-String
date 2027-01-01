@@ -1,11 +1,16 @@
 package detunedstring;
 
+import arc.Events;
 import arc.files.Fi;
+import arc.util.Time;
 import mindustry.Vars;
 import mindustry.content.Blocks;
 import mindustry.content.TechTree;
+import mindustry.content.UnitTypes;
+import mindustry.entities.units.BuildPlan;
 import mindustry.io.SaveIO;
 import mindustry.game.Team;
+import mindustry.game.EventType;
 import mindustry.io.JsonIO;
 import mindustry.maps.generators.FileMapGenerator;
 import mindustry.type.Planet;
@@ -22,7 +27,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * Headless Mindustry v160.8 behavioral test suite for the 4 Chorda campaign SectorPresets,
+ * Headless Mindustry v160.8 behavioral test suite for the Chorda campaign SectorPresets,
  * TechTree progression chain, and clean patch-free migrated .msav map assets.
  */
 public class CampaignSectorBehaviorTest {
@@ -49,7 +54,8 @@ public class CampaignSectorBehaviorTest {
         test5MigratedMapsAndSectorEntry(seawater);
         test6SeawaterBehaviorAndScope(seawater);
 
-        System.out.println("ALL 6 CAMPAIGN SECTOR BEHAVIORAL TESTS PASSED!");
+        test7OrbitalReconstruction();
+        System.out.println("ALL 7 CAMPAIGN SECTOR BEHAVIORAL TESTS PASSED!");
     }
 
     private static void test1SectorPresetsAndGeography() {
@@ -78,6 +84,8 @@ public class CampaignSectorBehaviorTest {
         SectorPreset s4 = Vars.content.sector(names[3]);
         assertTrue(!chorda.alwaysUnlocked, "T1: Chorda must require Interplanetary Accelerator (alwaysUnlocked=false)");
         assertTrue(!first.alwaysUnlocked, "T1: broken-moon-islands must require Interplanetary Accelerator (alwaysUnlocked=false)");
+        assertTrue(!first.addStartingItems && s2.addStartingItems && s3.addStartingItems && s4.addStartingItems,
+            "T1: only the accelerator landing must retain its launch cargo");
         assertTrue(mindustry.content.Planets.serpulo.launchCandidates.contains(chorda),
             "T1: Serpulo launchCandidates must include Chorda");
         assertTrue(chorda.generator.allowAcceleratorLanding(first.sector),
@@ -401,6 +409,69 @@ public class CampaignSectorBehaviorTest {
             }
         }
         System.out.println("[PASS] Test 6: Seawater mechanics, spawn overlays and campaign generation boundary");
+    }
+
+    private static void test7OrbitalReconstruction() {
+        Vars.logic.reset();
+        SectorPreset preset = Vars.content.sector("detuned-string-sky-ring-hub");
+        SectorPreset city = Vars.content.sector("detuned-string-everlasting-city");
+        var s = preset.sector;
+        assertTrue(s.planet == city.planet && s.id == 92 && s.tile.corners.length == 0 && s.near().isEmpty(),
+            "T7: the orbital sector must not replace a surface hex");
+        assertTrue(findChild(city.techNode, preset) != null && preset.techNode.objectives.contains(o ->
+            o instanceof mindustry.game.Objectives.SectorComplete complete && complete.preset == city),
+            "T7: restoration must follow Everlasting City");
+        assertTrue(!s.planet.generator.allowAcceleratorLanding(s) && preset.addStartingItems, "T7: accelerator bypass");
+        s.clearInfo();
+        Vars.world.loadSector(s);
+        Vars.logic.play();
+        assertTrue(Vars.state.rules.sector == s && Vars.world.width() == 144 && Team.sharded.core() != null,
+            "T7: orbital landing failed");
+        assertTrue(!s.isCaptured() && !s.isAttacked() && !s.hasEnemyBase() && !Vars.state.rules.waves,
+            "T7: peaceful landing must not grant instant capture");
+        int[] captures = {0};
+        Events.on(EventType.SectorCaptureEvent.class, e -> {
+            if (e.sector == s) captures[0]++;
+        });
+        Fi file = Vars.saveDirectory.child("sector-test-sky-ring-hub.msav");
+        SaveIO.write(file);
+        Vars.logic.reset();
+        SaveIO.load(file);
+        Vars.state.set(mindustry.core.GameState.State.playing);
+        assertTrue(Vars.state.rules.sector == s && !s.isCaptured(), "T7: lost orbital sector on reload");
+        var projector = Vars.world.build(84, 72);
+        assertTrue(projector != null && projector.block == Blocks.forceProjector, "T7: missing repair target");
+        var builder = UnitTypes.poly.create(Team.sharded);
+        builder.set(projector);
+        builder.add();
+        builder.plans.add(new BuildPlan(85, 73)); // corner of the projector
+        builder.plans.add(new BuildPlan(63, 69));
+        builder.plans.add(new BuildPlan(76, 72));
+        builder.plans.add(new BuildPlan(82, 71)); // decorative lamp
+        Events.fire(EventType.Trigger.beforeGameUpdate);
+        assertTrue(builder.plans.size == 1 && builder.plans.first().x == 82, "T7: protection must be local to repair equipment");
+        Time.delta = 1f;
+        // Drive the recovery timer directly. The desktop test supplies power through real nodes.
+        projector.power.status = projector.efficiency = 1f;
+        for (int i = 0; i < 240; i++) Events.fire(EventType.Trigger.update);
+        projector.power.status = 0f;
+        Events.fire(EventType.Trigger.update);
+        projector.power.status = 1f;
+        for (int i = 0; i < 299; i++) Events.fire(EventType.Trigger.update);
+        assertTrue(!s.isCaptured() && captures[0] == 0, "T7: intermittent power counted as stable supply");
+        for (int i = 0; i < 60; i++) Events.fire(EventType.Trigger.update);
+        assertTrue(s.isCaptured() && captures[0] == 1, "T7: repair did not complete exactly once");
+        builder.plans.add(new BuildPlan(84, 72));
+        Events.fire(EventType.Trigger.beforeGameUpdate);
+        assertTrue(builder.plans.size == 2, "T7: equipment still protected after repair");
+        builder.remove();
+        SaveIO.write(file);
+        Vars.logic.reset();
+        s.loadInfo();
+        SaveIO.load(file);
+        Vars.state.set(mindustry.core.GameState.State.playing);
+        assertTrue(Vars.state.rules.sector == s && s.isCaptured() && captures[0] == 1, "T7: repair lost on reload");
+        System.out.println("[PASS] Orbital landing, interrupted repair, single capture and save round-trip");
     }
 
     private static void assertTrue(boolean cond, String msg) {

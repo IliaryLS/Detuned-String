@@ -2,7 +2,7 @@
 uniform sampler2D u_texture;
 uniform int u_pass;
 uniform vec4 u_delta;
-uniform float u_companion;
+uniform vec2 u_shares;
 uniform float u_darkness;
 uniform vec4 u_lightArea;
 uniform sampler2D u_lights;
@@ -154,8 +154,8 @@ void reflectSurface(){
         // A faint directional shadow under aircraft still indicates altitude.
         float mask = iconAlpha(v_region.xy) * v_point.w;
         float target = mask;
-        if(u_companion > 0.0){
-            target = mix(shifted(u_delta.xy), shifted(u_delta.zw), u_companion) * v_point.w;
+        if(u_shares.y > 0.0 || u_shares.x < 1.0){
+            target = dot(vec2(shifted(u_delta.xy), shifted(u_delta.zw)), u_shares) * v_point.w;
         }
         target *= 1.0 - v_edge.g * wet * (1.0 - 0.12 * v_edge.b);
         // Destination already contains (1-mask). Correct that factor once,

@@ -16,10 +16,9 @@ import mindustry.game.Objectives;
 import mindustry.type.ItemStack;
 import mindustry.type.Planet;
 import mindustry.type.SectorPreset;
-import mindustry.world.blocks.campaign.Accelerator;
 
 /**
- * Grafts all researchable Detuned String items, liquids, buildable blocks, units, and the 4 Chorda
+ * Grafts all researchable Detuned String items, liquids, buildable blocks, units, and the Chorda
  * campaign sectors into the vanilla Serpulo tech tree, and shares the complete tree with Chorda.
  */
 public final class DetunedTechTree {
@@ -157,18 +156,12 @@ public final class DetunedTechTree {
             unit("mygalix"),
             unit("therap"));
 
-        // === Chorda Campaign Sectors (4) ===
+        // === Chorda campaign and post-war reconstruction ===
         // Players must reach Broken Moon Islands via Serpulo's Interplanetary Accelerator
         Planet chorda = DetunedPlanets.chorda;
+        // An explicit Accelerator.launchCandidates belongs to that block on *every* planet.
         if (chorda != null) {
-            if (!Planets.serpulo.launchCandidates.contains(chorda)) {
-                Planets.serpulo.launchCandidates.add(chorda);
-            }
-            if (Blocks.interplanetaryAccelerator instanceof Accelerator acc
-                && acc.launchCandidates != null
-                && !acc.launchCandidates.contains(chorda)) {
-                acc.launchCandidates.add(chorda);
-            }
+            Planets.serpulo.launchCandidates.addUnique(chorda);
         }
 
         SectorPreset s1 = DetunedSectors.brokenMoonIslands;
@@ -182,8 +175,10 @@ public final class DetunedTechTree {
                 Seq.with(new Objectives.SectorComplete(s1)), false);
             TechTree.TechNode n3 = attachRaw(index, n2, s3, ItemStack.empty,
                 Seq.with(new Objectives.SectorComplete(s2)), false);
-            attachRaw(index, n3, s4, ItemStack.empty,
+            TechTree.TechNode city = attachRaw(index, n3, s4, ItemStack.empty,
                 Seq.with(new Objectives.SectorComplete(s3)), false);
+            attachRaw(index, city, DetunedSectors.skyRingHub, ItemStack.empty,
+                Seq.with(new Objectives.SectorComplete(s4)), false);
         }
 
         // Share full vanilla Serpulo + Detuned String tech tree onto Chorda

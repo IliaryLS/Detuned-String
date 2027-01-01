@@ -2,11 +2,13 @@ package detunedstring.graphics;
 
 import arc.Core;
 import arc.func.Boolf;
+import arc.func.Cons3;
 import arc.graphics.Blending;
 import arc.graphics.Color;
 import arc.graphics.Gl;
 import arc.graphics.Texture.TextureFilter;
 import arc.graphics.g2d.Draw;
+import arc.graphics.g2d.Fill;
 import arc.graphics.g2d.TextureRegion;
 import arc.graphics.gl.FrameBuffer;
 import arc.graphics.gl.Shader;
@@ -24,6 +26,7 @@ import mindustry.gen.Unit;
 import mindustry.graphics.Layer;
 import mindustry.graphics.Shaders;
 import mindustry.type.Planet;
+import mindustry.type.Sector;
 import mindustry.type.UnitType;
 import mindustry.world.Tile;
 import mindustry.world.meta.Attribute;
@@ -41,12 +44,21 @@ final class Sunlight {
     static final String lengthSetting = "detuned-string-shadow-length";
     static final String binarySetting = "detuned-string-binary-sun";
     static final String solarSetting = "detuned-string-solar-shadows";
+    static final String ambientSetting = "detuned-string-sky-light";
     private static final float length = Mathf.len(UnitType.shadowTX, UnitType.shadowTY);
     static final float sx = UnitType.shadowTX / length, sy = UnitType.shadowTY / length;
     private static final float stockLayer = Layer.block - 1f;
+    private static final Blending multiply = new Blending(Gl.dstColor, Gl.zero, Gl.zero, Gl.one);
     // Directions towards each star, in units of the vanilla vertical reach.
     final Vec2 primary = new Vec2(), secondary = new Vec2();
-    float companion;
+    // Shares of the *unobscured* light. Their sum can fall to zero behind the ring.
+    final Vec2 shares = new Vec2(1f, 0f);
+    private final Cons3<Sector, Vec2, Vec2> sky;
+    private final Vec2 transmission = new Vec2(), elevation = new Vec2();
+    private final Color daylight = new Color();
+    private final Color skyTint = new Color();
+    private float binaryDarkness;
+    private Shaders.LightShader localLight, previousLight;
     private float extent;
     private final Rect bounds = new Rect();
     private final float[] quad = new float[24];
@@ -65,13 +77,22 @@ final class Sunlight {
     private Team viewer;
     private Boolf<Tile> replaced;
 
+    Sunlight(Cons3<Sector, Vec2, Vec2> sky) {
+        this.sky = sky;
+    }
+
+    boolean binary() {
+        // Even a fully eclipsed companion leaves the first shadow off the vanilla axis.
+        return shares.y > 0f || shares.x < 1f;
+    }
+
     void load() {
         lightingPack = mods.locateMod("detuned-string-lighting") != null;
         try {
             shader = new Shader(tree.get("shaders/detuned-string-sun.vert"), tree.get("shaders/detuned-string-sun.frag")) {
                 @Override public void apply() {
                     setUniformf("u_rays", primary.x, primary.y, secondary.x, secondary.y);
-                    setUniformf("u_companion", companion);
+                    setUniformf("u_shares", shares);
                     setUniformf("u_length", scale);
                     setUniformi("u_unit", sprite == null ? 0 : 1);
                     if (sprite == null && footprint != null) {
@@ -92,6 +113,18 @@ final class Sunlight {
             };
             turretFilter = new Shader(tree.get("shaders/detuned-string-turret.vert"), Core.files.internal("shaders/default.frag"));
             replacement = new ShadowPass();
+            if (sky != null) localLight = new Shaders.LightShader() {
+                @Override public void apply() {
+                    // LightRenderer supplies the actual campaign / scripted ambient just before blitting.
+                    // Keep the stock shader's lamp mask and never modify the Rules object.
+                    boolean natural = Math.abs(ambient.r - .01f) < .004f && Math.abs(ambient.g - .01f) < .004f
+                        && Math.abs(ambient.b - .04f) < .004f;
+                    float t = skyTint.a * (natural ? 1f : 0.35f);
+                    setUniformf("u_ambient", Mathf.lerp(ambient.r, skyTint.r, t),
+                        Mathf.lerp(ambient.g, skyTint.g, t), Mathf.lerp(ambient.b, skyTint.b, t),
+                        natural ? binaryDarkness : ambient.a);
+                }
+            };
             Log.info("[detuned-string] Directional shadow shader ready.");
         } catch (RuntimeException ex) {
             dispose();
@@ -100,6 +133,7 @@ final class Sunlight {
     }
 
     void clear() {
+        restoreLight();
         if (replacement != null) replacement.restore();
         heights = reachMask = new int[0];
         if (footprint != null) footprint.dispose();
@@ -113,6 +147,8 @@ final class Sunlight {
         if (replacement != null) replacement.dispose();
         if (shader != null) shader.dispose();
         if (turretFilter != null) turretFilter.dispose();
+        if (localLight != null) localLight.dispose();
+        localLight = null;
         turretFilter = null;
         replacement = null;
         shader = null;
@@ -135,16 +171,24 @@ final class Sunlight {
         primary.set(sx / sy, 1f);
         secondary.set(primary);
         extent = 1f;
-        companion = 0f;
-        if (!enabled) return;
+        shares.set(1f, 0f);
+        transmission.set(1f, 1f);
+        elevation.set(1f, 1f);
+        skyTint.a = 0f;
         var planet = state.rules.sector == null ? state.rules.planet : state.rules.sector.planet;
+        boolean chorda = planet != null && planet.name.equals("detuned-string-chorda");
+        boolean localSky = chorda && sky != null && state.rules.sector != null && Core.settings.getBool(ambientSetting, true);
+        if (!enabled && !localSky) return;
         float a, b;
-        if (planet != null && planet.name.equals("detuned-string-chorda")) {
+        if (chorda) {
             Planet first = content.planet("detuned-string-yaoyang"), second = content.planet("detuned-string-chaoyang");
             if (first == null || second == null) return;
             float angle = planet.getOrbitAngle();
             a = star(primary, planet.orbitRadius, first.orbitRadius, first.getOrbitAngle() - angle, 1.70f);
             b = star(secondary, planet.orbitRadius, second.orbitRadius, second.getOrbitAngle() - angle, 0.75f);
+            if (sky != null && state.rules.sector != null) {
+                sky.get(state.rules.sector, transmission, elevation);
+            }
         } else if (lightingPack && Core.settings.getBool(binarySetting, false)) {
             // Standalone maps have no binary ephemeris. Use Chorda at quadrature.
             a = star(primary, 15f, 2.4f, 90f, 1.70f);
@@ -152,8 +196,102 @@ final class Sunlight {
         } else {
             return;
         }
-        companion = b / (a + b);
+        float companion = b / (a + b);
+        float sun = (1f - companion) * smooth((elevation.x + .04f) / .21f);
+        float tide = companion * smooth((elevation.y + .04f) / .21f);
+        if (enabled) shares.set(sun * transmission.x, tide * transmission.y);
+        if (localSky) {
+            ambient(companion, sun * (1f - transmission.x), tide * (1f - transmission.y));
+        }
         extent = Math.max(Math.max(primary.x, primary.y), Math.max(secondary.x, secondary.y));
+    }
+
+    private static float smooth(float value) {
+        float t = Mathf.clamp(value);
+        return t * t * (3f - 2f * t);
+    }
+
+    // The horizon cuts off a direct shadow before it removes the diffuse skylight.
+    // Yaoyang lights a warm dusk, Chaoyang a cooler one. A missing star reverses that tint.
+    private void ambient(float companion, float goldLoss, float blueLoss) {
+        float a = smooth((elevation.x + 0.24f) / 0.66f);
+        float b = smooth((elevation.y + 0.24f) / 0.66f);
+        float night = 1f - Mathf.lerp(a, b, companion);
+        // Even above the twilight band the two stars continue to change elevation separately.
+        float slope = (1f - companion) * a * (1f - Mathf.clamp(elevation.x)) * transmission.x
+            + companion * b * (1f - Mathf.clamp(elevation.y)) * transmission.y;
+        float warm = (1f - companion) * 4f * a * (1f - a) * transmission.x;
+        float cool = companion * 4f * b * (1f - b) * transmission.y;
+        float dusk = warm + cool;
+        float dark = night * night;
+        float eclipse = goldLoss + blueLoss;
+        daylight.set(1f - .05f * slope - .50f * dark - .19f * cool - .52f * goldLoss - .23f * blueLoss,
+            1f - .11f * slope - .39f * dark - .10f * dusk - .36f * eclipse,
+            1f - .15f * slope - .22f * dark - .24f * warm - .21f * goldLoss - .55f * blueLoss, 1f);
+        skyTint.set(.025f + .16f * warm + .12f * blueLoss, .045f + .035f * dusk,
+            .065f + .095f * night + .10f * cool + .12f * goldLoss,
+            Mathf.clamp(.82f * dark + dusk + eclipse + .25f * slope));
+        if (state.rules.lighting) {
+            // Replace the barycentre estimate only when Universe owns the current alpha.
+            // This keeps authored dark levels and power-restoration sequences intact.
+            Sector sector = state.rules.sector;
+            Planet p = sector.planet;
+            float source = state.rules.ambientLight.a;
+            binaryDarkness = source;
+            if (p.updateLighting && (sector.preset == null || !sector.preset.noLighting)
+                && Math.abs(source - darkness(p, sector.getLight())) < .005f) {
+                float gold = darkness(p, .5f + .5f * elevation.x);
+                float blue = darkness(p, .5f + .5f * elevation.y);
+                binaryDarkness = Math.max(Mathf.lerp(gold, blue, companion), 1f - daylight.g);
+            }
+        }
+    }
+
+    private static float darkness(Planet p, float light) {
+        return 1f - Mathf.clamp(Mathf.map(light, p.lightSrcFrom, p.lightSrcTo, p.lightDstFrom, p.lightDstTo));
+    }
+
+    private void beginLight() {
+        if (Shaders.light != null && Shaders.light.getClass() == Shaders.LightShader.class) {
+            previousLight = Shaders.light;
+            Shaders.light = localLight;
+        }
+    }
+
+    void restoreLight() {
+        if (previousLight != null && Shaders.light == localLight) Shaders.light = previousLight;
+        previousLight = null;
+    }
+
+    private void scheduleAmbient() {
+        if (skyTint.a < .001f || !renderer.drawLight || !enableLight || localLight == null) return;
+        if (state.rules.lighting) {
+            // Preserve intentional blackouts, flashes and custom light renderers.
+            if (renderer.lights.enabled()) {
+                Draw.drawRange(Layer.light, .001f, this::beginLight, this::restoreLight);
+            }
+        } else {
+            Draw.draw(Layer.darkness - .2f, this::shadeLandscape);
+        }
+    }
+
+    // A battle map occupies one point on the planetary projection. Shade the
+    // landscape once, below native darkness, artificial lights and overlays.
+    private void shadeLandscape() {
+        Blending previous = Draw.getBlend();
+        Draw.flush();
+        try {
+            Draw.blend(multiply);
+            Draw.color(daylight);
+            Fill.rect((world.width() - 1) * tilesize / 2f, (world.height() - 1) * tilesize / 2f,
+                world.width() * tilesize, world.height() * tilesize);
+            // Sorted batches can defer this quad until after the normal blend is restored.
+            Draw.flush();
+        } finally {
+            Draw.color();
+            Draw.blend(previous);
+            previous.apply();
+        }
     }
 
     // Rotate the stock light by the star's apparent angular offset from the
@@ -166,6 +304,7 @@ final class Sunlight {
     }
 
     void schedule(Team team, Boolf<Tile> replaced) {
+        restoreLight();
         this.replaced = replaced;
         viewer = team;
         units.clear();
@@ -174,6 +313,7 @@ final class Sunlight {
             && Shaders.darkness != null && Shaders.darkness.getClass() == Shaders.DarknessShader.class;
         lights();
         float z = Draw.z();
+        scheduleAmbient();
         if (enabled) {
             scale = shadowScale();
             // SpriteBatch adds 16 before sorting. A single float step at z=29 rounds away.
@@ -241,14 +381,14 @@ final class Sunlight {
                 }
                 opacity *= 1f - unit.drownTime;
                 float offset = UnitType.shadowTY * reach;
-                float first = opacity * (1f - companion);
-                silhouette(unit.x + primary.x * offset, unit.y + primary.y * offset,
+                float first = opacity * shares.x;
+                if (first > 0f) silhouette(unit.x + primary.x * offset, unit.y + primary.y * offset,
                     unit.rotation - 90f, first);
-                if (companion > 0f) {
+                if (shares.y > 0f) {
                     // Source-over composition must retain the single-sun total
                     // opacity wherever both complete silhouettes coincide.
                     silhouette(unit.x + secondary.x * offset, unit.y + secondary.y * offset,
-                        unit.rotation - 90f, opacity * companion / (1f - first));
+                        unit.rotation - 90f, opacity * shares.y / (1f - first));
                 }
             }
         } finally {

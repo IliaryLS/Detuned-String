@@ -1,6 +1,6 @@
 # 失准弦 · Detuned String
 
-《潮汐纪元》世界观下的硬物理与工业扩展原生 Mindustry Mod（目标版本 Mindustry `v160.8`，由原《原子物态》DataPatcher V3.31 内容包迁移升级，基线 `origin/main` `148a853`）。
+失准弦是 Mindustry `v160.8` 的原生硬物理与工业扩展 Mod，由《原子物态》DataPatcher V3.31 内容包迁移。故事发生在《潮汐纪元》的平行世界，沿用双星、双月和克罗多的海陆地形，战役历史独立发展。
 
 开发时参照 [Mod 化契约](docs/modding-contract.md)、[文风契约](docs/writing-style-contract.md) 和[贴图契约](docs/art-style-contract.md)。各项迁移的实现与差异见[迁移说明](docs/migration-notes.md)。
 
@@ -39,6 +39,20 @@
 生成的 `build/libs/DetunedString.jar` 可直接放入 Mindustry 的 `mods/` 目录加载。
 
 `testClientUi` 在独立游戏目录运行，建筑和机动核心截图位于 `build/client-ui/`，水面与空中雷达截图位于 `build/water-ui/`。
+
+## 克罗多与天穹环
+
+在赛普罗用行星际加速器前往克罗多。首次着陆点为「碎月群岛」，核心会带上加速器里的物资。
+
+占领「恒存城」后，点击天穹环主断口旁的闪电图标，前往「天穹环枢纽」。这是一张无敌军的战后重建区块。选中中央电力节点，再点一次自动连接两端，也可以逐段手动接线。力墙投影连续供电 5 秒后，枢纽和相连的金色干线会在关内和星图上亮起。断电会重计这 5 秒，完成后可随时回来建设。
+
+天穹环内侧的青色管线与主环的金色供电干线相伴，外沿排布着成对的遮光板。主断口两侧的信标仍在工作，脱落的桁架和遮光板在其间缓慢翻转。另两处损毁段露出了主环骨架。
+
+星图分别计算曜阳和潮阳穿过三层环体后投在云顶与地表上的影子。战役地图取区块中心的光照。「设置 → 光影」里的「双日环境光」控制昼夜亮度与色调，「侧向阴影」控制物体投影。两者都只作用于画面，发电和战役计时沿用原有规则。
+
+运行 `testTidalSystem` 可检查环体、星历和透光率。指定 v160.8 客户端后，`testSkyRingUi` 在 `build/sky-ring-ui/` 保存断口、信标、枢纽与桁架特写，以及昼夜视图和同一时刻的环影对照。`testWaterUi` 检查两颗太阳分别受遮时的地表画面。
+
+`testCampaignSectors` 检查战役进度、断电和读档。`testSkyRingHubUi` 使用原版星图、发射窗口与电网检查枢纽登陆和复电，截图位于 `build/sky-ring-hub-ui/`。`testAcceleratorUi` 检查跨星发射、取消、扣费和两端存档，截图位于 `build/accelerator-ui/`。
 
 ## 水域交互和空中雷达
 

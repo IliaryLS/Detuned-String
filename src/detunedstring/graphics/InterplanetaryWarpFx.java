@@ -14,6 +14,8 @@ import arc.util.Tmp;
 import detunedstring.content.DetunedPlanets;
 import detunedstring.world.planet.TidalEphemeris;
 import mindustry.Vars;
+import mindustry.content.Blocks;
+import mindustry.content.Planets;
 import mindustry.game.EventType;
 import mindustry.graphics.Layer;
 import mindustry.graphics.Pal;
@@ -41,11 +43,11 @@ public final class InterplanetaryWarpFx {
     private static boolean eventsRegistered = false;
 
     // Planet/system warp transition state
-    private static boolean wasPlanetShown = false;
     private static Planet lastSolarSystem = null;
     private static boolean warpActive = false;
     private static float warpTime = 0f;
     private static boolean warpToChorda = false;
+    private static float initialZoom;
 
     // Accelerator selection easing state
     private static float selectAnim = 0f;
@@ -63,6 +65,19 @@ public final class InterplanetaryWarpFx {
         eventsRegistered = true;
         if (Vars.headless) return;
 
+        Events.on(EventType.ClientLoadEvent.class, event -> Vars.ui.planet.hidden(() -> {
+            ChordaLaunch.close();
+            resetWarp();
+        }));
+        Events.on(EventType.ResetEvent.class, event -> {
+            if (Vars.ui != null && Vars.ui.planet != null) ChordaLaunch.close();
+            resetWarp();
+            selectAnim = 0f;
+        });
+        Events.run(EventType.Trigger.acceleratorUse, () -> {
+            ChordaLaunch.open();
+            resetWarp();
+        });
         Events.run(EventType.Trigger.update, InterplanetaryWarpFx::update);
         Events.run(EventType.Trigger.drawOver, InterplanetaryWarpFx::drawAcceleratorSelection);
         Events.run(EventType.Trigger.uiDrawEnd, InterplanetaryWarpFx::drawWarpOverlay);
@@ -84,58 +99,53 @@ public final class InterplanetaryWarpFx {
         return Mathf.lerp(WARP_ZOOM_FROM, WARP_ZOOM_TO, Interp.pow3Out.apply(zt));
     }
 
-    private static void triggerWarp(Planet targetPlanet) {
-        warpActive = true;
-        warpTime = 0f;
-        warpToChorda = (targetPlanet != null && targetPlanet.solarSystem == DetunedPlanets.barycenter);
+    private static void resetWarp() {
+        warpActive = false;
+        lastSolarSystem = null;
+    }
+
+    private static void updateWarp(PlanetDialog dialog) {
+        if (dialog == null || !dialog.isShown() || dialog.state.planet == null) {
+            resetWarp();
+            return;
+        }
+        Planet planet = dialog.state.planet;
+        boolean launch = dialog.mode == PlanetDialog.Mode.planetLaunch;
+        Planet previous = lastSolarSystem;
+        if (previous == null && launch && dialog.launchSector != null) previous = dialog.launchSector.planet.solarSystem;
+        lastSolarSystem = planet.solarSystem;
+        if (previous != null && previous != lastSolarSystem) {
+            warpToChorda = lastSolarSystem == DetunedPlanets.barycenter;
+            warpActive = warpToChorda || previous == DetunedPlanets.barycenter;
+            if (warpActive) {
+                dialog.state.otherCamPos = null;
+                if (launch && planet == DetunedPlanets.chorda) ChordaLaunch.focus(dialog);
+                warpTime = 0f;
+                initialZoom = dialog.zoom;
+            }
+        }
+        if (!warpActive) return;
+        warpTime += Math.min(Core.graphics.getDeltaTime(), 0.05f);
+        float t = warpTime / WARP_DURATION_SEC;
+        // Only ease the rendered camera on entry. The player's wheel/pinch target belongs to PlanetDialog.
+        if (launch && warpToChorda && t <= ZOOM_DURATION_T && dialog.zoom == initialZoom) {
+            float zoom = initialZoom + computeWarpZoom(t) - WARP_ZOOM_TO;
+            dialog.state.zoom = Mathf.clamp(zoom, planet.minZoom, planet.maxZoom);
+        }
+        if (t >= 1f) warpActive = false;
     }
 
     private static void update() {
-        float dt = Math.min(Time.delta / 60f, 0.05f);
+        if (Vars.ui == null) return;
+        updateWarp(Vars.ui.planet);
 
-        // 1) Track PlanetDialog opening in planetLaunch mode or switching solarSystem
-        if (Vars.ui != null && Vars.ui.planet != null) {
-            PlanetDialog pd = Vars.ui.planet;
-            boolean shown = pd.isShown();
-            Planet currentPlanet = pd.state != null ? pd.state.planet : null;
-            Planet currentSys = currentPlanet != null ? currentPlanet.solarSystem : null;
-
-            if (shown && !wasPlanetShown) {
-                if (pd.mode == PlanetDialog.Mode.planetLaunch) {
-                    triggerWarp(currentPlanet);
-                }
-                lastSolarSystem = currentSys;
-            } else if (shown && currentSys != null && lastSolarSystem != null && currentSys != lastSolarSystem) {
-                triggerWarp(currentPlanet);
-                lastSolarSystem = currentSys;
-            } else if (!shown) {
-                warpActive = false;
-                lastSolarSystem = null;
-            }
-            wasPlanetShown = shown;
-
-            if (warpActive) {
-                warpTime += dt;
-                float t = warpTime / WARP_DURATION_SEC;
-                if (t <= ZOOM_DURATION_T) {
-                    float targetZoom = computeWarpZoom(t);
-                    pd.zoom = Mathf.lerp(pd.zoom, targetZoom, Math.min(1f, dt * 10f));
-                    if (pd.state != null) {
-                        pd.state.zoom = pd.zoom;
-                    }
-                }
-                if (t >= 1f) {
-                    warpActive = false;
-                }
-            }
-        }
-
-        // 2) Track selected Accelerator building for smooth select & deselect animation
+        // AcceleratorBuild.buildConfiguration immediately deselects the building in v160.8.
         Accelerator.AcceleratorBuild selected = null;
-        if (Vars.state.isGame() && Vars.control != null && Vars.control.input != null && Vars.control.input.config != null) {
-            if (Vars.control.input.config.getSelected() instanceof Accelerator.AcceleratorBuild ab && ab.isValid()) {
-                selected = ab;
-            }
+        if (Vars.state.isCampaign() && Vars.state.getSector().planet == Planets.serpulo
+            && !Core.scene.hasMouse() && !Core.scene.hasDialog()
+            && Vars.world.buildWorld(Core.input.mouseWorldX(), Core.input.mouseWorldY()) instanceof Accelerator.AcceleratorBuild ab
+            && ab.block == Blocks.interplanetaryAccelerator && ab.team == Vars.player.team() && ab.isValid()) {
+            selected = ab;
         }
 
         if (selected != null) {
@@ -166,6 +176,7 @@ public final class InterplanetaryWarpFx {
             baseR *= Mathf.lerp(1f, 0.88f, Mathf.absin(now, 6f, 1f));
         }
 
+        float z = Draw.z();
         Draw.z(Layer.effect + 2f);
         Draw.blend(Blending.additive);
 
@@ -227,6 +238,7 @@ public final class InterplanetaryWarpFx {
 
         Draw.blend();
         Draw.reset();
+        Draw.z(z);
     }
 
     private static void drawWarpOverlay() {
@@ -243,7 +255,7 @@ public final class InterplanetaryWarpFx {
         float maxR = Mathf.dst(0f, 0f, cx, cy);
 
         Tmp.m1.set(Draw.proj());
-        Draw.proj().setOrtho(0f, 0f, w, h);
+        Draw.proj(0f, 0f, w, h);
         Draw.blend(Blending.additive);
 
         // Soft cyan-gold radial veil flash

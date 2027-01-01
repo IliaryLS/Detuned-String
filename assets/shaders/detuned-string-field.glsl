@@ -42,7 +42,8 @@ vec4 rippleField(vec2 pos, vec3 incident){
     float light = 5.2 * facing;
     float crest = (0.14 * smoothstep(0.005, 0.038, length(slope))
         + 0.06 * smoothstep(0.004, 0.038, curvature)) * incident.z;
-    return vec4(offset, clamp(light + crest, -0.22, 0.48), curvature);
+    float gain = min(1.0, incident.z);
+    return vec4(offset, clamp(light + crest, -0.22 * gain, 0.48 * gain), curvature);
 }
 
 // Short wind waves cross the longer swell. Evaluate at the same world

@@ -368,6 +368,12 @@ if (project.hasProperty('mindustryClientJar')) {
         }
     }
     def fullJar = tasks.named('jar')
+    registerUi('testSkyRingUi', 'sky-ring-ui', 'detunedstring.SkyRingUiTest',
+        'Renders the broken Sky Ring and its two stellar shadows on Chorda', [fullJar])
+    registerUi('testSkyRingHubUi', 'sky-ring-hub-ui', 'detunedstring.SkyRingHubUiTest',
+        'Checks picking, landing, repairs and restored lighting of the orbital hub', [fullJar])
+    registerUi('testAcceleratorUi', 'accelerator-ui', 'detunedstring.AcceleratorUiTest',
+        'Checks interplanetary launch selection and landing in the desktop client', [fullJar])
     registerUi('testMcvAlerts', 'mcv-alerts', 'detunedstring.CommandUiTest',
         'Checks mobile core alerts and camera tracking', [fullJar]).configure {
         systemProperty 'detuned.mcvAlerts', 'true'

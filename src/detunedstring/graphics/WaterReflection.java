@@ -106,7 +106,7 @@ final class WaterReflection extends Shader {
     void add(Unit u) {
         if (u.type.region == null || !u.type.region.found()) return;
         if (water || ice) images.add(u);
-        if ((!water && sun.companion <= 0f) || (!u.isFlying() && u.type.shadowElevation <= 0f)) return;
+        if ((!water && !sun.binary()) || (!u.isFlying() && u.type.shadowElevation <= 0f)) return;
         // Match UnitType.draw. Queue one correction per native layer after all of that
         // layer's stock shadows, but before its units, weapons and cell lights.
         boolean airborne = u.elevation > 0.5f || (u.type.flying && u.dead);
@@ -148,7 +148,7 @@ final class WaterReflection extends Shader {
         setUniformf("u_time", Time.time);
         setUniformf("u_motion", renderer.animateWater ? 1f : 0f);
         setUniformi("u_pass", pass);
-        setUniformf("u_companion", sun.companion);
+        setUniformf("u_shares", sun.shares);
         float x = UnitType.shadowTX, y = UnitType.shadowTY;
         setUniformf("u_delta", x - y * sun.primary.x, y - y * sun.primary.y,
             x - y * sun.secondary.x, y - y * sun.secondary.y);
@@ -269,7 +269,7 @@ final class WaterReflection extends Shader {
         float height = lamp == null ? h : Math.max(h, lamp.height * lamp.scl());
         // Allow space for both components of the normal and stretched lights.
         float pad = !frozen && !undo && (field.active() || !waves.isEmpty()) ? 5f : 0f;
-        boolean split = undo && sun.companion > 0f;
+        boolean split = undo && sun.binary();
         if (split) pad = 2f + 4f * elevation;
         float rx = (Math.abs(c) * width + Math.abs(s) * height) / 2f + Math.max(2f, pad);
         float ry = (Math.abs(s) * width + Math.abs(c) * height) / 2f + pad;
