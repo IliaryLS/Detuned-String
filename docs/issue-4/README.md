@@ -131,6 +131,7 @@ stealthStrength 必须为正。detectionRange 用世界单位，8 单位等于 1
 - **水面反射**让建筑立面向下延伸，单位倒影柔化后随波偏折。关闭后仍有航迹、波纹与沉没效果。
 - **冰面反射**保留装甲色块。冰、红冰上的轮廓清晰，冰雪上的反射较淡。冰面不受水波扰动。
 - **倒影随光照变化**默认关闭。开启原版照明并勾选此项后，水面和冰面的倒影在暗处变淡，靠近灯光时变清晰。只影响倒影，侧影和影长不变。可对比[固定强度](light-off.png)、[夜间环境光](light-night.png)和[苍穹照明](light-unit.png)。
+- **[二维光线追踪](light-rays.png)**默认关闭。开启原版照明后，单位和建筑的点光源各自投光，墙体和实心建筑遮光。开门透光，门外另一盏灯可独立补光。
 
 ![原版冰面、红冰、冰雪与相邻水面](ice-on.png)
 
@@ -159,6 +160,12 @@ stealthStrength 必须为正。detectionRange 用世界单位，8 单位等于 1
 [开火同帧对照](weapon-fire.png)上排为深水上的飞鲨，下排为冰面上的苍穹。每排从左到右依次为实机画面、旧倒影、新倒影。
 
 [倒影强度](reflection-strength.png)取三档预览中的 85%。启用[倒影随光照变化](lighting.html#light)后，[WaterLight](../../src/detunedstring/graphics/WaterLight.java) 按世界坐标读取上一帧的原版灯光缓冲。倒影透明度乘以 `clamp(1 − ambientLight.a + 灯光缓冲的 alpha, 0, 1)`。取不到局部光照时只用环境光，关闭原版照明时恢复固定强度。
+
+[点光源遮挡](../../src/detunedstring/graphics/WaterLightRays.java)在原版合成灯光前逐灯计算。光线从发光建筑的外沿出发，按可见建筑的轮廓和门的开合衰减。灯色、供电、单位照明规则和光照合成沿用原版。线光和贴图光保持原样。启用「倒影随光照变化」后，倒影读取同一张灯光图。
+
+遮挡图为 1024 × 1024，覆盖镜头和周边 88 格，边界按 16 格对齐。无雾时复用静态轮廓，门和可旋转建筑单独检查。有雾时按当前队伍视野重绘。每条光线最多采样 96 次，遇到完全遮挡提前结束。范围超过 512 格或设备缺少着色器支持时沿用原版照明。切换原生档、关闭选项或离开地图会释放遮挡图。
+
+[夜间实机对照](light-rays.png)上排为原版照明和关门遮光，中排为开门透光和两侧补光，下排为苍穹移到墙的两侧。v160.8 桌面端从原版灯光缓冲读取 3 × 3 像素的平均透明度。同一测点在关门后从 0.741 降至 0.043，开门后回到 0.741。修理投影开启追踪前后均为 0.417。屏外照明器的光路被墙拦住后从 0.546 降至 0.031。
 
 水格按周围八格的陆地位置取原版地板边缘模板。颜色、浓淡和偏折幅度在水侧一起过渡，陆地保持原影。平静时跟随原版水面起伏。沉没时，倒影和波纹共用同一处波面坡度，波峰与波谷经过时反向偏折，随后回稳。关闭原版水面动画会停止平静水面的起伏。
 
@@ -235,7 +242,7 @@ Events.on(WaterInteraction.class, water -> {
 
 ```powershell
 .\gradlew.bat verifyMod checkMod --offline
-.\gradlew.bat testClientUi testWaterPeers testWaveUi testWreckUi testLightingUi testLightingBoth testLightingPeers -PrecordWater "-PmindustryClientJar=D:/Games/Mindustry.jar" --offline
+.\gradlew.bat testClientUi testWaterPeers testWaveUi testWreckUi testLightingUi testLightingBoth testLightRayUi testLightRayBoth testLightingPeers -PrecordWater "-PmindustryClientJar=D:/Games/Mindustry.jar" --offline
 ```
 
 - [无头测试](../../test/detunedstring/WaterBehaviorTest.java) 在实际打包的 Mod 上执行。4 种舰体各测 7 种地板，重复击杀后验证死亡次数、单位数量和上限。飞机分别从陆地坠入深水、浅水和滩涂，从水上坠到陆地。黑藻从敌方舰底穿过，沿途 25 个位置互不挤撞。另测重构、混选、重复指令、跨队拒绝、接管、鱼雷、声呐、真实投弹前摇与恢复、雷达四档边界、地面雷达易主和拆除。

@@ -464,6 +464,30 @@ final class Sunlight {
         return tile.build != null && (!(tile.block() instanceof Wall) || tile.block() instanceof Door || tile.block() instanceof AutoDoor);
     }
 
+    static void drawProfile(Tile t, TextureRegion r, float color, float[] quad) {
+        // Clip each tile separately so a hidden part of a multiblock
+        // never writes height into a revealed neighbour.
+        int size = t.block().size, rot = t.block().rotate && t.block().rotateDraw ? t.build.rotation & 3 : 0;
+        float dx = t.x - t.build.x / tilesize, dy = t.y - t.build.y / tilesize;
+        for (int k = 0; k < 4; k++) {
+            float a = k < 2 ? -0.5f : 0.5f, b = k == 1 || k == 2 ? 0.5f : -0.5f;
+            float u = (dx + a) / size, v = (dy + b) / size;
+            for (int n = 0; n < rot; n++) {
+                float tmp = u;
+                u = v;
+                v = -tmp;
+            }
+            int q = k * 6;
+            quad[q] = t.x + a;
+            quad[q + 1] = t.y + b;
+            quad[q + 2] = color;
+            quad[q + 3] = Mathf.lerp(r.u, r.u2, u + 0.5f);
+            quad[q + 4] = Mathf.lerp(r.v2, r.v, v + 0.5f);
+            quad[q + 5] = Color.whiteFloatBits;
+        }
+        Draw.vert(r.texture, quad, 0, quad.length);
+    }
+
     // Rasterise only visible building footprints. A sample stores the local
     // caster height in red and coverage in alpha. Cut-outs stay open.
     // Retain the analytic path for walls and as a fallback on small devices.
@@ -501,28 +525,7 @@ final class Sunlight {
                 if (!shaped(t)) continue;
                 TextureRegion r = profile(t);
                 if (r == null) continue;
-                // Clip each tile separately so a hidden part of a multiblock
-                // never writes height into a revealed neighbour.
-                int size = t.block().size, rot = t.block().rotate && t.block().rotateDraw ? t.build.rotation & 3 : 0;
-                float dx = t.x - t.build.x / tilesize, dy = t.y - t.build.y / tilesize;
-                float color = Color.toFloatBits(height, 0, 0, 254);
-                for (int k = 0; k < 4; k++) {
-                    float a = k < 2 ? -0.5f : 0.5f, b = k == 1 || k == 2 ? 0.5f : -0.5f;
-                    float u = (dx + a) / size, v = (dy + b) / size;
-                    for (int n = 0; n < rot; n++) {
-                        float tmp = u;
-                        u = v;
-                        v = -tmp;
-                    }
-                    int q = k * 6;
-                    quad[q] = t.x + a;
-                    quad[q + 1] = t.y + b;
-                    quad[q + 2] = color;
-                    quad[q + 3] = Mathf.lerp(r.u, r.u2, u + 0.5f);
-                    quad[q + 4] = Mathf.lerp(r.v2, r.v, v + 0.5f);
-                    quad[q + 5] = Color.whiteFloatBits;
-                }
-                Draw.vert(r.texture, quad, 0, quad.length);
+                drawProfile(t, r, Color.toFloatBits(height, 0, 0, 254), quad);
                 heights[p] = 0;
                 int span = Math.min(margin, Mathf.ceil((height / 125f * scale + 0.34f) * extent));
                 for (int y = 0; y <= Math.min(j, span); y++) for (int x = 0; x <= Math.min(i, span); x++) {

@@ -43,6 +43,7 @@ public final class WaterRenderer {
     private final Rand drops = new Rand(0L);
     private Shader wake;
     private final Sunlight sunlight;
+    private final WaterLightRays rays = new WaterLightRays();
     private WaterReflection reflection;
     private final Rect view = new Rect();
     private final WaterProjection surface = new WaterProjection();
@@ -103,6 +104,7 @@ public final class WaterRenderer {
                     table.checkPref(setting, true);
                     table.checkPref(iceSetting, true);
                     table.checkPref(WaterLight.setting, false);
+                    table.checkPref(WaterLightRays.setting, false);
                     table.checkPref(Sunlight.setting, true);
                     if (sky != null) table.checkPref(Sunlight.ambientSetting, true);
                     table.sliderPref(Sunlight.lengthSetting, 100, 50, 150, 5, value -> value + "%");
@@ -127,6 +129,7 @@ public final class WaterRenderer {
         Events.run(EventType.Trigger.draw, this::draw);
         Events.run(EventType.Trigger.drawOver, this::hideTrails);
         Events.run(EventType.Trigger.postDraw, this::restoreTrails);
+        Events.run(EventType.Trigger.postDraw, rays::restore);
         Events.run(EventType.Trigger.postDraw, sunlight::restoreLight);
         // Recover before the next simulation tick if another draw handler aborted the frame.
         Events.run(EventType.Trigger.update, this::restoreTrails);
@@ -157,6 +160,7 @@ public final class WaterRenderer {
     private void clear() {
         restoreTrails();
         contacts.clear();
+        rays.dispose();
         sunlight.clear();
         waves.clear();
         ordnance.clear();
@@ -261,6 +265,7 @@ public final class WaterRenderer {
         float z = Draw.z(), stroke = Lines.getStroke();
         Draw.z(Layer.debris - 1.2f);
         sunlight.schedule(viewer, reflect ? reflection::replaces : null);
+        rays.schedule(viewer);
         if (reflection != null && (reflect || ice || sunlight.binary())) reflection.schedule(viewer, reflect, ice);
         contacts.begin(now);
         Groups.unit.intersect(view.x, view.y, view.width, view.height, this::unit);

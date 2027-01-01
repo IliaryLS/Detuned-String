@@ -107,7 +107,7 @@ def lightingKeys = ['ui.detuned-string-lighting'] as Set
 ['enabled', 'hull', 'spread', 'dispersion', 'foam', 'turbulence', 'lighting', 'rain', 'wind', 'ocean', 'breakers', 'spray'].each {
     lightingKeys.add('setting.detuned-string-water-' + it + '.name')
 }
-['reflections', 'ice-reflections', 'reflection-light', 'side-shadows', 'shadow-length', 'solar-shadows', 'binary-sun'].each {
+['reflections', 'ice-reflections', 'reflection-light', 'light-rays', 'side-shadows', 'shadow-length', 'solar-shadows', 'binary-sun'].each {
     lightingKeys.add('setting.detuned-string-' + it + '.name')
     lightingKeys.add('setting.detuned-string-' + it + '.description')
 }
@@ -127,6 +127,7 @@ def lightingJar = tasks.register('lightingJar', Jar) {
         into lightingShaders
         include 'detuned-string-reflection.vert', 'detuned-string-reflection.frag',
             'detuned-string-sun.vert', 'detuned-string-sun.frag', 'detuned-string-turret.vert',
+            'detuned-string-rays.vert', 'detuned-string-rays.frag',
             'detuned-string-water.vert', 'detuned-string-water.frag',
             'detuned-string-field.glsl', 'detuned-string-step.frag', 'detuned-string-wreck.frag'
     }
@@ -148,7 +149,9 @@ tasks.register('verifyLighting') {
             def files = jar.entries().findAll { !it.directory }.collect { it.name }
             assert files.containsAll(['mod.hjson', 'detunedstring/lighting/LightingMod.class',
                 'detunedstring/lighting/graphics/WaterRenderer.class', 'detunedstring/lighting/graphics/SurfaceEffects.class'])
-            assert files.count { it.startsWith(lightingShaders + '/') } == 10
+            assert files.count { it.startsWith(lightingShaders + '/') } == 12
+            assert files.containsAll(['detunedstring/lighting/graphics/WaterLightRays.class',
+                lightingShaders + '/detuned-string-rays.vert', lightingShaders + '/detuned-string-rays.frag'])
             assert files.contains(lightingShaders + '/detuned-string-turret.vert')
             assert files.contains(lightingShaders + '/detuned-string-wreck.frag')
             assert files.every { it in ['mod.hjson', 'META-INF/MANIFEST.MF'] ||
@@ -416,6 +419,10 @@ if (project.hasProperty('mindustryClientJar')) {
         'Renders a coastal test map and exercises lighting, dives, wrecks and fleet rendering', [fullJar])
     registerUi('testWaveUi', 'wave-ui', 'detunedstring.WaveUiTest',
         'Checks shader-driven wakes, shore reflection and damping', [lightingJar])
+    registerUi('testLightRayUi', 'light-ray-ui', 'detunedstring.LightRayUiTest',
+        'Checks point light occlusion and moving emitters on vanilla Mindustry', [lightingJar])
+    registerUi('testLightRayBoth', 'light-ray-both', 'detunedstring.LightRayUiTest',
+        'Checks that both mods together trace each light only once', [lightingJar, fullJar])
     registerUi('testLightingUi', 'lighting-ui', 'detunedstring.LightingUiTest',
         'Checks the standalone lighting mod on vanilla Mindustry', [lightingJar])
     registerUi('testLightingBoth', 'lighting-both', 'detunedstring.LightingUiTest',
