@@ -23,16 +23,16 @@ float wake(vec4 source){
     return source.r - 0.58 * source.g;
 }
 
-void adjacent(vec2 uv, vec2 centre, float src, inout float lap, inout float shore){
+void adjacent(vec2 uv, vec2 centre, float src, float weight, inout float lap, inout float shore){
     vec4 cell = texture2D(u_input, uv);
     if(cell.a < 0.003){
         // Mirror the edge cell across a rigid bank (zero normal flow).
         // The missing neighbour contributes no flux. Lose some energy on contact.
-        shore += 1.0;
+        shore += weight;
     }else{
         vec2 delta = previous(uv) - centre;
         // Diffuse short velocity oscillations more strongly than long swells.
-        lap += delta.x + 0.091 * (delta.x - delta.y) + 0.036 * (src - wake(cell));
+        lap += weight * (delta.x + 0.091 * (delta.x - delta.y) + 0.036 * (src - wake(cell)));
     }
 }
 
@@ -46,10 +46,18 @@ void main(){
     vec2 h = previous(uv);
     vec2 x = vec2(u_pixel.x, 0.0), y = vec2(0.0, u_pixel.y);
     float lap = 0.0, shore = 0.0, src = wake(source);
-    adjacent(uv+x, h, src, lap, shore);
-    adjacent(uv-x, h, src, lap, shore);
-    adjacent(uv+y, h, src, lap, shore);
-    adjacent(uv-y, h, src, lap, shore);
+    // 9-point isotropic Laplacian (2/3 cardinal + 1/6 diagonal) preserves the
+    // exact wave speed and straight-shore weight while removing 45° ringing.
+    const float wCard = 0.6666667;
+    const float wDiag = 0.1666667;
+    adjacent(uv + x, h, src, wCard, lap, shore);
+    adjacent(uv - x, h, src, wCard, lap, shore);
+    adjacent(uv + y, h, src, wCard, lap, shore);
+    adjacent(uv - y, h, src, wCard, lap, shore);
+    adjacent(uv + x + y, h, src, wDiag, lap, shore);
+    adjacent(uv - x + y, h, src, wDiag, lap, shore);
+    adjacent(uv + x - y, h, src, wDiag, lap, shore);
+    adjacent(uv - x - y, h, src, wDiag, lap, shore);
     float viscosity = clamp((source.a * 255.0 - 2.0) / 252.0, 0.0, 1.0);
     // Water (0.5) travels 1.2 world units per tick. Thick liquids
     // slow faster above that reference. Limit even the thinnest to 0.645.

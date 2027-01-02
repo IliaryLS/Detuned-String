@@ -429,7 +429,7 @@ public final class WaterRenderer {
         final float[] xs = new float[count], ys = new float[count], headings = new float[count],
             turns = new float[count], strengths = new float[count], births = new float[count];
         int cursor, seen;
-        float last, angle, moving, bank;
+        float last, angle, travelAngle, travelCos, travelSin, effLength, effHalfBeam, sailWeight, moving, bank;
         float prevX, prevY, measured;
         float lost = -1f;
         int samples;
@@ -441,7 +441,12 @@ public final class WaterRenderer {
             length = hull == null ? unit.hitSize : Mathf.clamp(hull.height * hull.scl(), unit.hitSize, unit.hitSize * 2.35f);
             halfBeam = hull == null ? unit.hitSize * 0.5f : Mathf.clamp(hull.width * hull.scl() * 0.5f, unit.hitSize * 0.29f, unit.hitSize * 0.72f);
             last = now - 4f;
-            angle = unit.rotation;
+            angle = travelAngle = unit.rotation;
+            travelCos = Mathf.cosDeg(travelAngle);
+            travelSin = Mathf.sinDeg(travelAngle);
+            effLength = length;
+            effHalfBeam = halfBeam;
+            sailWeight = 1f;
             prevX = unit.x;
             prevY = unit.y;
             measured = now;
@@ -456,7 +461,8 @@ public final class WaterRenderer {
             float dt = now - measured;
             if (dt <= 0f) return;
             float fullSpeed = Math.max(0.1f, unit.speed());
-            float distance = Mathf.dst(prevX, prevY, unit.x, unit.y);
+            float dx = unit.x - prevX, dy = unit.y - prevY;
+            float distance = Mathf.len(dx, dy);
             measured = now;
             prevX = unit.x;
             prevY = unit.y;
@@ -465,25 +471,40 @@ public final class WaterRenderer {
                 moving = 0f;
                 return;
             }
+            // Follow the actual displacement vector so sideways or reverse shoves
+            // form wakes along the direction of travel rather than fixed to the bow.
+            travelAngle = Mathf.angle(dx, dy);
+            travelCos = dx / distance;
+            travelSin = dy / distance;
+            float bowCos = Mathf.cosDeg(unit.rotation), bowSin = Mathf.sinDeg(unit.rotation);
+            float forwardDot = travelCos * bowCos + travelSin * bowSin;
+            float slip = Math.abs(forwardDot);
+            float cross = Mathf.sqrt(Math.max(0f, 1f - slip * slip));
+            effLength = slip * length + cross * (halfBeam * 2f);
+            effHalfBeam = slip * halfBeam + cross * (length * 0.5f);
+            sailWeight = Mathf.clamp((forwardDot - 0.25f) / 0.60f);
+
             float interval = now - last;
             if (interval < 4f) return;
-            float turn = Mathf.clamp(Mathf.mod(unit.rotation - angle + 180f, 360f) - 180f, -24f, 24f);
-            angle = unit.rotation;
+            float turn = Mathf.clamp(Mathf.mod(travelAngle - angle + 180f, 360f) - 180f, -24f, 24f);
+            angle = travelAngle;
             last = now;
             bank = Mathf.lerp(bank, turn / 24f, 0.48f);
             if (!dived && interval <= 9f && distance < Math.max(12f, length * 0.62f)
                 && wake != null && waves.available()) {
-                waves.packets.emit(unit.x, unit.y, angle, length, halfBeam, fullSpeed * moving, moving, interval, now);
+                // Keep full Kelvin arms during forward sailing and soften them gently on broadside pushes.
+                waves.packets.emit(unit.x, unit.y, travelAngle, effLength, effHalfBeam,
+                    fullSpeed * moving, moving * (0.50f + 0.50f * sailWeight), interval, now);
             }
             if (now - births[cursor] > 100f) samples = 0;
             samples = Math.min(samples + 1, count);
             cursor = (cursor + 1) % count;
-            float stern = dived ? unit.hitSize * 0.54f : length * 0.38f;
-            xs[cursor] = unit.x - Mathf.cosDeg(angle) * stern;
-            ys[cursor] = unit.y - Mathf.sinDeg(angle) * stern;
-            headings[cursor] = angle;
+            float stern = dived ? unit.hitSize * 0.54f : effLength * 0.38f;
+            xs[cursor] = unit.x - travelCos * stern;
+            ys[cursor] = unit.y - travelSin * stern;
+            headings[cursor] = travelAngle;
             turns[cursor] = turn / 24f;
-            strengths[cursor] = moving;
+            strengths[cursor] = moving * (0.55f + 0.45f * sailWeight);
             births[cursor] = now;
         }
 
@@ -539,8 +560,8 @@ public final class WaterRenderer {
                     for (int j = 0; j < n; j++) {
                         float t = age / drops.random(8f, 13f);
                         float y = (j + drops.nextFloat()) * 0.30f / n;
-                        float f = (0.88f - y) * length + age * speed * drops.random(0.34f, 0.82f);
-                        float w = side * (halfBeam * 1.50f * Mathf.sqrt(y + 0.021f) + age * speed * drops.random(0.28f, 0.72f));
+                        float f = (0.88f - y) * effLength + age * speed * drops.random(0.34f, 0.82f);
+                        float w = side * (effHalfBeam * 1.50f * Mathf.sqrt(y + 0.021f) + age * speed * drops.random(0.28f, 0.72f));
                         float size = drops.random(0.62f, 1.30f) * Mathf.clamp(halfBeam / 13f, 0.60f, 1.12f);
                         if (t >= 1f) continue;
                         float arc = 4f * t * (1f - t);
@@ -566,7 +587,7 @@ public final class WaterRenderer {
             float pressure = moving * moving;
             // The pressure depends on hull speed, never on the clock.
             Draw.color(pressure * (2f - pressure), 0.5f + bank * 0.5f, WaterSettings.hull() / 1.5f, 1f);
-            surface.hull(unit.x, unit.y, Mathf.cosDeg(unit.rotation), Mathf.sinDeg(unit.rotation), length, halfBeam);
+            surface.hull(unit.x, unit.y, travelCos, travelSin, effLength, effHalfBeam);
         }
 
         void draw() {

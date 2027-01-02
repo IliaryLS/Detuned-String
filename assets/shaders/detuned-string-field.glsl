@@ -45,10 +45,10 @@ vec4 rippleField(vec2 pos, vec3 incident, out float foam){
     // A sub-texel deadband prevents the last rounding bit from shimmering.
     slope = sign(slope) * max(abs(slope) - 0.00055, vec2(0.0));
     // Positive height and convexity select the raised front of a real
-    // impact. A depression, a flat patch and an old ripple do not froth.
-    float ridge = centre - 0.11 * crown;
-    float breaking = smoothstep(0.0012, 0.018, 0.21 * crown + 0.36 * ridge)
-        * smoothstep(0.0009, 0.014, ridge);
+    // impact. Keep circular impact crests smooth instead of noisy lumps.
+    float ridge = centre - 0.06 * crown;
+    float breaking = smoothstep(0.0018, 0.020, 0.10 * crown + 0.44 * ridge)
+        * smoothstep(0.0012, 0.015, ridge);
     float lip = 0.0;
     if(u_radiating > 0.5){
         vec4 radiated = texture2D(u_swell, uv);
@@ -61,7 +61,10 @@ vec4 rippleField(vec2 pos, vec3 incident, out float foam){
     float surf = max(breaking, lip);
     if(surf > 0.001){
         float froth = lipTexture(pos);
-        foam = u_surf.y * surf * smoothstep(0.32, 0.98, froth) * 0.35;
+        // Keep expanding impact rings clean and refractive while bow lips keep frothy breakup.
+        float impactFoam = breaking * mix(0.84, 1.0, smoothstep(0.45, 0.95, froth)) * 0.09;
+        float wakeFoam = lip * smoothstep(0.32, 0.98, froth) * 0.35;
+        foam = u_surf.y * max(impactFoam, wakeFoam);
     }
     vec2 offset = clamp(-(17.0 + 10.0 * u_surf.y * surf) * slope, -1.9, 1.9);
     vec2 bank = uv + offset * u_area.zw;
