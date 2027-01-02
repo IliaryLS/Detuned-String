@@ -35,8 +35,6 @@ import static mindustry.Vars.*;
 
 /** Client-only water pass. Only temporary wave heights and silhouettes, no simulation entities or effect IDs. */
 public final class WaterRenderer {
-    private static final String setting = "detuned-string-reflections";
-    private static final String iceSetting = "detuned-string-ice-reflections";
     private final Boolf<Unit> submerged;
     private final Boolf2<Unit, Team> concealed;
     private final Color tint = new Color();
@@ -82,6 +80,7 @@ public final class WaterRenderer {
         waves = new WaterWaves(surface, contacts, sunlight);
         bounce = new WaterBounce(waves, sunlight, light);
         Events.on(EventType.ClientLoadEvent.class, e -> {
+            WaterVisibility.install();
             try {
                 wake = new Shader(tree.get("shaders/detuned-string-water.vert"), tree.get("shaders/detuned-string-water.frag")) {
                     @Override public void apply() {
@@ -108,9 +107,6 @@ public final class WaterRenderer {
             ui.settings.addCategory(Core.bundle.get("ui.detuned-string-lighting"), Icon.image,
                 table -> {
                     WaterSettings.add(table);
-                    table.checkPref(setting, true);
-                    table.checkPref(iceSetting, true);
-                    table.checkPref(WaterLight.setting, false);
                     table.checkPref(WaterLightRays.setting, false);
                     table.checkPref(WaterBounce.setting, false);
                     table.checkPref(Sunlight.setting, true);
@@ -190,7 +186,7 @@ public final class WaterRenderer {
             ordnance.claim(u.x, u.y);
         }
         crash.impact(u);
-        if (player == null || !SurfaceEffects.impact(u) || (!submerged.get(u) && u.inFogTo(player.team()))
+        if (!WaterVisibility.units() || player == null || !SurfaceEffects.impact(u) || (!submerged.get(u) && u.inFogTo(player.team()))
             || !Core.camera.bounds(view).grow(u.hitSize * 3f).contains(u.x, u.y)) return;
         if (state.rules.fog && !fogControl.isVisible(player.team(), u.x, u.y)) return;
         Track tail = tracks.get(u.id);
@@ -270,8 +266,8 @@ public final class WaterRenderer {
         pass++;
         surface.view(viewer);
         Core.camera.bounds(view).grow(96f);
-        reflect = reflection != null && Core.settings.getBool(setting, true);
-        ice = reflection != null && Core.settings.getBool(iceSetting, true);
+        reflect = reflection != null && Core.settings.getBool(WaterSettings.waterReflections, true);
+        ice = reflection != null && Core.settings.getBool(WaterSettings.iceReflections, true);
         float z = Draw.z(), stroke = Lines.getStroke();
         Draw.z(Layer.debris - 1.2f);
         sunlight.schedule(viewer, reflect ? reflection::replaces : null);
@@ -280,7 +276,14 @@ public final class WaterRenderer {
         light.begin(reflect || ice, indirect);
         if (reflection != null && (reflect || ice || sunlight.binary())) reflection.schedule(viewer, reflect, ice);
         contacts.begin(now);
-        Groups.unit.intersect(view.x, view.y, view.width, view.height, this::unit);
+        if (WaterVisibility.units()) {
+            Groups.unit.intersect(view.x, view.y, view.width, view.height, this::unit);
+        } else {
+            // No new hull pressure or footprint. Waves already on the surface can decay.
+            tracks.clear();
+            wrecks.clear();
+            footfalls.clear();
+        }
         contacts.end();
         Draw.z(Layer.debris + 0.2f);
         boolean sailing = false, aerated = false;

@@ -896,7 +896,12 @@ public class WaterUiTest extends ClientLauncher {
             change[row] /= x1 - x0;
         }
         System.out.println("[GRADIENT] " + name + " " + Arrays.toString(change));
-        check(change[0] <= 3 && change[1] > change[0] + 1 && change[2] > change[1] + 2, "sharp coast on " + name);
+        if (name.equals("titanium wall")) {
+            // At 5x zoom a 5/32-tile contact reaches six screen pixels.
+            check(change[1] > 0 && change[2] == 0, "bank reflection exceeds its contact edge");
+        } else {
+            check(change[0] <= 3 && change[1] > change[0] + 1 && change[2] > change[1] + 2, "sharp coast on " + name);
+        }
     }
 
     private UiEphemeris sky;
@@ -1067,8 +1072,8 @@ public class WaterUiTest extends ClientLauncher {
                     if (p.x >= 68 * 8 && p.x < 68.5f * 8 && p.y >= 52 * 8 && p.y < 52.5f * 8) diagonal++;
                 }
                 System.out.printf("[DIAGONAL] upper wall=%d%n", diagonal);
-                check(!world.tile(68, 53).floor().isLiquid && world.tile(68, 52).floor().isLiquid && diagonal > 8,
-                    "west face clipped at diagonal shore");
+                check(!world.tile(68, 53).floor().isLiquid && world.tile(68, 52).floor().isLiquid && diagonal > 0 && diagonal <= 25,
+                    "missing or extended diagonal contact reflection");
                 world.tile(69, 53).setBlock(Blocks.titaniumWall, own);
                 Core.settings.put(sideKey, true);
                 Core.settings.put(key, false);
@@ -1334,27 +1339,33 @@ public class WaterUiTest extends ClientLauncher {
                     check(!Core.settings.getBool(water + "enabled") && Core.settings.getBool(key), "vanilla preset");
                     click(options.find(water + "balanced"));
                 }
-                case 57 -> {
+                case 56 -> {
                     check(Core.settings.getBool(water + "enabled") && Core.settings.getInt(water + "spread") == 100,
                         "balanced preset");
-                    click(toggle);
+                    click(options.find(water + "reflections"));
                 }
                 case 58 -> {
-                    shadowLength.setValue(117);
-                    click(solarToggle);
-                    check(Core.settings.getInt(lengthKey) == 115 && Core.settings.getBool(solarKey), "shadow controls");
+                    shot("lighting-reflections");
+                    click(toggle);
                 }
-                case 60 -> {
-                    shadowLength.setValue(100);
-                    click(solarToggle);
-                    check(!Core.settings.getBool(solarKey), "solar toggle off");
-                }
-                case 61 -> {
-                    check(!Core.settings.getBool(key), "reflection toggle off");
+                case 59 -> {
+                    check(!Core.settings.getBool(key) && Core.settings.getBool("detuned-string-ice-reflections"),
+                        "independent water and ice reflections");
                     Core.settings.manualSave();
                     Core.settings.load();
                     check(!Core.settings.getBool(key), "setting persistence");
                     click(toggle);
+                }
+                case 60 -> click(options.find(water + "reflections"));
+                case 62 -> {
+                    shadowLength.setValue(117);
+                    click(solarToggle);
+                    check(Core.settings.getInt(lengthKey) == 115 && Core.settings.getBool(solarKey), "shadow controls");
+                }
+                case 64 -> {
+                    shadowLength.setValue(100);
+                    click(solarToggle);
+                    check(!Core.settings.getBool(solarKey), "solar toggle off");
                 }
                 case 67 -> {
                     check(Core.settings.getBool(key), "reflection toggle on");

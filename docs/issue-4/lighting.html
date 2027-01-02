@@ -154,6 +154,8 @@ footer button{padding:5px 11px;border:1px solid var(--line);font-size:13px;color
       <button aria-pressed="false">环境光</button>
       <button aria-pressed="false">单位照明</button>
       <button aria-pressed="false">飞机触水</button>
+      <button aria-pressed="false" data-compare="compat">空军兼容反射</button>
+      <button aria-pressed="false" data-compare="projectiles">子弹反射</button>
     </div>
     <div id="shadow-options" class="selector" role="group" aria-label="侧影对照" hidden>
       <button aria-pressed="true">开关对照</button>
@@ -242,6 +244,8 @@ waterOptions.querySelectorAll("button").forEach((button, i) => button.onclick = 
   if (i === 1) compare("light-night", "light-off", "固定强度", "随环境光", true);
   if (i === 2) compare("light-unit", "light-night", "无灯", "苍穹照明", true);
   if (i === 3) compare("air-contact", "air-fall-13", "触水前", "触水后", true);
+  if (button.dataset.compare === "compat") compare("compat-on", "compat-off", "兼容关", "兼容开");
+  if (button.dataset.compare === "projectiles") compare("projectiles", "projectiles-off", "弹影关", "弹影开");
 });
 shadowOptions.querySelectorAll("button").forEach((button, i) => button.onclick = () => {
   select(shadowOptions, button);
@@ -306,6 +310,10 @@ imageSelector("#phase", "#hulls");
 function openSection() {
   const index = ["#water", "#shadow", "#length", "#video", "#shore", "#ice", "#dive", "#waves"].indexOf(location.hash);
   if (index >= 0) buttons[index].click();
+  if (location.hash === "#compat" || location.hash === "#projectiles") {
+    buttons[0].click();
+    waterOptions.querySelector('[data-compare="' + location.hash.slice(1) + '"]').click();
+  }
   if (location.hash === "#rain") {
     buttons[7].click();
     waveOptions.querySelector('[data-video="wave-rain.mp4"]').click();

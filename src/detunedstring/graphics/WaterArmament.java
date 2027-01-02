@@ -17,47 +17,52 @@ import arc.math.geom.Rect;
 import arc.struct.IntSet;
 import arc.struct.Seq;
 import arc.util.Log;
-import mindustry.content.Fx;
 import mindustry.core.World;
-import mindustry.entities.Effect;
+import mindustry.entities.bullet.BasicBulletType;
+import mindustry.entities.bullet.LaserBoltBulletType;
 import mindustry.entities.part.DrawPart;
 import mindustry.entities.part.RegionPart;
 import mindustry.entities.part.ShapePart;
 import mindustry.entities.units.WeaponMount;
-import mindustry.gen.Crawlc;
-import mindustry.gen.EffectState;
+import mindustry.game.Team;
+import mindustry.gen.Bullet;
 import mindustry.gen.Groups;
 import mindustry.gen.Unit;
 import mindustry.world.Tile;
 
 import static mindustry.Vars.*;
 
-/** One premultiplied weapon layer for the visible water and ice. The hull
+/** One premultiplied weapon and projectile layer for the visible water and ice. The hull
  * cuts it out at full opacity before either reflection is faded or refracted. */
 final class WaterArmament {
     private static final Blending erase = new Blending(Gl.zero, Gl.oneMinusSrcAlpha);
     private final DrawPart.PartParams params = new DrawPart.PartParams();
-    private final Effect.EffectContainer flash = new Effect.EffectContainer();
+    private final WaterUnderside underside;
+    private final Color mix = new Color();
     private final Mat saved = new Mat();
     private final Rect view = new Rect();
-    private final IntSet visible = new IntSet();
-    private final Seq<EffectState> flashes = new Seq<>();
+    private final Seq<Unit> armed = new Seq<>();
+    private final Seq<Bullet> rounds = new Seq<>();
     final IntSet tiles = new IntSet();
     private boolean unavailable;
     private int left, right, bottom, top;
     FrameBuffer buffer;
     float x0, y0, width, height;
 
+    WaterArmament(WaterUnderside underside) {
+        this.underside = underside;
+    }
+
     void clear() {
         if (buffer != null) buffer.dispose();
         buffer = null;
-        visible.clear();
-        flashes.clear();
+        armed.clear();
+        rounds.clear();
         tiles.clear();
     }
 
-    static float drop(Unit u) {
-        return ((u.type.naval ? 0.32f : 0.47f) * u.hitSize + 9f * u.elevation) * (1f - u.drownTime);
+    private static float drop(BasicBulletType type) {
+        return Mathf.clamp(type.width * 0.6f, 1.5f, 4f);
     }
 
     private boolean collect(float x, float y, float radius, boolean water, boolean ice) {
@@ -82,37 +87,38 @@ final class WaterArmament {
         return found(r) ? 0.5f * Mathf.len(r.width, r.height) * r.scl() : 0f;
     }
 
-    boolean begin(Seq<Unit> units, boolean water, boolean ice) {
+    boolean begin(Seq<Unit> units, boolean water, boolean ice, Team viewer) {
         if (unavailable) return false;
         Core.camera.bounds(view);
         left = Math.max(0, World.toTile(view.x) - 1);
         bottom = Math.max(0, World.toTile(view.y) - 1);
         right = Math.min(world.width() - 1, World.toTile(view.x + view.width) + 1);
         top = Math.min(world.height() - 1, World.toTile(view.y + view.height) + 1);
-        visible.clear();
-        flashes.clear();
+        armed.clear();
+        rounds.clear();
         tiles.clear();
         for (Unit u : units) {
-            if (u.mounts.length == 0 || u.dead || !u.type.drawBody) continue;
-            visible.add(u.id);
+            if (u.mounts.length == 0 || u.dead || !underside.layered(u.type)) continue;
             float extent = 0f;
             for (WeaponMount m : u.mounts) {
                 var w = m.weapon;
                 float r = Math.max(radius(w.region), Math.max(radius(w.outlineRegion), radius(w.cellRegion)));
-                if (m.heat > 0f) r = Math.max(r, radius(w.heatRegion));
                 if (!w.parts.isEmpty()) r = Math.max(r, u.hitSize);
                 if (r > 0f) extent = Math.max(extent, Mathf.len(w.x, w.y) + r + Math.abs(w.recoil));
             }
-            if (extent > 0f) collect(u.x, u.y - drop(u), extent + 4f, water, ice);
+            if (extent > 0f && collect(u.x, u.y - WaterUnderside.drop(u), extent + 4f, water, ice)) armed.add(u);
         }
-        if (visible.isEmpty()) return false;
-        // Effects are already in the native group, including delayed bursts.
-        // Keep their real age, facing and random seed. Never call Weapon.draw,
-        // shoot(), Effect.at or untrusted draw callbacks during this pass.
-        for (int i = 0; i < Groups.effect.size(); i++) {
-            var e = Groups.effect.index(i);
-            if (e.data instanceof Unit u && visible.contains(u.id) && muzzle(e.effect)
-                && collect(e.x, e.y - drop(u), 40f, water, ice)) flashes.add(e);
+        // A shot can cross the camera after the shooter has left the screen.
+        // Use the live spatial index, never replay a shoot effect or draw callback.
+        if (Core.settings.getBool(WaterSettings.bulletReflections, true) && !Groups.bullet.isEmpty()) {
+            view.grow(32f);
+            Groups.bullet.intersect(view.x, view.y, view.width, view.height, b -> {
+                if (!(b.type instanceof BasicBulletType t) || t.underwater || !b.isAdded() || b.absorbed
+                    || b.inFogTo(viewer) || (state.rules.fog && !fogControl.isVisible(viewer, b.x, b.y))) return;
+                if (!(t instanceof LaserBoltBulletType) && !found(t.frontRegion) && !found(t.backRegion)) return;
+                float radius = Mathf.len(t.width, t.height) * 0.5f + 4f;
+                if (collect(b.x, b.y - drop(t), radius, water, ice)) rounds.add(b);
+            });
         }
         if (tiles.isEmpty()) return false;
 
@@ -143,6 +149,7 @@ final class WaterArmament {
                 buffer = new FrameBuffer(w, h);
                 buffer.getTexture().setFilter(TextureFilter.linear);
             } catch (RuntimeException ex) {
+                clear();
                 unavailable = true;
                 Log.warn("[detuned-string] Using hull-only mirrors: @", ex.getMessage());
                 return false;
@@ -151,9 +158,8 @@ final class WaterArmament {
         width = buffer.getWidth() * tilesize / pitch;
         height = buffer.getHeight() * tilesize / pitch;
         render(units);
-        flashes.clear();
-        flash.data = null;
-        flash.color = null;
+        armed.clear();
+        rounds.clear();
         return true;
     }
 
@@ -167,25 +173,20 @@ final class WaterArmament {
             Draw.proj(x0, y0, width, height);
             Draw.reset();
             Draw.blend();
-            for (Unit u : units) if (visible.contains(u.id)) {
-                float y = u.y - drop(u);
+            for (Unit u : armed) {
+                float y = u.y - WaterUnderside.drop(u);
                 for (WeaponMount m : u.mounts) weapon(u, m, y);
             }
-            for (var e : flashes) {
-                flash.set(e.id, e.color, e.time, e.lifetime, e.rotation, e.x, e.y - drop((Unit)e.data), e.data);
-                e.effect.render(flash);
-                Draw.reset();
-            }
+            for (Bullet b : rounds) projectile(b, (BasicBulletType)b.type);
             // Sorted SpriteBatch does not flush on blend changes inside a
             // draw callback. Finish the atlas batch before punching out hulls.
             Draw.flush();
             Draw.blend(erase);
             for (Unit u : units) {
-                float y = u.y - drop(u);
-                Draw.rect(u.type.region, u.x, y, u.rotation - 90f);
-                if (u.type.flying && !u.type.naval && u.type.drawCell && !(u instanceof Crawlc) && found(u.type.cellRegion)) {
-                    Draw.rect(u.type.cellRegion, u.x, y, u.rotation - 90f);
-                }
+                float y = u.y - WaterUnderside.drop(u);
+                Draw.rect(underside.body(u.type), u.x, y, u.rotation - 90f);
+                var cell = underside.cell(u);
+                if (cell != null) Draw.rect(cell, u.x, y, u.rotation - 90f);
             }
             Draw.flush();
         } finally {
@@ -197,6 +198,35 @@ final class WaterArmament {
             blend.apply();
             Draw.proj(saved);
             buffer.end();
+        }
+    }
+
+    // Only the two sprite layers and bolt core. No trails, lights or muzzle flashes.
+    private void projectile(Bullet b, BasicBulletType t) {
+        float y = b.y - drop(t);
+        float remaining = t.shrinkInterp.apply(b.fout());
+        float w = t.width * Mathf.lerp(1f, remaining, t.shrinkX);
+        float h = t.height * Mathf.lerp(1f, remaining, t.shrinkY);
+        float angle = b.rotation() - 90f + t.rotationOffset;
+        if (t.spin != 0f) angle += Mathf.randomSeed(b.id, 360f) + b.time * t.spin;
+        mix.set(t.mixColorFrom).lerp(t.mixColorTo, b.fin());
+        Draw.mixcol(mix, mix.a);
+        if (found(t.backRegion)) {
+            Draw.color(t.backColor);
+            Draw.rect(t.backRegion, b.x, y, w, h, angle);
+        }
+        if (found(t.frontRegion)) {
+            Draw.color(t.frontColor);
+            Draw.rect(t.frontRegion, b.x, y, w, h, angle);
+        }
+        Draw.reset();
+        if (t instanceof LaserBoltBulletType) {
+            Draw.color(t.backColor);
+            Lines.stroke(t.width);
+            Lines.lineAngleCenter(b.x, y, b.rotation(), t.height);
+            Draw.color(t.frontColor);
+            Lines.lineAngleCenter(b.x, y, b.rotation(), t.height * 0.5f);
+            Draw.reset();
         }
     }
 
@@ -213,7 +243,7 @@ final class WaterArmament {
             Draw.xscl = 1f;
         }
         if (!w.parts.isEmpty()) {
-            params.set(m.warmup, w.reload > 0 ? m.reload / w.reload : 0f, m.smoothReload, m.heat, m.recoil, m.charge, wx, wy, b + 90f);
+            params.set(m.warmup, w.reload > 0 ? m.reload / w.reload : 0f, m.smoothReload, 0f, m.recoil, m.charge, wx, wy, b + 90f);
             params.sideMultiplier = (int)sign;
             parts(m, true);
         }
@@ -222,15 +252,6 @@ final class WaterArmament {
         if (found(w.cellRegion)) {
             Draw.color(u.type.cellColor(u));
             Draw.rect(w.cellRegion, wx, wy, b);
-            Draw.color();
-        }
-        if (m.heat > 0f && found(w.heatRegion)) {
-            Draw.color(w.heatColor, m.heat);
-            Draw.flush();
-            Draw.blend(Blending.additive);
-            Draw.rect(w.heatRegion, wx, wy, b);
-            Draw.flush();
-            Draw.blend();
             Draw.color();
         }
         Draw.xscl = 1f;
@@ -251,13 +272,5 @@ final class WaterArmament {
         if (part.getClass() != RegionPart.class || ((RegionPart)part).heatLight) return false;
         for (var child : ((RegionPart)part).children) if (!visual(child)) return false;
         return true;
-    }
-
-    private static boolean muzzle(Effect fx) {
-        return fx == Fx.shootSmall || fx == Fx.shootSmallColor || fx == Fx.shootBig || fx == Fx.shootBig2
-            || fx == Fx.shootBigColor || fx == Fx.shootHeal || fx == Fx.shootHealYellow || fx == Fx.shootTitan
-            || fx == Fx.shootScepterSecondary || fx == Fx.shootSmallSmoke || fx == Fx.shootBigSmoke || fx == Fx.shootBigSmoke2
-            || fx == Fx.shootSmokeDisperse || fx == Fx.shootSmokeSquare || fx == Fx.shootSmokeSquareSparse
-            || fx == Fx.shootSmokeSquareBig || fx == Fx.shootLiquid;
     }
 }

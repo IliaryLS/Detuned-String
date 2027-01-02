@@ -11,7 +11,10 @@ import arc.graphics.Texture;
 import arc.graphics.g2d.Draw;
 import arc.graphics.g2d.Fill;
 import arc.graphics.g2d.TextureRegion;
+import arc.input.KeyBind;
+import arc.input.KeyCode;
 import arc.math.Mathf;
+import arc.scene.ui.ScrollPane;
 import arc.scene.ui.Button;
 import arc.scene.ui.Label;
 import arc.scene.ui.Slider;
@@ -29,6 +32,8 @@ import mindustry.content.Fx;
 import mindustry.content.UnitTypes;
 import mindustry.core.GameState.State;
 import mindustry.entities.abilities.Ability;
+import mindustry.entities.bullet.BasicBulletType;
+import mindustry.gen.Bullet;
 import mindustry.entities.units.WeaponMount;
 import mindustry.game.EventType;
 import mindustry.game.Team;
@@ -49,6 +54,10 @@ public class LightingUiTest extends ClientLauncher {
     private static final String lighting = "detuned-string-lighting", iceKey = "detuned-string-ice-reflections";
     private static final String binaryKey = "detuned-string-binary-sun";
     private static final String lightKey = "detuned-string-reflection-light";
+    private static final String waterKey = "detuned-string-reflections";
+    private static final String airKey = "detuned-string-air-reflection-compat";
+    private static final String bulletsKey = "detuned-string-bullet-reflections";
+    private static final String lengthKey = "detuned-string-building-reflection-length";
     private static final String water = "detuned-string-water-";
     private Table options;
     private static final int width = 1280, height = 800;
@@ -103,6 +112,12 @@ public class LightingUiTest extends ClientLauncher {
             "ice control and default");
         check(settings.count(s -> lightKey.equals(s.name)) == 1 && Boolean.FALSE.equals(Core.settings.getDefault(lightKey)),
             "opt-in reflection lighting");
+        for (String key : new String[]{airKey, bulletsKey, waterKey}) {
+            check(settings.count(s -> key.equals(s.name)) == 1 && Boolean.TRUE.equals(Core.settings.getDefault(key)), key);
+            Core.settings.put(key, true);
+        }
+        check(Integer.valueOf(65).equals(Core.settings.getDefault(lengthKey)), "bank length default");
+        Core.settings.put(lengthKey, 65);
         Core.settings.put(lightKey, false);
     }
 
@@ -210,6 +225,21 @@ public class LightingUiTest extends ClientLauncher {
     // The matte goes underneath the reflection. The opaque test deck goes
     // above it, at the same depth as the ship in the scene.
     private void drawMatte() {
+        if (frame >= 376 && frame <= 378) {
+            float z = Draw.z();
+            Draw.draw(Layer.debris - 0.69f, () -> afterLight = lightPixels());
+            Draw.z(z);
+        }
+        if (frame >= 816 && frame <= 818) {
+            // Isolate both channels of the engine. White on bright ice otherwise
+            // has essentially no headroom to measure the inner nozzle.
+            float z = Draw.z();
+            Draw.z(Layer.debris - 0.715f);
+            Draw.color(Color.black);
+            Fill.rect(plane.x, plane.y - 14f - 0.47f * plane.hitSize - 9f * plane.elevation, 26f, 10f);
+            Draw.reset();
+            Draw.z(z);
+        }
         if (matte == null && !coverNose) return;
         float z = Draw.z();
         if (coverNose) {
@@ -226,7 +256,8 @@ public class LightingUiTest extends ClientLauncher {
     }
 
     private float drop() {
-        return (probe.type.naval ? 0.32f : 0.47f) * probe.hitSize + 9f * probe.elevation;
+        return probe.type.naval ? Mathf.clamp(probe.hitSize * 0.12f, 0.75f, 1.25f)
+            : 0.47f * probe.hitSize + 9f * probe.elevation;
     }
 
     // Compare the same paused frame with two isolated engine discs. Only the
@@ -235,7 +266,7 @@ public class LightingUiTest extends ClientLauncher {
     private float heading;
 
     private void checkExhaust(boolean enabled) {
-        byte[] pixels = shot(enabled ? "engine-on" : "engine-off");
+        byte[] pixels = shot((frame > 816 ? "ice-" : "") + (enabled ? "engine-on" : "engine-off"));
         float y = plane.y - 14f - 0.47f * plane.hitSize - 9f * plane.elevation;
         for (int side : new int[]{-1, 1}) {
             float x = plane.x + 8f * side;
@@ -342,7 +373,7 @@ public class LightingUiTest extends ClientLauncher {
     }
 
     private void checkPaint(boolean aircraft) {
-        byte[] lit = ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
+        byte[] lit = aircraft ? lightPixels() : afterLight;
         float reach = 16f * probe.type.cellRegion.scl();
         float wingX = probe.x + reach * Mathf.cosDeg(probe.rotation - 90f);
         float wingY = probe.y - drop() + reach * Mathf.sinDeg(probe.rotation - 90f);
@@ -651,8 +682,9 @@ public class LightingUiTest extends ClientLauncher {
         // Isolate the two reflections before the native night overlay, sprites
         // and shadow correction. Only sample on frames used in the comparison.
         Events.run(EventType.Trigger.draw, () -> {
-            if (weapons ? frame < 805 || frame > 815 : frame < 728 || frame > 752 || frame % 4 != 0) return;
+            if (weapons ? frame < 805 || frame > 885 : frame < 728 || frame > 752 || frame % 4 != 0) return;
             float z = Draw.z();
+            if (weapons && frame >= 846) Draw.draw(Layer.debris - 0.73f, () -> bankBefore = lightPixels());
             Draw.draw(Layer.debris - 0.71f, () -> beforeLight = lightPixels());
             Draw.draw(Layer.debris - 0.69f, () -> afterLight = lightPixels());
             Draw.z(z);
@@ -728,7 +760,7 @@ public class LightingUiTest extends ClientLauncher {
         world.tile(70, 18).setBlock(Blocks.powerNodeLarge, Team.sharded);
         for (int x = 70; x <= 71; x++) world.tile(x, 17).setBlock(Blocks.titaniumWall, Team.sharded);
         Events.run(EventType.Trigger.draw, () -> {
-            if (frame != 756 && frame != 760) return;
+            if ((frame < 754 || frame > 756) && frame != 760) return;
             float z = Draw.z();
             Draw.draw(Layer.debris - 0.73f, () -> beforeLight = lightPixels());
             Draw.draw(Layer.debris - 0.71f, () -> afterLight = lightPixels());
@@ -752,16 +784,21 @@ public class LightingUiTest extends ClientLauncher {
     private void checkBanks() {
         for (int i = 2; i <= 13; i++) {
             checkBank(57, 24, i, 14 - i, true);
-            checkBank(57, 24, i, -2, true);
+            checkBank(57, 24, i, -8, false);
             checkBank(55, 18, i, 14 - i, true);
             checkBank(59, 18, i, 14 - i, false);
             // A crisp ice mirror must not stretch antialiasing into stripes.
             Tile ice = world.tile(55, 18);
-            int pixel = bankPixel(ice, i, -2);
+            int pixel = bankPixel(ice, i, 15 - i);
             int base = beforeLight[pixel] & 255;
             float alpha = (base - (afterLight[pixel] & 255)) / (base - ice.block().outlineColor.r * 255f);
             check(Math.abs(alpha - 0.85f * 0.54f) < 0.025f, "ice bevel alpha " + i + " = " + alpha);
         }
+        for (int x : new int[]{57, 64}) {
+            checkBank(x, 24, 32, -2, true);
+            checkBank(x, 24, 32, -7, false);
+        }
+        checkBank(55, 18, 32, -7, false);
         checkBank(57, 24, 32, 6, false); // opaque centre
         checkBank(57, 24, 3, 61, false); // no mirror above the bevel
         checkBank(60, 24, 2, 2, true);
@@ -776,10 +813,11 @@ public class LightingUiTest extends ClientLauncher {
     }
 
     private void checkOpenDoor() {
-        checkBank(64, 18, 20, 51, true);
+        checkBank(64, 18, 20, 59, true);
+        checkBank(64, 18, 20, 51, false);
         // A tower immediately north of the node reaches across both
         // sides of the exposed bevel. Neither side can end at the grid.
-        for (int x = -2; x <= 6; x++) checkBank(57, 24, x, 59, true);
+        for (int x = -2; x <= 6; x++) checkBank(57, 24, x, 62, true);
         Tile wall = world.tile(70, 17);
         for (int x = 4; x < 55; x++) for (int y = -2; y >= -9; y--) {
             int i = bankPixel(wall, x, y);
@@ -817,10 +855,100 @@ public class LightingUiTest extends ClientLauncher {
         for (int i = 0; i < baseline.length; i += 4) {
             if (!changed(baseline, afterLight, i)) continue;
             var p = Core.camera.unproject(i / 4 % width + 0.5f, i / 4 / width + 0.5f);
-            if (p.within(ship.x + 24f, ship.y - 0.32f * ship.hitSize, 3f)) hits++;
+            if (p.within(ship.x + 24f, ship.y - 1.25f, 3f)) hits++;
         }
         System.out.printf("[FLASH] reflected=%d live effects=%d%n", hits, effects);
-        check(hits > 100 && effects == 1, "missing or duplicated muzzle flash");
+        check(hits == 0 && effects == 1, "flash reflected or live effect changed");
+    }
+
+    private int mirrorPixels(float x, float y, float w, float h) {
+        var low = Core.camera.project(x - w, y - h).cpy();
+        var high = Core.camera.project(x + w, y + h);
+        int count = 0;
+        for (int j = Math.max(0, (int)low.y); j < Math.min(height, (int)high.y); j++) {
+            for (int i = Math.max(0, (int)low.x); i < Math.min(width, (int)high.x); i++) {
+                if (changed(beforeLight, afterLight, (j * width + i) * 4)) count++;
+            }
+        }
+        return count;
+    }
+
+    private void checkPlane(boolean expected) {
+        int n = mirrorPixels(plane.x, plane.y - 18f, 22, 22);
+        check(expected ? n > 400 : n == 0, "aircraft mirror pixels " + n);
+    }
+
+    private void addEngines() {
+        for (int side : new int[]{-1, 1}) {
+            var e = new UnitType.UnitEngine(8f * side, -14f, 3f, -90f);
+            e.color = side == -1 ? Color.red : Color.green;
+            plane.type.engines.add(e);
+        }
+    }
+
+    private Bullet seaShot, iceShot, submergedShot;
+    private float shotAge;
+
+    private Bullet round(int x, int y, boolean underwater) {
+        var type = new BasicBulletType(0.25f, 0f);
+        type.lifetime = 180f;
+        type.collides = false;
+        type.hitEffect = type.despawnEffect = Fx.none;
+        type.underwater = underwater;
+        type.width = 6f;
+        type.height = 16f;
+        type.shrinkX = type.shrinkY = 0f;
+        type.load();
+        check(type.frontRegion.found(), "no bullet sprite");
+        return type.create(null, Team.sharded, x * tilesize, y * tilesize, 0f);
+    }
+
+    private void checkRounds(boolean sea, boolean ice) {
+        int a = mirrorPixels(seaShot.x, seaShot.y - 3.6f, 10f, 5f);
+        int b = mirrorPixels(iceShot.x, iceShot.y - 3.6f, 10f, 5f);
+        int c = mirrorPixels(submergedShot.x, submergedShot.y - 3.6f, 10f, 5f);
+        System.out.printf("[ROUNDS] water=%d ice=%d submerged=%d%n", a, b, c);
+        check((sea ? a > 30 : a == 0) && (ice ? b > 30 : b == 0) && c == 0, "bullet surface switch");
+        check(seaShot.time == shotAge && seaShot.isAdded() && iceShot.isAdded(), "mirror changed live rounds");
+    }
+
+    private KeyBind unitKey, buildingKey;
+    private byte[] bankBefore;
+
+    private KeyBind bind(String name, KeyCode code) {
+        check(KeyBind.all.count(k -> k.name.equals(name)) == 1, "duplicate or missing " + name);
+        KeyBind key = KeyBind.all.find(k -> k.name.equals(name));
+        check(key.defaultValue == KeyCode.unset, "occupied default key");
+        key.value = new KeyBind.Axis(code);
+        key.save();
+        key.unset();
+        key.load();
+        check(key.value.key == code, "binding did not persist");
+        return key;
+    }
+
+    private void visibility(boolean units, boolean buildings) {
+        int aircraft = mirrorPixels(57 * tilesize, 26 * tilesize - 18f, 12f, 12f);
+        int banks = 0;
+        for (int i = 0; i < bankBefore.length; i += 4) if (changed(bankBefore, beforeLight, i)) banks++;
+        int bullet = mirrorPixels(60 * tilesize, 23 * tilesize - 3.6f, 9f, 4f);
+        System.out.printf("[HIDE] aircraft=%d banks=%d round=%d%n", aircraft, banks, bullet);
+        check((units ? aircraft > 200 : aircraft == 0) && (buildings ? banks > 40 : banks == 0)
+            && bullet > 30, "independent lighting keys");
+    }
+
+    private void keys() {
+        // Inject into the actual keyboard, before the client polls justPressed.
+        KeyCode key = switch (frame) {
+            case 849, 855, 858, 864 -> KeyCode.f9;
+            case 852 -> KeyCode.f10;
+            default -> null;
+        };
+        if (key != null) Core.input.getKeyboard().keyDown(key);
+        else if (frame >= 849 && frame <= 866) {
+            Core.input.getKeyboard().keyUp(KeyCode.f9);
+            Core.input.getKeyboard().keyUp(KeyCode.f10);
+        }
     }
 
     private void mirrorStrength(String scene, float ambient) {
@@ -846,6 +974,7 @@ public class LightingUiTest extends ClientLauncher {
     @Override
     public void update() {
         try {
+            keys();
             super.update();
             if (!clientLoaded) return;
             frame++;
@@ -904,11 +1033,7 @@ public class LightingUiTest extends ClientLauncher {
                 }
                 case 62 -> {
                     baseline = ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
-                    for (int side : new int[]{-1, 1}) {
-                        var e = new UnitType.UnitEngine(8f * side, -14f, 3f, -90f);
-                        e.color = side == -1 ? Color.red : Color.green;
-                        plane.type.engines.add(e);
-                    }
+                    addEngines();
                 }
                 case 63 -> {
                     checkExhaust(true);
@@ -968,11 +1093,14 @@ public class LightingUiTest extends ClientLauncher {
                     paintBody();
                 }
                 case 377 -> {
-                    // Capture the bare water before the ship's colour probe.
-                    baseline = ScreenUtils.getFrameBufferPixels(0, 0, width, height, false);
-                    Core.settings.put("detuned-string-reflections", true);
+                    // Read before the ship covers the short contact reflection.
+                    baseline = afterLight;
+                    Core.settings.put(waterKey, true);
                 }
-                case 378 -> enableCell();
+                case 378 -> {
+                    black = afterLight;
+                    probe.type.drawCell = true;
+                }
                 case 379 -> {
                     checkPaint(false);
                     // Isolate the sinking impulse. An open sea keeps moving
@@ -1116,6 +1244,17 @@ public class LightingUiTest extends ClientLauncher {
                         "vanilla mode changed individual controls");
                     options.find(water + "balanced").fireClick();
                     bankScene();
+                    Core.settings.put(lengthKey, 100);
+                }
+                case 755 -> {
+                    checkBank(64, 24, 96, -6, true);
+                    checkBank(64, 24, 96, -10, false);
+                    Core.settings.put(lengthKey, 0);
+                }
+                case 756 -> {
+                    checkBank(64, 24, 96, -2, false);
+                    checkBank(55, 18, 32, -2, true);
+                    Core.settings.put(lengthKey, 65);
                 }
                 case 757 -> {
                     shot("bank-contours");
@@ -1139,6 +1278,19 @@ public class LightingUiTest extends ClientLauncher {
                     Button balanced = options.find(water + "balanced");
                     check(fold.isCollapsed() && balanced.isChecked(), "default preset and collapsed sliders");
                     shot("lighting-presets");
+                    Collapser section = options.find(water + "reflection-controls");
+                    Label warning = options.find(water + "warning");
+                    check(section.isCollapsed() && warning.getText().toString().contains("尚未优化"), "reflection section");
+                    options.find(water + "reflections").fireClick();
+                }
+                case 787 -> {
+                    Collapser section = options.find(water + "reflection-controls");
+                    check(!section.isCollapsed(), "reflection controls hidden");
+                    shot("lighting-reflections");
+                    options.find(airKey).fireClick();
+                    options.find(bulletsKey).fireClick();
+                    options.<Slider>find(lengthKey).setValue(40f);
+                    options.find(water + "reflections").fireClick();
                     options.find(water + "fine").fireClick();
                     options.find(water + "details").fireClick();
                 }
@@ -1156,6 +1308,8 @@ public class LightingUiTest extends ClientLauncher {
                     Core.settings.manualSave();
                     Core.settings.load();
                     check(Core.settings.getInt(water + "foam") == 65, "foam not saved");
+                    check(!Core.settings.getBool(airKey) && !Core.settings.getBool(bulletsKey)
+                        && Core.settings.getInt(lengthKey) == 40, "reflection options not saved");
                     options.find(water + "off").fireClick();
                 }
                 case 797 -> {
@@ -1170,6 +1324,8 @@ public class LightingUiTest extends ClientLauncher {
                 case 801 -> {
                     Button balanced = options.find(water + "balanced");
                     check(Core.settings.getBool(water + "enabled") && balanced.isChecked(), "reset to balanced");
+                    check(Core.settings.getBool(airKey) && Core.settings.getBool(bulletsKey)
+                        && Core.settings.getInt(lengthKey) == 65, "reflection defaults not restored");
                     for (String key : new String[]{"hull", "spread", "dispersion", "foam", "turbulence", "lighting", "rain", "wind", "ocean", "breakers", "spray"}) {
                         Slider s = options.find(water + key);
                         check(s.getValue() == 100f && Core.settings.getInt(water + key) == 100, "reset " + key);
@@ -1195,6 +1351,167 @@ public class LightingUiTest extends ClientLauncher {
                 }
                 case 816 -> {
                     checkFlash();
+                    stockEngines = plane.type.engines;
+                    plane.type.engines = new arc.struct.Seq<>();
+                    plane.rotation = 90f;
+                }
+                case 817 -> {
+                    baseline = lightPixels();
+                    addEngines();
+                }
+                case 818 -> {
+                    checkExhaust(true);
+                    checkPlane(true);
+                    Core.settings.put(airKey, false);
+                }
+                case 819 -> {
+                    checkPlane(false);
+                    checkExhaust(false);
+                    ship.remove();
+                    plane.set(57 * tilesize, 25 * tilesize);
+                    state.set(State.playing);
+                }
+                case 821 -> state.set(State.paused);
+                case 822 -> {
+                    checkPlane(false);
+                    baseline = lightPixels();
+                    Core.settings.put(waterKey, false);
+                }
+                case 823 -> {
+                    check(java.util.Arrays.equals(baseline, lightPixels()), "missing belly altered the stock water shadow");
+                    Core.settings.put(airKey, true);
+                    Core.settings.put(waterKey, true);
+                }
+                case 824 -> {
+                    checkPlane(true);
+                    plane.type.engines = stockEngines;
+                    plane.remove();
+                    Core.settings.put(airKey, false);
+                    // A new type with its own belly must still reflect without compatibility.
+                    Pixmap px = new Pixmap(32, 32);
+                    px.fill(0x24ffcaff);
+                    marker = new Texture(px);
+                    px.dispose();
+                    Core.atlas.addRegion(UnitTypes.eclipse.name + "-underside", marker, 0, 0, 32, 32);
+                    plane = unit(UnitTypes.eclipse, 62, 26, 90);
+                    state.set(State.playing);
+                }
+                case 827 -> {
+                    state.set(State.paused);
+                    plane.rotation = 90f;
+                }
+                case 828, 829 -> {
+                    float y = plane.y - 0.47f * plane.hitSize - 9f * plane.elevation;
+                    int centre = mirrorPixels(plane.x, y, 3f, 3f);
+                    int wing = mirrorPixels(plane.x + 10f, y, 4f, 4f);
+                    check(centre > 200 && wing == 0, "dedicated underside " + centre + "/" + wing);
+                    Core.settings.put(airKey, true);
+                    if (frame == 829) {
+                        plane.remove();
+                        seaShot = round(58, 25, false);
+                        iceShot = round(69, 25, false);
+                        submergedShot = round(58, 20, true);
+                        state.set(State.playing);
+                    }
+                }
+                case 833 -> {
+                    state.set(State.paused);
+                    shotAge = seaShot.time;
+                }
+                case 834 -> {
+                    checkRounds(true, true);
+                    shot("projectiles");
+                    Core.settings.put(bulletsKey, false);
+                }
+                case 835 -> {
+                    checkRounds(false, false);
+                    shot("projectiles-off");
+                    Core.settings.put(bulletsKey, true);
+                    Core.settings.put(iceKey, false);
+                }
+                case 836 -> {
+                    checkRounds(true, false);
+                    Core.settings.put(waterKey, false);
+                    Core.settings.put(iceKey, true);
+                }
+                case 837 -> {
+                    checkRounds(false, true);
+                    Core.settings.put(waterKey, true);
+                    seaShot.rotation(90f);
+                }
+                case 838 -> {
+                    float x = seaShot.x, y = seaShot.y - 3.6f;
+                    check(mirrorPixels(x, y + 4f, 1f, 1f) > 10 && mirrorPixels(x + 6f, y, 1f, 1f) == 0,
+                        "reflected round did not turn");
+                    seaShot.remove();
+                    iceShot.remove();
+                }
+                case 839 -> {
+                    check(mirrorPixels(seaShot.x, seaShot.y - 3.6f, 10f, 10f) == 0, "removed round still reflected");
+                    submergedShot.remove();
+                    // Compare only the compatibility option against the same paused scene.
+                    for (int x : new int[]{57, 70}) {
+                        unit(UnitTypes.zenith, x, 26, 42);
+                        round(x + 3, 23, false);
+                        world.tile(x + 2, 20).setBlock(Blocks.powerNodeLarge, Team.sharded);
+                        world.tile(x + 1, 20).setBlock(Blocks.titaniumWall, Team.sharded);
+                    }
+                    unit(UnitTypes.risso, 55, 20, 32);
+                    unit(UnitTypes.dagger, 68, 20, 32);
+                    state.set(State.playing);
+                }
+                case 844 -> state.set(State.paused);
+                case 845 -> {
+                    shot("compat-on");
+                    Core.settings.put(airKey, false);
+                }
+                case 846 -> {
+                    shot("compat-off");
+                    Core.settings.put(airKey, true);
+                    System.out.println("[PASS] Compatibility, dedicated underside, ice exhaust and live projectile mirrors");
+                    unitKey = bind("detuned-string-unit-lighting", KeyCode.f9);
+                    buildingKey = bind("detuned-string-building-lighting", KeyCode.f10);
+                }
+                case 849 -> visibility(true, true);
+                case 852 -> visibility(false, true);
+                case 855 -> {
+                    visibility(false, false);
+                    buildingKey.value = new KeyBind.Axis(KeyCode.f9);
+                }
+                case 858 -> visibility(true, true);
+                case 861 -> {
+                    visibility(false, false);
+                    unitKey.resetToDefault();
+                    buildingKey.resetToDefault();
+                    ui.controls.show();
+                }
+                case 864 -> {
+                    ScrollPane pane = ui.controls.find(e -> e instanceof ScrollPane);
+                    pane.setScrollY(pane.getMaxY());
+                    pane.updateVisualScroll();
+                    unitKey.value = new KeyBind.Axis(KeyCode.f9);
+                }
+                case 869 -> {
+                    for (String text : new String[]{"切换单位光影", "切换建筑光影"}) {
+                        check(ui.controls.find(e -> e instanceof Label l && l.getText().toString().equals(text)) != null,
+                            "missing key label " + text);
+                    }
+
+                    ui.controls.hide(null);
+                }
+                case 875 -> {
+                    visibility(true, true);
+                    unitKey.resetToDefault();
+                    ui.controls.show();
+                }
+                case 881 -> {
+                    ScrollPane pane = ui.controls.find(e -> e instanceof ScrollPane);
+                    pane.setScrollY(pane.getMaxY());
+                    pane.updateVisualScroll();
+                }
+                case 888 -> {
+                    shot("lighting-keys");
+                    System.out.println("[PASS] Native lighting key bindings, shared key, reset and dialog guard");
                     System.out.println("[PASS] Lighting, ice, vanilla wrecks, building edges, twin suns and local lights");
                     System.exit(0);
                 }

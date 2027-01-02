@@ -113,7 +113,7 @@ final class WaterContacts implements WaterInteraction {
             float scale = Mathf.clamp(e.rotation * (bubble ? 0.125f : 1f), 0.5f, 2.5f);
             e.remove();
             // Small puddles on dry land have no connected surface to disturb.
-            if (steps.size >= 128 * 4 || !view.contains(x, y) || !surface.liquid(tile.x, tile.y) || covered(x, y)) continue;
+            if (!WaterVisibility.units() || steps.size >= 128 * 4 || !view.contains(x, y) || !surface.liquid(tile.x, tile.y) || covered(x, y)) continue;
             steps.add(x, y, 2.5f + 1.6f * scale, (bubble ? 0.055f : 0.14f) * scale);
         }
     }

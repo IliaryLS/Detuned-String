@@ -46,7 +46,7 @@ final class WaterLightRays {
     private Shader trace, normal;
     private Team viewer;
     private int x0, y0, x1, y1, density, revision;
-    private boolean failed, cached, occupied, masked, staticFog;
+    private boolean failed, cached, occupied, masked, staticFog, buildings;
     private Team maskTeam;
     private static final byte hidden = 0, empty = 1, solid = 2, changed = 3;
     private final WaterRayFog fog = new WaterRayFog();
@@ -98,8 +98,9 @@ final class WaterLightRays {
         return result;
     }
 
-    boolean visible(int x, int y) {
-        return x >= x0 && y >= y0 && x < x1 && y < y1 && cells[index(x, y)] != hidden;
+    // Hidden buildings cannot claim a cache slot or reuse a previous bake.
+    boolean visibleLamp(int x, int y) {
+        return buildings && x >= x0 && y >= y0 && x < x1 && y < y1 && cells[index(x, y)] != hidden;
     }
 
     Shader shader(boolean bake) {
@@ -131,8 +132,11 @@ final class WaterLightRays {
         int right = Math.min(world.width(), ((World.toTile(bounds.x + bounds.width) + margin) / chunk + 1) * chunk);
         int top = Math.min(world.height(), ((World.toTile(bounds.y + bounds.height) + margin) / chunk + 1) * chunk);
         if (left >= right || bottom >= top || Math.max(right - left, top - bottom) > limit / 2) return;
+        boolean showBuildings = WaterVisibility.buildings();
         boolean reuse = left == x0 && bottom == y0 && right == x1 && top == y1 && cached
-            && maskTeam == viewer && state.rules.fog == masked && state.rules.staticFog == staticFog;
+            && maskTeam == viewer && state.rules.fog == masked && state.rules.staticFog == staticFog
+            && buildings == showBuildings;
+        buildings = showBuildings;
         x0 = left;
         y0 = bottom;
         x1 = right;
@@ -168,6 +172,7 @@ final class WaterLightRays {
 
     private byte stateAt(Tile t) {
         if (t == null || (masked && !fog.visible(viewer, t.x, t.y))) return hidden;
+        if (!buildings && t.build != null) return empty;
         var b = t.block();
         if (!b.obstructsLight || b.privileged || (!b.solid && (t.build == null || !t.build.checkSolid()))) return empty;
         return masked && t.build != null && concealed.contains(t.build.pos()) ? hidden : solid;
@@ -254,7 +259,7 @@ final class WaterLightRays {
             if (full) {
                 for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
                     Tile t = world.tile(x, y);
-                    if (t != null && t.build != null) {
+                    if (buildings && t != null && t.build != null) {
                         var b = t.block();
                         if ((b.solidifes || (b.rotate && b.rotateDraw) || (masked && (b.size > 1 || t.build.team != viewer)))
                             && x == Math.max(x0, t.build.tile.x + b.sizeOffset)
