@@ -35,7 +35,7 @@ public final class CurrentOverlay {
         Events.run(Trigger.draw, () -> renderer.waves.streamlines(state.isGame() && player != null &&
             control != null && control.input != null && requested(), CurrentOverlay::draw));
         Events.on(WaterInteraction.class, water -> {
-            if (player == null || !state.isGame()) return;
+            if (!WaterVisibility.buildings() || player == null || !state.isGame()) return;
             Core.camera.bounds(view);
             indexer.eachBlock(player.team(), view, b -> b instanceof CurrentGenerator.CurrentBuild && b.enabled, b -> {
                 var stream = ((CurrentGenerator.CurrentBuild)b).flow;

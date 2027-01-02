@@ -9,11 +9,19 @@ import mindustry.gen.Icon;
 import mindustry.graphics.Pal;
 import mindustry.ui.Styles;
 import mindustry.ui.dialogs.SettingsMenuDialog.SettingsTable;
+import mindustry.ui.dialogs.SettingsMenuDialog.SettingsTable.CheckSetting;
 import mindustry.ui.dialogs.SettingsMenuDialog.SettingsTable.Setting;
 import mindustry.ui.dialogs.SettingsMenuDialog.SettingsTable.SliderSetting;
 
 /** Presets edit the same values as the native sliders. No saved preset can go stale. */
 final class WaterSettings {
+    static final String waterReflections = "detuned-string-reflections";
+    static final String iceReflections = "detuned-string-ice-reflections";
+    static final String airCompat = "detuned-string-air-reflection-compat";
+    static final String bulletReflections = "detuned-string-bullet-reflections";
+    static final String bankLength = "detuned-string-building-reflection-length";
+    static final int defaultBankLength = 65;
+
     private static final String prefix = "detuned-string-water-";
     private static final String master = prefix + "enabled";
     private static final String[] names = {"off", "light", "balanced", "fine", "custom"};
@@ -45,8 +53,8 @@ final class WaterSettings {
     }
 
     private final Slider[] sliders = new Slider[keys.length];
-    private SettingsTable details;
-    private Collapser fold;
+    private SettingsTable details, reflections;
+    private Collapser fold, reflectionFold;
     private int current;
 
     static void add(SettingsTable table) {
@@ -58,7 +66,7 @@ final class WaterSettings {
             }
         });
         // Register every key with the outer table for Reset to Defaults.
-        // Only the slider widgets live inside the collapsible section.
+        // Only the widgets live inside the collapsible sections.
         for (int i = 0; i < keys.length; i++) {
             int index = i;
             Core.settings.defaults(keys[i], 100);
@@ -72,7 +80,29 @@ final class WaterSettings {
                 }
             });
         }
+        panel.reflectionCheck(table, waterReflections, true);
+        panel.reflectionCheck(table, iceReflections, true);
+        panel.reflectionCheck(table, airCompat, true);
+        panel.reflectionCheck(table, bulletReflections, true);
+        panel.reflectionCheck(table, WaterLight.setting, false);
+        Core.settings.defaults(bankLength, defaultBankLength);
+        table.getSettings().add(new SliderSetting(bankLength, defaultBankLength, 0, 100, 5, value -> value + "%", null) {
+            @Override public void add(SettingsTable parent) {
+                super.add(panel.reflections);
+                panel.reflections.find(e -> e instanceof Slider).name = name;
+            }
+        });
         table.rebuild();
+    }
+
+    private void reflectionCheck(SettingsTable table, String key, boolean def) {
+        Core.settings.defaults(key, def);
+        table.getSettings().add(new CheckSetting(key, def, null) {
+            @Override public void add(SettingsTable parent) {
+                super.add(reflections);
+                reflections.getChildren().peek().name = name;
+            }
+        });
     }
 
     private void detect() {
@@ -92,6 +122,7 @@ final class WaterSettings {
         Core.settings.put(master, mode != 0);
         if (mode == 0) {
             fold.setCollapsed(true, false);
+            reflectionFold.setCollapsed(true, false);
         } else {
             for (int i = 0; i < keys.length; i++) sliders[i].setValue(presets[mode - 1][i]);
         }
@@ -104,7 +135,7 @@ final class WaterSettings {
 
     private void header(SettingsTable table, String title) {
         details = new SettingsTable();
-        fold = new Collapser(details, true);
+        reflections = new SettingsTable();
         float width = Math.min(500f, Core.graphics.getWidth() / 1.2f / Scl.scl(1f));
         table.table(t -> {
             t.add(title).left().growX();
@@ -119,11 +150,22 @@ final class WaterSettings {
                     .uniformX().growX().height(46f).pad(1f);
             }
         }).width(width).row();
-        table.button(text("details"), Styles.flatt, () -> fold.toggle(false))
-            .name(prefix + "details").disabled(b -> !enabled()).width(width).height(44f).get()
+        table.table(t -> {
+            t.image(Icon.warningSmall).color(Pal.lightOrange).padRight(6f);
+            t.add(text("warning")).color(Pal.lightOrange).name(prefix + "warning").growX().wrap().left();
+        }).width(width).padTop(5f).padBottom(5f).row();
+        fold = section(table, details, width, "details", "sliders");
+        reflectionFold = section(table, reflections, width, "reflections", "reflection-controls");
+    }
+
+    private static Collapser section(SettingsTable table, SettingsTable content, float width, String button, String name) {
+        Collapser section = new Collapser(content, true);
+        table.button(text(button), Styles.flatt, () -> section.toggle(false))
+            .name(prefix + button).disabled(b -> !enabled()).width(width).height(44f).get()
             .image(Icon.downOpenSmall).padLeft(6f)
-            .update(image -> image.setDrawable(fold.isCollapsed() ? Icon.downOpenSmall : Icon.upOpenSmall));
+            .update(image -> image.setDrawable(section.isCollapsed() ? Icon.downOpenSmall : Icon.upOpenSmall));
         table.row();
-        table.add(fold).name(prefix + "sliders").width(width).row();
+        table.add(section).name(prefix + name).width(width).row();
+        return section;
     }
 }

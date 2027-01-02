@@ -771,7 +771,16 @@ public class WaveUiTest extends ClientLauncher {
     private final Team[] crashTeams = {Team.crux, Team.green, Team.blue};
     private final Unit[] aircraft = new Unit[crashTeams.length];
     private byte[] beforeMirror, afterMirror;
-    private boolean sampleFall;
+    private boolean sampleFall, sampleWreck;
+    private final byte[][] beforeWreck = new byte[3][], afterWreck = new byte[3][];
+
+    private void readWreck(byte[][] lanes) {
+        Draw.flush();
+        for (int i = 0; i < lanes.length; i++) {
+            var p = Core.camera.project(cx + (i - 1) * 40f, cy + 2.8f);
+            lanes[i] = ScreenUtils.getFrameBufferPixels((int)p.x - 160, (int)p.y - 160, 320, 320, false);
+        }
+    }
     private float highDrop;
 
     // Read the centre lane on either side of the reflection pass in the same
@@ -850,6 +859,12 @@ public class WaveUiTest extends ClientLauncher {
             sampleFall = true;
             Core.settings.put("detuned-string-reflections", true);
             Events.run(EventType.Trigger.draw, () -> {
+                if (sampleWreck) {
+                    float z = Draw.z();
+                    Draw.draw(Layer.debris - 0.41f, () -> readWreck(beforeWreck));
+                    Draw.draw(Layer.debris - 0.39f, () -> readWreck(afterWreck));
+                    Draw.z(z);
+                }
                 if (!sampleFall) return;
                 float z = Draw.z();
                 Draw.draw(Layer.debris - 0.71f, () -> beforeMirror = mirrorLane());
@@ -912,6 +927,7 @@ public class WaveUiTest extends ClientLauncher {
             }
             return;
         }
+        sampleWreck = t == 41 || t == 89 || t == 183;
         if (t != 4 && t != 10 && t != 12 && t != 42 && t != 90 && t != 184) return;
         if (t > 12) shot("crash-cells-" + t);
         for (int i = 0; i < crashTeams.length; i++) {
@@ -938,13 +954,14 @@ public class WaveUiTest extends ClientLauncher {
                 continue;
             }
             check(!aircraft[i].isAdded(), "aircraft still active");
-            // The lamp now travels with its individual fragment. Stay within
-            // this aircraft's lane while covering the whole debris field.
-            Vec2 p = Core.camera.project(x, cy + 2.8f);
-            byte[] rgba = ScreenUtils.getFrameBufferPixels((int)p.x - 160, (int)p.y - 160, 320, 320, false);
+            // Compare just the wreck pass. A bright crest on deep water can
+            // already be within the blue team's colour tolerance.
+            byte[] base = beforeWreck[i], rgba = afterWreck[i];
+            beforeWreck[i] = afterWreck[i] = null;
             var c = crashTeams[i].color;
             int count = 0;
             for (int j = 0; j < rgba.length; j += 4) {
+                if (base[j] == rgba[j] && base[j+1] == rgba[j+1] && base[j+2] == rgba[j+2]) continue;
                 if (Math.abs((rgba[j] & 255) - c.r * 255) < 45 &&
                     Math.abs((rgba[j+1] & 255) - c.g * 255) < 45 &&
                     Math.abs((rgba[j+2] & 255) - c.b * 255) < 45) count++;

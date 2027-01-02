@@ -37,7 +37,8 @@ float edgeWeight(vec2 p, vec2 dir, float bit){
     float wet = 1.0 - texture2D(u_stencil, u_edge.xy + cell * u_edge.zw).a;
     // A partially transparent last texel must still join the unwarped land shadow.
     vec2 d = max(vec2(0.0), abs(p - 0.5 - dir) - 0.5);
-    return min(wet, smoothstep(0.0, 0.30, length(d)));
+    float margin = u_pass == 0 ? min(0.06, v_edge.w * 0.35) : 0.30;
+    return min(wet, smoothstep(0.0, margin, length(d)));
 }
 
 float waterWeight(){
@@ -59,9 +60,7 @@ float bankLimit(vec2 cell, float slope, float reach){
     float north = 1.0 - cell.y;
     if(east < north && mod(mask, 2.0) >= 1.0) reach = min(reach, east);
     if(east > north && mod(floor(mask / 2.0), 2.0) >= 1.0) reach = min(reach, north);
-    if(east < north + 1.0 && mod(floor(mask / 4.0), 2.0) >= 1.0) reach = min(reach, max(east, north));
-    if(east > north + 1.0 && mod(floor(mask / 8.0), 2.0) >= 1.0) reach = min(reach, north + 1.0);
-    if(mask >= 16.0) reach = min(reach, max(east, north + 1.0));
+    if(mask >= 4.0) reach = min(reach, max(east, north));
     return reach;
 }
 
@@ -86,11 +85,11 @@ float roof(vec2 world){
 vec4 bank(float bend, float rise, out float depth){
     // One world-space ray for the whole sprite, including bevels and slots
     // that cross tile boundaries. The square only bounds the search.
-    float slope = clamp(0.12 + 0.36 * bend, 0.032, 0.48);
+    float slope = clamp(0.32 + 0.36 * bend, 0.15, 0.48);
     vec2 ray = vec2(slope, 1.0);
     vec2 cell = fract(v_point.xy * u_tileScale + 0.5);
     vec2 p = v_edge.xy + cell;
-    float reach = min(1.95, 1.54 * v_edge.w);
+    float reach = v_edge.w;
     vec2 entry = -p / ray, exitAt = (v_bank.x - p) / ray;
     float start = max(0.0, max(entry.x, entry.y));
     float end = min(bankLimit(cell, slope, reach), min(exitAt.x, exitAt.y));
@@ -101,7 +100,7 @@ vec4 bank(float bend, float rise, out float depth){
         vec2 enter = (-halfSize - rel) / ray, leave = (halfSize - rel) / ray;
         float t0 = max(0.0, max(enter.x, enter.y));
         float t1 = min(start, min(leave.x, leave.y));
-        for(int k = 0; k < 63; k++){
+        for(int k = 0; k < 9; k++){
             float t = t0 + float(k) / 32.0;
             if(t >= t1) break;
             if(roof(v_point.xy + ray * (t / u_tileScale)) >= 0.5) discard;
@@ -114,7 +113,7 @@ vec4 bank(float bend, float rise, out float depth){
     // rows so a thin door frame cannot flicker or leave steps across the water.
     if(edge.a < 0.5){
         float row = floor((p.y + start) * 32.0 + 0.5) + 0.5;
-        for(int k = 0; k < 63; k++){
+        for(int k = 0; k < 9; k++){
             travel = (row + float(k)) / 32.0 - p.y;
             if(travel >= end) discard;
             edge = facade(p + ray * travel);
@@ -188,6 +187,10 @@ vec4 underside(vec2 p, float mask, float fade, vec2 streak){
 
     vec2 inset = 0.5 / u_pixels;
     vec4 texel = texture2D(u_texture, u_icon.xy + clamp(p, inset, 1.0 - inset) * u_icon.zw);
+    // B=128 is a dedicated underside. Preserve its authored values.
+    if(v_edge.b > 0.25 && v_edge.b < 0.75){
+        return vec4(texel.rgb, mask * fade * 1.17 * reflectionStrength);
+    }
     vec3 dark = vec3(110.,112.,128.) / 255.;
     vec3 base = vec3(152.,154.,164.) / 255.;
     vec3 light = vec3(176.,186.,192.) / 255.;
@@ -217,7 +220,7 @@ float shifted(vec2 offset){
     return iconAlpha(v_region.xy + d * u_invSize * (4.0 * v_edge.r));
 }
 
-// Weapons, mounted parts and flashes were composed before fading. Filter
+// Weapons, mounted parts and projectiles were composed before fading. Filter
 // their premultiplied pixels together, then return straight alpha to Arc.
 vec4 armament(vec2 offset, float fade, float spread){
     vec2 uv = v_region.xy + offset * u_invSize;
@@ -250,6 +253,11 @@ void reflectSurface(){
         // before drawing the aircraft. Neither light duplicates the reflection.
         float change = (mask - target) / (1.0 - mask);
         gl_FragColor = vec4(vec3(max(0.0, change)), max(0.0, -change));
+        return;
+    }
+    if(u_pass == 7){
+        float flame = iconAlpha(.5 + v_region.xy * v_region.z);
+        gl_FragColor = vec4(v_edge.rgb, flame * v_point.w * wet * reflectionStrength);
         return;
     }
     if(u_pass == 6){

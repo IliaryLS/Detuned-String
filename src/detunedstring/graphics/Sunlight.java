@@ -486,6 +486,9 @@ final class Sunlight {
 
     // Also used by point lights after visibility has been resolved from the frame snapshot.
     static int heightVisible(Tile t) {
+        // Mirrors and shoreline bounce use the same caster test. Terrain
+        // walls have no Building and keep their shadows in either mode.
+        if (t.build != null && !WaterVisibility.buildings()) return 0;
         var b = t.block();
         if (b == Blocks.air || b.privileged || b.customShadow || !b.displayShadow(t)) return 0;
         if (b instanceof StaticWall) return 124;

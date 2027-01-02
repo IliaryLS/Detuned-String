@@ -102,12 +102,14 @@ jar {
     }
 }
 
-def lightingKeys = ['ui.detuned-string-lighting'] as Set
-['off', 'light', 'balanced', 'fine', 'custom', 'details'].each { lightingKeys.add('ui.detuned-string-water-' + it) }
+def lightingKeys = ['ui.detuned-string-lighting', 'category.detuned-string-lighting.name',
+    'keybind.detuned-string-unit-lighting.name', 'keybind.detuned-string-building-lighting.name'] as Set
+['off', 'light', 'balanced', 'fine', 'custom', 'details', 'reflections', 'warning'].each { lightingKeys.add('ui.detuned-string-water-' + it) }
 ['enabled', 'hull', 'spread', 'dispersion', 'foam', 'turbulence', 'lighting', 'rain', 'wind', 'ocean', 'breakers', 'spray'].each {
     lightingKeys.add('setting.detuned-string-water-' + it + '.name')
 }
-['reflections', 'ice-reflections', 'reflection-light', 'light-rays', 'light-bounce', 'side-shadows', 'shadow-length', 'solar-shadows', 'binary-sun'].each {
+['reflections', 'ice-reflections', 'air-reflection-compat', 'bullet-reflections', 'reflection-light', 'building-reflection-length',
+ 'light-rays', 'light-bounce', 'side-shadows', 'shadow-length', 'solar-shadows', 'binary-sun'].each {
     lightingKeys.add('setting.detuned-string-' + it + '.name')
     lightingKeys.add('setting.detuned-string-' + it + '.description')
 }

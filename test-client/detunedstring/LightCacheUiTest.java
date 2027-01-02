@@ -1,6 +1,8 @@
 package detunedstring;
 
 import arc.Core;
+import arc.input.KeyBind;
+import arc.input.KeyCode;
 import arc.Events;
 import arc.backend.sdl.SdlApplication;
 import arc.backend.sdl.SdlConfig;
@@ -142,6 +144,8 @@ public class LightCacheUiTest extends ClientLauncher {
             check(west > .3f && east > .3f, "native lamp missing");
             stock = east;
             Core.settings.put(rays, true);
+        } else if (phase == 13) {
+            check(west > stock * .85f && east > stock * .85f, "hidden building still blocks point light");
         } else if (power == 0f) {
             check(direct < .02f && west < .02f && east < .02f && red + blue < .02f, "light after blackout");
         } else {
@@ -157,8 +161,8 @@ public class LightCacheUiTest extends ClientLauncher {
             Object lamps = Reflect.get(masks, "lamps");
             int hits = Reflect.get(lamps, "hits");
             int full = Reflect.get(masks, "fullMaskUpdates"), partial = Reflect.get(masks, "partialMaskUpdates");
-            if (power > 0) check(hits > 0, "no cached light");
-            else check(hits == 0, "unpowered lamp occupied a cache slot");
+            if (power > 0 && phase != 13) check(hits > 0, "no cached light");
+            else check(hits == 0, "unpowered or hidden lamp occupied a cache slot");
             if (phase == 11) geometry = Reflect.get(masks, "geometryRevision");
             if (phase == 12) check(geometry == Reflect.<Integer>get(masks, "geometryRevision"),
                 "distant construction invalidated the local lights");
@@ -187,14 +191,31 @@ public class LightCacheUiTest extends ClientLauncher {
             }
             case 11 -> world.tile(245, 175).setBlock(Blocks.titaniumWall, Team.sharded);
             case 12 -> {
+                buildingKey = KeyBind.all.find(k -> k.name.equals("detuned-string-building-lighting"));
+                buildingKey.value = new KeyBind.Axis(KeyCode.f10);
+                toggle = true;
+            }
+            case 13 -> toggle = true;
+            case 14 -> {
+                buildingKey.resetToDefault();
+                System.out.println("[PASS] Building shortcut removes occlusion and restores the cached lamp");
                 System.out.println("[PASS] Dynamic fog, persistent wall, door, colour, blackout, pan, rebuilding and distant edits");
                 System.exit(0);
             }
         }
     }
 
+    private KeyBind buildingKey;
+    private boolean toggle;
+
     @Override public void update() {
         try {
+            if (toggle) {
+                Core.input.getKeyboard().keyDown(KeyCode.f10);
+                toggle = false;
+            } else if (buildingKey != null) {
+                Core.input.getKeyboard().keyUp(KeyCode.f10);
+            }
             super.update();
             if (!clientLoaded || ++frame < 8) return;
             if (frame < 22 && Core.scene.hasDialog()) Core.scene.getDialog().hide(null);

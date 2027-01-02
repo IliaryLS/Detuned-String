@@ -18,7 +18,6 @@ import mindustry.content.Blocks;
 import mindustry.core.World;
 import mindustry.game.Team;
 import mindustry.gen.Building;
-import mindustry.gen.Crawlc;
 import mindustry.gen.Unit;
 import mindustry.graphics.Layer;
 import mindustry.graphics.Pal;
@@ -44,7 +43,9 @@ final class WaterReflection extends Shader {
     private static final Blending unshadow = new Blending(Gl.dstColor, Gl.oneMinusSrcAlpha, Gl.zero, Gl.one);
     private static final int bank = 0, lift = 1, silhouette = 2, mirror = 3, exhaust = 4;
     private static final int arms = 5, frozenArms = 6;
-    private final WaterArmament weapons = new WaterArmament();
+    private static final int frozenExhaust = 7;
+    private final WaterUnderside underside = new WaterUnderside();
+    private final WaterArmament weapons = new WaterArmament(underside);
     private boolean water, ice;
     private final Seq<Unit> images = new Seq<>();
     private final Seq<ShadowLayer> layers = new Seq<>();
@@ -55,7 +56,7 @@ final class WaterReflection extends Shader {
     private Building cover;
     private final Color cellTint = new Color();
     private Color iceOutline = Pal.darkerMetal;
-    private int pass;
+    private int pass, waterReach;
     private final WaterProjection surface;
     private final WaterWaves field;
     private final WaterLight light;
@@ -78,11 +79,13 @@ final class WaterReflection extends Shader {
 
     @Override public void dispose() {
         weapons.clear();
+        underside.clear();
         super.dispose();
     }
 
     void clear() {
         weapons.clear();
+        underside.clear();
         clearImages();
     }
 
@@ -108,7 +111,9 @@ final class WaterReflection extends Shader {
     // actually drawn on top, without opening the cell to wakes or impacts.
     private boolean receives(Tile tile, boolean frozen) {
         if (!(frozen ? SurfaceEffects.ice(tile) : SurfaceEffects.water(tile))) return false;
-        if (tile.block() == Blocks.air) return !state.rules.fog || fogControl.isVisibleTile(viewer, tile.x, tile.y);
+        if (tile.block() == Blocks.air || (tile.build != null && !WaterVisibility.buildings())) {
+            return !state.rules.fog || fogControl.isVisibleTile(viewer, tile.x, tile.y);
+        }
         return (tile.block().solid || tile.block() instanceof Wall) && Sunlight.shaped(tile)
             && Sunlight.height(tile, viewer) > 0 && Sunlight.profile(tile) != null;
     }
@@ -124,8 +129,10 @@ final class WaterReflection extends Shader {
 
     void add(Unit u) {
         if (u.type.region == null || !u.type.region.found()) return;
-        if (water || ice) images.add(u);
-        if ((!water && !sun.binary()) || (!u.isFlying() && u.type.shadowElevation <= 0f)) return;
+        boolean reflected = (water || ice) && underside.body(u.type) != null;
+        if (reflected) images.add(u);
+        if (!u.isFlying() && u.type.shadowElevation <= 0f) return;
+        if (!sun.binary() && !(water && reflected)) return;
         // Match UnitType.draw. Queue one correction per native layer after all of that
         // layer's stock shadows, but before its units, weapons and cell lights.
         boolean airborne = u.elevation > 0.5f || (u.type.flying && u.dead);
@@ -150,13 +157,16 @@ final class WaterReflection extends Shader {
     void schedule(Team team, boolean water, boolean ice) {
         this.water = water;
         this.ice = ice;
+        underside.begin();
         clearImages();
         viewer = team;
         float z = Draw.z();
         // Every reflected image belongs to the surface, below ships and wrecks.
         // Only stock shadow compensation follows its caster's drawing layer.
-        if (water || ice) Draw.draw(Layer.debris - 0.72f, this::drawBanks);
-        Draw.draw(Layer.debris - 0.70f, () -> drawImages(images, false));
+        if (water || ice) {
+            Draw.draw(Layer.debris - 0.72f, this::drawBanks);
+            Draw.draw(Layer.debris - 0.70f, () -> drawImages(images, false));
+        }
         Draw.z(z);
     }
 
@@ -229,25 +239,21 @@ final class WaterReflection extends Shader {
     }
 
     private void drawImages(Seq<Unit> units, boolean restoreShadow) {
-        if (units.isEmpty()) return;
         Blending original = Draw.getBlend();
-        boolean armed = !restoreShadow && weapons.begin(units, water, ice);
+        boolean armed = !restoreShadow && weapons.begin(units, water, ice, viewer);
+        if (units.isEmpty() && !armed) return;
         Draw.shader(this);
         try {
             Draw.blend(restoreShadow ? unshadow : Blending.normal);
             if (water || restoreShadow) {
-                if (!restoreShadow && circle.found()) {
-                    pass = exhaust;
-                    sprite = circle;
-                    for (Unit u : units) if (!u.type.engines.isEmpty()) project(u);
-                    Draw.flush();
-                }
+                if (!restoreShadow) drawExhaust(units, false);
                 if (armed) drawArms(false);
                 pass = restoreShadow ? lift : silhouette;
                 for (Unit u : units) project(u);
                 Draw.flush();
             }
             if (ice && !restoreShadow) {
+                drawExhaust(units, true);
                 if (armed) drawArms(true);
                 pass = mirror;
                 for (Unit u : units) project(u);
@@ -262,6 +268,15 @@ final class WaterReflection extends Shader {
             Draw.reset();
             units.clear();
         }
+    }
+
+    private void drawExhaust(Seq<Unit> units, boolean frozen) {
+        if (!circle.found()) return;
+        pass = frozen ? frozenExhaust : exhaust;
+        sprite = circle;
+        cellSprite = null;
+        for (Unit u : units) if (!u.type.engines.isEmpty()) project(u);
+        Draw.flush();
     }
 
     private void drawArms(boolean frozen) {
@@ -294,19 +309,17 @@ final class WaterReflection extends Shader {
         float alpha = stock ? u.shadowAlpha : 1f;
         if (alpha <= 0f) return;
         float elevation = Mathf.clamp(u.elevation, type.shadowElevation, 1f) * type.shadowElevationScl * (1f - u.drownTime);
-        // Only the stock shadow follows the light. Both surfaces share the same
-        // vertical offset, even across a water/ice boundary. A ship sits
-        // lower in the surface than an airborne unit of the same size.
         boolean frozen = pass == mirror, undo = pass == lift;
-        float drop = WaterArmament.drop(u);
+        TextureRegion body = underside.body(type);
+        float drop = WaterUnderside.drop(u);
         float x = undo ? u.x + UnitType.shadowTX * elevation : u.x;
         float y = undo ? u.y + UnitType.shadowTY * elevation : u.y - drop;
-        if (pass == exhaust) {
+        if (pass == exhaust || pass == frozenExhaust) {
             engines(u, x, y, alpha);
             return;
         }
         // Undo the assembled shadow with its original mask. Never sample weapon regions.
-        TextureRegion r = undo ? type.shadowRegion : type.region;
+        TextureRegion r = undo ? type.shadowRegion : body;
         if (r == null || !r.found()) return;
         float w = r.width * r.scl(), h = r.height * r.scl();
         if (w <= 0f || h <= 0f) return;
@@ -317,11 +330,9 @@ final class WaterReflection extends Shader {
         int fore = shade(index - sunKey, t);
         int side = shade(index - sunKey - 2, t);
         int cos = 127 + Math.round(c * 127f), sin = 127 + Math.round(s * 127f);
-        // Boosting ground units also report isFlying(). Only aircraft reflect a cell.
-        boolean aircraft = type.flying && !type.naval;
-        TextureRegion lamp = !undo && aircraft && type.drawCell
-            && !(u instanceof Crawlc) ? type.cellRegion : null;
-        if (lamp != null && (!lamp.found() || lamp.width <= 0 || lamp.height <= 0 || lamp.scl() <= 0f)) lamp = null;
+        boolean aircraft = WaterUnderside.aircraft(type);
+        int finish = !aircraft ? 0 : (undo || underside.layered(type) ? 255 : 128);
+        TextureRegion lamp = undo ? null : underside.cell(u);
 
         // A cell can extend beyond the hull. Expand the tile search, keeping
         // the original body coordinates for rotation and wave displacement.
@@ -345,14 +356,17 @@ final class WaterReflection extends Shader {
         boolean prepared = false;
         for (int j = bottom; j <= top; j++) for (int i = left; i <= right; i++) {
             Tile tile = world.tile(i, j);
-            boolean wet = water && !frozen && receives(tile, false);
+            boolean wet = water && !frozen && body != null && receives(tile, false);
             if (split && !wet) {
                 if (tile == null || !tile.floor().canShadow ||
                     (state.rules.fog && !fogControl.isVisibleTile(viewer, i, j))) continue;
             } else if (frozen ? !receives(tile, true) : !wet) continue;
-            if (undo && cover != (wet ? tile.build : null)) {
-                Draw.flush();
-                cover = wet ? tile.build : null;
+            if (undo) {
+                Building roof = wet && WaterVisibility.buildings() ? tile.build : null;
+                if (cover != roof) {
+                    Draw.flush();
+                    cover = roof;
+                }
             }
             if (!prepared) {
                 material(r, lamp, u);
@@ -371,7 +385,7 @@ final class WaterReflection extends Shader {
                     // The reflecting plane reverses altitude, not map Y. Translate
                     // the footprint without changing its bearing or aspect ratio.
                     float fade = undo ? 1f : Mathf.clamp(0.87f + 0.24f * dy / bodyRy);
-                    quad[q + 2] = Color.toFloatBits(red, green, aircraft ? 255 : 0, (int)(255f * gloss * fade * alpha));
+                    quad[q + 2] = Color.toFloatBits(red, green, finish, (int)(255f * gloss * fade * alpha));
                     quad[q + 3] = 0.5f + (dx * c + dy * s) / w;
                     quad[q + 4] = 0.5f + (dx * s - dy * c) / h;
                 }
@@ -400,7 +414,8 @@ final class WaterReflection extends Shader {
 
     private void flame(float x, float y, float radius, Color color, float alpha) {
         if (radius < 0.02f || color == null || color.a <= 0f) return;
-        float extent = radius + (field.active() || !waves.isEmpty() ? 5f : 0.5f);
+        boolean frozen = pass == frozenExhaust;
+        float extent = radius + (!frozen && (field.active() || !waves.isEmpty()) ? 5f : 0.5f);
         int left = World.toTile(x - extent), right = World.toTile(x + extent);
         int bottom = World.toTile(y - extent), top = World.toTile(y + extent);
         // Pass the diameter in 8.8 fixed point through the unused rotation
@@ -408,8 +423,8 @@ final class WaterReflection extends Shader {
         int diameter = Math.min(65535, Math.round(radius * 512f));
         float tint = Color.toFloatBits(color.r, color.g, color.b, color.a * 0.66f * alpha);
         for (int j = bottom; j <= top; j++) for (int i = left; i <= right; i++) {
-            if (!receives(world.tile(i, j), false)) continue;
-            int n = density(i, j), shore = shore(i, j, false);
+            if (!receives(world.tile(i, j), frozen)) continue;
+            int n = frozen ? 1 : density(i, j), shore = shore(i, j, frozen);
             for (int cell = 0; cell < n * n; cell++) {
                 grid(i, j, n, cell, diameter >> 8, diameter & 255, shore);
                 for (int q = 0; q < quad.length; q += 6) {
@@ -441,7 +456,7 @@ final class WaterReflection extends Shader {
             Tile t = world.tile(x + offset.x, y + offset.y);
             if (t == null) continue;
             // A continuous hull must not fade to zero along an ice/water boundary.
-            if (pass == mirror || pass == silhouette || pass == arms || pass == frozenArms) {
+            if (pass != bank && pass != lift) {
                 if (!SurfaceEffects.ice(t) && !SurfaceEffects.water(t)) mask |= 1 << i;
             } else if (!(frozen ? SurfaceEffects.ice(t) : SurfaceEffects.water(t))) mask |= 1 << i;
         }
@@ -474,6 +489,10 @@ final class WaterReflection extends Shader {
 
     private void drawBanks() {
         pass = bank;
+        // Arc reserves the low alpha bit. Store twice the percentage so
+        // every 5% slider step remains distinct, up to a quarter of a tile.
+        waterReach = 2 * Mathf.clamp(Core.settings.getInt(
+            WaterSettings.bankLength, WaterSettings.defaultBankLength), 0, 100);
         Core.camera.bounds(bounds);
         int left = Math.max(0, World.toTile(bounds.x)), bottom = Math.max(0, World.toTile(bounds.y));
         int right = Math.min(world.width(), World.toTile(bounds.x + bounds.width) + 3);
@@ -492,10 +511,9 @@ final class WaterReflection extends Shader {
                 int oy = tile.build == null ? 0 : tile.y - tile.build.tile.y + (size - 1) / 2;
                 boolean own = Sunlight.shaped(tile) && ((water && SurfaceEffects.water(tile)) || (ice && SurfaceEffects.ice(tile)));
                 if (!own && ox != 0 && oy != 0) continue;
-                int height = Sunlight.height(tile, viewer);
-                if (height == 0) continue;
+                if (Sunlight.height(tile, viewer) == 0) continue;
                 TextureRegion r = Sunlight.profile(tile);
-                if (r != null) bank(tile, r, height, ox, oy, own);
+                if (r != null) bank(tile, r, ox, oy, own);
             }
         } finally {
             Draw.shader();
@@ -503,16 +521,18 @@ final class WaterReflection extends Shader {
         }
     }
 
-    // A ray travels up to two rows and one column. Stop at another solid
+    // A short reflection can cross one tile seam per axis. Stop at another solid
     // or an unseen cell, including when it cuts across a diagonal corner.
     private int blockers(Tile source, Tile receiver) {
         int x = receiver.x, y = receiver.y, mask = 0;
-        Building other = source == receiver ? null : receiver.build;
-        for (int k = 1; k < 6; k++) {
+        Building other = source == receiver || !WaterVisibility.buildings() ? null : receiver.build;
+        for (int k = 1; k < 4; k++) {
             int tx = x + (k & 1), ty = y + (k >> 1);
             Tile t = world.tile(tx, ty);
             if (t == null || (state.rules.fog && !fogControl.isVisibleTile(viewer, tx, ty))) {
                 mask |= 1 << (k - 1);
+            } else if (t.build != null && !WaterVisibility.buildings()) {
+                continue;
             } else if ((t.solid() || t.block() instanceof Wall) && t != source && (source.build == null || source.build != t.build)) {
                 // The same neighbour can cover a corner on both sides of
                 // a tile seam. Trace its sprite from either receiver.
@@ -529,20 +549,20 @@ final class WaterReflection extends Shader {
         return mask;
     }
 
-    private void bank(Tile tile, TextureRegion r, int height, int ox, int oy, boolean own) {
+    private void bank(Tile tile, TextureRegion r, int ox, int oy, boolean own) {
         var block = tile.block();
         int size = block.size;
         int rot = tile.build != null && block.rotate && block.rotateDraw ? tile.build.rotation & 3 : 0;
         int spanU = Math.min(255, Math.round((r.u2 - r.u) * 4096 / size));
         int spanV = Math.min(255, Math.round((r.v2 - r.v) * 4096 / size));
-        int rows = height * 1.54f > 125f ? 2 : 1;
-        for (int i = 0; i <= (ox == 0 ? 1 : 0); i++) for (int j = 0; j <= (oy == 0 ? rows : 0); j++) {
+        for (int i = 0; i <= (ox == 0 ? 1 : 0); i++) for (int j = 0; j <= (oy == 0 ? 1 : 0); j++) {
             int x = tile.x - i, y = tile.y - j;
             boolean inside = i == 0 && j == 0;
             if (inside && !own) continue;
             Tile receiver = world.tile(x, y);
             boolean frozen = ice && receives(receiver, true);
-            if (!frozen && !(water && receives(receiver, false))) continue;
+            int reach = frozen || tile.build == null ? 2 * WaterSettings.defaultBankLength : waterReach;
+            if (reach == 0 || (!frozen && !(water && receives(receiver, false)))) continue;
             if (frozen && !iceOutline.equals(block.outlineColor)) {
                 Draw.flush();
                 iceOutline = block.outlineColor;
@@ -550,10 +570,10 @@ final class WaterReflection extends Shader {
             int n = frozen ? 1 : density(x, y), shore = shore(x, y, frozen);
             int finish = !frozen ? 0 : world.tile(x, y).floor() == Blocks.iceSnow ? 8 : 4;
             // Low five bits: receiver origin in building coordinates, biased by
-            // two. High bits: five possible occluders. B holds size and finish.
+            // two. High bits: three possible occluders. B holds size and finish.
             int mask = blockers(tile, receiver);
             float data = Color.toFloatBits(ox - i + 2 + ((mask & 7) << 5), oy - j + 2 + ((mask >> 3) << 5),
-                (size - 1) * 16 + finish + rot, height);
+                (size - 1) * 16 + finish + rot, reach);
             for (int cell = 0; cell < n * n; cell++) {
                 grid(x, y, n, cell, spanU, spanV, shore);
                 for (int q = 0; q < quad.length; q += 6) {

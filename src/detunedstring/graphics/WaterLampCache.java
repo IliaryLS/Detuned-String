@@ -54,9 +54,9 @@ final class WaterLampCache {
         if (failed) return original;
         float radius = diameter * .5f;
         int x = World.toTile(left + radius), y = World.toTile(bottom + radius);
+        if (!rays.visibleLamp(x, y)) return original;
         Building b = world.build(x, y);
-        if (b == null || !b.block.emitLight || b.x - radius != left || b.y - radius != bottom
-            || !rays.visible(x, y)) return original;
+        if (b == null || !b.block.emitLight || b.x - radius != left || b.y - radius != bottom) return original;
         int pos = Point2.pack(x, y);
         Slot slot = byTile.get(pos);
         if (slot == null) {
@@ -115,7 +115,7 @@ final class WaterLampCache {
             Building b = s.source;
             if (b == null) continue;
             int x = World.toTile(b.x), y = World.toTile(b.y);
-            if (s.seen != frame - 1 || s.pos != Point2.pack(x, y) || world.build(x, y) != b || !rays.visible(x, y)) {
+            if (s.seen != frame - 1 || s.pos != Point2.pack(x, y) || !rays.visibleLamp(x, y) || world.build(x, y) != b) {
                 byTile.remove(s.pos);
                 s.source = null;
                 s.ready = false;
