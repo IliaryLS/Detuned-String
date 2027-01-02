@@ -35,6 +35,7 @@ final class WaterWaves {
     private final WaterWeather weather;
     final WaterExposure exposure = new WaterExposure();
     private final Sunlight sun;
+    private final WaterSkybox skybox;
     final WaterPackets packets = new WaterPackets();
     private final Mat saved = new Mat();
     private final Seq<Pass> passes = new Seq<>();
@@ -53,16 +54,17 @@ final class WaterWaves {
     private int left, bottom, width, height, originX, originY, steps;
     private float last, until;
     private boolean active, firstStep, fresh = true;
-    private boolean chordaWater;
+    private boolean chordaWater, reflectWater;
     int mode;
 
-    WaterWaves(WaterProjection surface, WaterContacts contacts, Sunlight sun) {
+    WaterWaves(WaterProjection surface, WaterContacts contacts, Sunlight sun, WaterSkybox skybox) {
         this.contacts = contacts;
         weather = new WaterWeather(surface);
         Events.run(EventType.Trigger.postDraw, weather::restore);
         Events.run(EventType.Trigger.update, weather::restore);
         this.surface = surface;
         this.sun = sun;
+        this.skybox = skybox;
     }
 
     private static String extend(String source, String name) {
@@ -75,18 +77,29 @@ final class WaterWaves {
         if (main < 0) throw new IllegalArgumentException("Unknown liquid shader");
         boolean water = name.equals("water");
         return source.substring(0, main) + common() + "\nuniform vec3 u_incident;\nvec2 waveUV;\n" +
-            (water ? "uniform sampler2D u_lines;\nuniform bool u_showLines;\n" : "") +
+            (water ? "uniform sampler2D u_lines;\nuniform bool u_showLines;\n" +
+                "uniform sampler2D u_sky;\nuniform float u_skyStrength;\nuniform vec2 u_skySpan;\nuniform float u_skyDaylight;\n" : "") +
             source.substring(main).replace("void main()", "void drawLiquid()").replace("v_texCoords", "waveUV") +
             "\nvoid main(){\n" +
             "    float foam;\n" +
             "    vec4 field = waveField(v_texCoords * u_resolution + u_campos, u_incident, foam);\n" +
             "    waveUV = v_texCoords + field.xy / u_resolution;\n" +
             "    drawLiquid();\n" +
-            (water ? "    if(u_showLines){\n" +
+            "    gl_FragColor.rgb *= 1.0 + field.z;\n" +
+            (water ? "    if(u_skyStrength > 0.001){\n" +
+            "        vec2 skyUv = clamp(vec2(0.5) + (v_texCoords - vec2(0.5)) * u_skySpan + field.xy * vec2(0.015, 0.019), vec2(0.01), vec2(0.99));\n" +
+            "        vec3 skyCol = texture2D(u_sky, skyUv).rgb;\n" +
+            "        float skyLuma = max(skyCol.r, max(skyCol.g, skyCol.b));\n" +
+            "        float spec = smoothstep(0.60, 0.96, skyLuma);\n" +
+            "        float slopeTilt = clamp(length(field.xy) * 0.24, 0.0, 0.28);\n" +
+            "        float fresnel = clamp((0.30 + 0.14 * slopeTilt + 0.16 * (1.0 - u_skyDaylight)) * u_skyStrength, 0.0, 0.74);\n" +
+            "        gl_FragColor.rgb = mix(gl_FragColor.rgb, skyCol, fresnel);\n" +
+            "        gl_FragColor.rgb += skyCol * (spec * (0.20 + 0.22 * slopeTilt) * u_skyStrength);\n" +
+            "    }\n" +
+            "    if(u_showLines){\n" +
             "        vec4 lines = texture2D(u_lines, mix(v_texCoords, waveUV, 0.65));\n" +
             "        gl_FragColor.rgb = gl_FragColor.rgb * (1.0 - lines.a) + lines.rgb * vec3(0.91, 0.98, 1.0);\n" +
             "    }\n" : "") +
-            "    gl_FragColor.rgb *= 1.0 + field.z;\n" +
             "    gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0), foam);\n" +
             "}\n";
     }
@@ -118,6 +131,11 @@ final class WaterWaves {
                     streamlines.getTexture().bind(4);
                     Gl.activeTexture(Gl.texture0);
                     setUniformi("u_lines", 4);
+                }
+                if (skybox != null) {
+                    skybox.bindWaterUniforms(this, 5, true);
+                } else {
+                    setUniformf("u_skyStrength", 0f);
                 }
             }
             if (layer == CacheLayer.water && hasUniform("mscl")) {
@@ -298,7 +316,8 @@ final class WaterWaves {
         Draw.z(z);
     }
 
-    boolean schedule(float time, boolean sailing) {
+    boolean schedule(float time, boolean sailing, boolean reflectWater) {
+        this.reflectWater = reflectWater;
         queued = false;
         restore();
         boolean enabled = available();
@@ -311,8 +330,9 @@ final class WaterWaves {
         boolean swellSea = enabled && WaterSettings.ocean() > 0f;
         var planet = state.rules.sector == null ? state.rules.planet : state.rules.sector.planet;
         chordaWater = enabled && planet != null && planet.name.equals("detuned-string-chorda");
+        boolean skyReflect = enabled && reflectWater && skybox != null && skybox.enabled();
         // The spacing must not jump when a wake starts or stops on the light preset.
-        boolean ambient = chordaWater || swellSea || !weather.wind.isZero();
+        boolean ambient = chordaWater || swellSea || !weather.wind.isZero() || skyReflect;
         if (swellSea) exposure.update(surface, time);
         else exposure.clear();
         now = time;

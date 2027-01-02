@@ -53,7 +53,7 @@ final class WaterReflection extends Shader {
     private static final int eraseStock = 8, accumAir = 9, applyAir = 10;
     private final WaterUnderside underside = new WaterUnderside();
     private final WaterArmament weapons = new WaterArmament(underside);
-    private final WaterIce iceSurface = new WaterIce();
+    final WaterIce iceSurface = new WaterIce();
     private final Mat savedProj = new Mat();
     private FrameBuffer airShadow;
     private boolean noAirShadow;
@@ -221,9 +221,9 @@ final class WaterReflection extends Shader {
         setUniformf("u_tileScale", 1f / tilesize);
         setUniformf("u_iceRefract", iceRefract ? 1f : 0f);
         if (pass == bank || pass == mirror || pass == frozenArms || pass == frozenExhaust) {
-            // Bank uses units 2/3/6 for water waves and leaves unit 7 free; ice-only
-            // passes leave unit 2 free while preserving unit 7 for underside shadows.
-            iceSurface.uniforms(this, pass == bank ? 7 : 2);
+            // Bank uses units 2/3/6/7 for water waves and exposure, leaving unit 5 free;
+            // ice-only passes leave unit 2 free while preserving unit 7 for underside shadows.
+            iceSurface.uniforms(this, pass == bank ? 5 : 2);
         } else {
             setUniformf("u_iceGrid", 0f, 0f, 0f);
         }

@@ -34,6 +34,9 @@ import mindustry.world.blocks.defense.AutoDoor;
 import mindustry.world.blocks.defense.Door;
 import mindustry.world.blocks.defense.Wall;
 import mindustry.world.blocks.defense.turrets.Turret;
+import mindustry.world.blocks.distribution.Conveyor;
+import mindustry.world.blocks.distribution.Duct;
+import mindustry.world.blocks.liquid.Conduit;
 import mindustry.world.draw.DrawTurret;
 import mindustry.world.blocks.environment.Floor;
 import mindustry.world.blocks.environment.Prop;
@@ -59,6 +62,7 @@ final class Sunlight {
     // Shares of the *unobscured* light. Their sum can fall to zero behind the ring.
     final Vec2 shares = new Vec2(1f, 0f);
     private final WaterRenderer.Sky sky;
+    private WaterSkybox skybox;
     private final Vec3 tideMoon = new Vec3(), frostMoon = new Vec3();
     private final Vec2 transmission = new Vec2(), elevation = new Vec2();
     private final Color daylight = new Color();
@@ -85,6 +89,10 @@ final class Sunlight {
 
     Sunlight(WaterRenderer.Sky sky) {
         this.sky = sky;
+    }
+
+    void setSkybox(WaterSkybox skybox) {
+        this.skybox = skybox;
     }
 
     static final float lowFlightHeight = 1.9f, highFlightHeight = 3.2f, maxFlightHeight = 4.0f;
@@ -270,6 +278,16 @@ final class Sunlight {
             if (sky != null && state.rules.sector != null) {
                 sky.sample(state.rules.sector, transmission, elevation, tideMoon, frostMoon);
             }
+        } else if (skybox != null && skybox.skyState.starCount >= 2
+            && !(lightingPack && Core.settings.getBool(binarySetting, false) && state.rules.sector == null)) {
+            SurfaceEffects.CelestialLight s0 = skybox.skyState.stars[0];
+            SurfaceEffects.CelestialLight s1 = skybox.skyState.stars[1];
+            primary.set(sx / sy, 1f).rotate(22f * Mathf.clamp(s0.dir.x, -0.8f, 0.8f));
+            secondary.set(sx / sy, 1f).rotate(22f * Mathf.clamp(s1.dir.x, -0.8f, 0.8f));
+            elevation.set(s0.elevation, s1.elevation);
+            transmission.set(s0.transmission, s1.transmission);
+            a = Math.max(0.01f, s0.luminosity);
+            b = Math.max(0.01f, s1.luminosity);
         } else if (lightingPack && Core.settings.getBool(binarySetting, false)) {
             // Standalone maps have no binary ephemeris. Use Chorda at quadrature.
             a = star(primary, 15f, 2.4f, 90f, 1.70f);
@@ -569,7 +587,8 @@ final class Sunlight {
     }
 
     // Shadows and mirrors must follow the same fixed sprite, including when
-    // a door changes shape, a boulder picks a variant, or a custom block overrides its silhouette.
+    // a door changes shape, a conveyor/duct/conduit bends around a chamfered corner,
+    // a boulder picks a variant, or a custom block overrides its silhouette.
     static TextureRegion profile(Tile tile) {
         if (tile == null) return null;
         TextureRegion custom = SurfaceEffects.shadowProfile(tile);
@@ -577,6 +596,22 @@ final class Sunlight {
         var block = tile.block();
         if (block instanceof Door door && tile.build instanceof Door.DoorBuild b) return b.open ? door.openRegion : door.region;
         if (block instanceof AutoDoor door && tile.build instanceof AutoDoor.AutoDoorBuild b) return b.open ? door.openRegion : door.region;
+        if (block instanceof Conveyor conv && tile.build instanceof Conveyor.ConveyorBuild cb
+            && conv.regions != null && cb.blendbits >= 0 && cb.blendbits < conv.regions.length
+            && conv.regions[cb.blendbits] != null && conv.regions[cb.blendbits].length > 0) {
+            TextureRegion r = conv.regions[cb.blendbits][0];
+            if (r != null && r.found()) return r;
+        }
+        if (block instanceof Duct duct && tile.build instanceof Duct.DuctBuild db
+            && duct.botRegions != null && db.blendbits >= 0 && db.blendbits < duct.botRegions.length) {
+            TextureRegion r = duct.botRegions[db.blendbits];
+            if (r != null && r.found()) return r;
+        }
+        if (block instanceof Conduit cond && tile.build instanceof Conduit.ConduitBuild lb
+            && cond.botRegions != null && lb.blendbits >= 0 && lb.blendbits < cond.botRegions.length) {
+            TextureRegion r = cond.botRegions[lb.blendbits];
+            if (r != null && r.found()) return r;
+        }
         TextureRegion region = block.fullIcon;
         if (block instanceof Turret turret && turret.drawer instanceof DrawTurret draw) region = draw.base;
         else if (block.variants > 0 && block.variantRegions != null && block.variantRegions.length > 0) {
@@ -603,6 +638,20 @@ final class Sunlight {
         // never writes height into a revealed neighbour.
         int size = t.block().size;
         int rot = t.build != null && t.block().rotate && t.block().rotateDraw ? t.build.rotation & 3 : 0;
+        int sx = 1, sy = 1;
+        if (t.build instanceof Conveyor.ConveyorBuild cb) {
+            rot = cb.rotation & 3;
+            sx = cb.blendsclx < 0 ? -1 : 1;
+            sy = cb.blendscly < 0 ? -1 : 1;
+        } else if (t.build instanceof Duct.DuctBuild db) {
+            rot = db.rotation & 3;
+            sx = db.xscl < 0 ? -1 : 1;
+            sy = db.yscl < 0 ? -1 : 1;
+        } else if (t.build instanceof Conduit.ConduitBuild lb) {
+            rot = lb.rotation & 3;
+            sx = lb.xscl < 0 ? -1 : 1;
+            sy = lb.yscl < 0 ? -1 : 1;
+        }
         float dx = t.build == null ? 0f : t.x - t.build.x / tilesize;
         float dy = t.build == null ? 0f : t.y - t.build.y / tilesize;
         for (int k = 0; k < 4; k++) {
@@ -613,6 +662,8 @@ final class Sunlight {
                 u = v;
                 v = -tmp;
             }
+            if (sx < 0) u = -u;
+            if (sy < 0) v = -v;
             int q = k * 6;
             quad[q] = t.x + a;
             quad[q + 1] = t.y + b;
@@ -743,11 +794,13 @@ final class Sunlight {
             float surface = 2f * material(t.floor());
             float near = Color.toFloatBits(heights[p + 1], heights[n], heights[n + 1], heights[p + 2]);
             float far = Color.toFloatBits(heights[n + 2], heights[nn], heights[nn + 1], heights[nn + 2]);
+            float tuckX = heights[p + 1] > 0 ? 0.04f : 0f;
+            float tuckY = heights[n] > 0 ? 0.04f : 0f;
             for (int k = 0; k < 4; k++) {
                 int a = k < 2 ? 0 : 1, b = k == 1 || k == 2 ? 1 : 0;
                 int j = k * 6;
-                quad[j] = (x + a - 0.5f) * tilesize;
-                quad[j + 1] = (y + b - 0.5f) * tilesize;
+                quad[j] = (x + a - 0.5f + (a == 1 ? tuckX : 0f)) * tilesize;
+                quad[j + 1] = (y + b - 0.5f + (b == 1 ? tuckY : 0f)) * tilesize;
                 quad[j + 2] = near;
                 float packed = east * 16f + surface + a;
                 // The low five bits cap the search at the tallest nearby

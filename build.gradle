@@ -122,7 +122,8 @@ def lightingKeys = ['ui.detuned-string-lighting', 'category.detuned-string-light
     lightingKeys.add('setting.detuned-string-water-' + it + '.name')
 }
 ['reflections', 'ice-reflections', 'ice-refraction', 'air-reflection-compat', 'bullet-reflections', 'reflection-light', 'building-reflection-length',
- 'light-rays', 'light-bounce', 'side-shadows', 'shadow-length', 'solar-shadows', 'binary-sun'].each {
+ 'light-rays', 'light-bounce', 'side-shadows', 'shadow-length', 'solar-shadows', 'binary-sun',
+ 'sky-reflection', 'sky-strength', 'space-backdrop'].each {
     lightingKeys.add('setting.detuned-string-' + it + '.name')
     lightingKeys.add('setting.detuned-string-' + it + '.description')
 }
@@ -144,6 +145,8 @@ def lightingJar = tasks.register('lightingJar', Jar) {
             'detuned-string-sun.vert', 'detuned-string-sun.frag', 'detuned-string-turret.vert',
             'detuned-string-bounce.vert', 'detuned-string-bounce.frag',
             'detuned-string-rays.vert', 'detuned-string-rays.frag',
+            'detuned-string-sky.vert', 'detuned-string-sky.frag',
+            'detuned-string-sky-surface.vert', 'detuned-string-sky-surface.frag',
             'detuned-string-water.vert', 'detuned-string-water.frag',
             'detuned-string-field.glsl', 'detuned-string-step.frag', 'detuned-string-wreck.frag'
     }
@@ -171,7 +174,11 @@ tasks.register('verifyLighting') {
                 'detunedstring/lighting/graphics/WaterRenderer.class', 'detunedstring/lighting/graphics/SurfaceEffects.class',
                 'detunedstring/lighting/graphics/WaterIce.class',
                 'detunedstring/lighting/graphics/WaterUnderside.class', 'detunedstring/lighting/graphics/WaterUndersideGenerator.class'])
-            assert files.count { it.startsWith(lightingShaders + '/') } == 14
+            assert files.count { it.startsWith(lightingShaders + '/') } == 18
+            assert files.containsAll(['detunedstring/lighting/graphics/WaterSkybox.class',
+                'detunedstring/lighting/graphics/WaterSkyConfig.class',
+                lightingShaders + '/detuned-string-sky.vert', lightingShaders + '/detuned-string-sky.frag',
+                lightingShaders + '/detuned-string-sky-surface.vert', lightingShaders + '/detuned-string-sky-surface.frag'])
             assert files.containsAll(['detunedstring/lighting/graphics/WaterBounce.class',
                 lightingShaders + '/detuned-string-bounce.vert', lightingShaders + '/detuned-string-bounce.frag'])
             assert files.containsAll(['detunedstring/lighting/graphics/WaterLightRays.class',
@@ -507,6 +514,10 @@ if (project.hasProperty('mindustryClientJar')) {
         'Checks lighting with both mods installed', [lightingJar, fullJar]).configure {
         systemProperty 'lighting.both', 'true'
     }
+    registerUi('testSkyboxUi', 'skybox-ui', 'detunedstring.SkyboxUiTest',
+        'Checks Chorda binary/ring skybox reflections and dynamic orbital backdrop', [fullJar])
+    registerUi('testSkyboxLightingUi', 'skybox-lighting-ui', 'detunedstring.SkyboxUiTest',
+        'Checks standalone lighting skybox, Tier-3 SkyProvider API and orbital backdrop', [lightingJar])
     tasks.register('testHeatUi', JavaExec) {
         group = 'verification'
         description = 'Exercises both heat exchangers in the desktop renderer, from rated heat to meltdown'

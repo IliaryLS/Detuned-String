@@ -133,7 +133,7 @@ vec4 bank(float bend, float rise, out float depth){
         }
         if(edge.a < 0.5) discard;
     }
-    depth = clamp((travel - rise * u_tileScale) / reach, 0.0, 1.0);
+    depth = clamp((travel - clamp(rise * u_tileScale, -0.30 * reach, 0.30 * reach)) / reach, 0.0, 1.0);
     // Sample just inside the actual waterline for both water and ice facades.
     // Keep the first visible texel if the inset would jump over a thin lip or enter a cutout.
     float inset = 0.04 + 0.12 * depth;

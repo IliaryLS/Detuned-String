@@ -61,6 +61,7 @@ import detunedstring.world.radar.RadarStats;
 import detunedstring.world.water.OceanCurrents;
 import detunedstring.world.water.WaterSurface;
 import detunedstring.graphics.CurrentOverlay;
+import detunedstring.graphics.g3d.ChordaSkyProvider;
 import detunedstring.world.blocks.power.CurrentGenerator;
 import mindustry.Vars;
 import mindustry.game.EventType;
@@ -91,6 +92,7 @@ public class DetunedStringMod extends Mod {
                 RadarStats.install();
                 SubmergedHull.load();
                 ParadoxLens.install();
+                ChordaSkyProvider.register();
             }
             if (!Vars.headless && Vars.ui != null && Vars.ui.hudfrag != null) {
                 McvDeployCommand.loadIcons();

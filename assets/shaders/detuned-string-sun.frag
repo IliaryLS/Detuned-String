@@ -83,7 +83,18 @@ vec2 castShape(vec2 dir, vec2 reach){
 // The penumbra spreads with distance, without a second contact shadow.
 float buildings(vec2 ray){
     if(v_profile.z <= 0.0) return 0.0;
-    float open = 1.0 - smoothstep(0.10, 0.60, texture2D(u_footprint, v_profile.xy).a);
+    // Tuck the shadow ~0.06 tiles beneath south/west opaque building rims so non-integer
+    // zoom scales and bilinear footprint filtering never leave a 1px bright seam, while
+    // keeping building roof interiors open for airborne shadows.
+    vec2 tuck = u_map.zw * 0.062;
+    float core = min(
+        texture2D(u_footprint, v_profile.xy).a,
+        min(
+            texture2D(u_footprint, v_profile.xy - vec2(tuck.x, 0.0)).a,
+            texture2D(u_footprint, v_profile.xy - vec2(0.0, tuck.y)).a
+        )
+    );
+    float open = 1.0 - smoothstep(0.70, 0.94, core);
     if(open <= 0.0) return 0.0;
     vec2 d = ray * u_map.zw;
     vec2 side = vec2(ray.y, -ray.x) * u_map.zw * 0.116;

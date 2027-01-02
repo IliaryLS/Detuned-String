@@ -712,6 +712,10 @@ public class LightingUiTest extends ClientLauncher {
         logic.reset();
         state.map = new mindustry.maps.Map(StringMap.of("name", weapons ? "Weapon mirrors" : "Night flight"));
         state.rules.canGameOver = state.rules.pvpAutoPause = state.rules.waves = false;
+        if (!weapons) {
+            // Keep water background constant while measuring WaterLight's linear contrast ratio across ambient changes.
+            Core.settings.put("detuned-string-sky-reflection", false);
+        }
         state.rules.lighting = !weapons;
         state.rules.unitLight = false;
         state.rules.ambientLight.set(0.08f, 0.10f, 0.18f, 0.78f);
@@ -1469,6 +1473,7 @@ public class LightingUiTest extends ClientLauncher {
                     mirrorStrength("no-lighting", 1f);
                     Core.settings.put("drawlight", true);
                     Core.settings.put(lightKey, false);
+                    Core.settings.put("detuned-string-sky-reflection", true);
                     options.find(water + "off").fireClick();
                 }
                 case 753 -> {

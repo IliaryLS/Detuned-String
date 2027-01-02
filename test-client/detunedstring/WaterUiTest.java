@@ -1056,11 +1056,29 @@ public class WaterUiTest extends ClientLauncher {
                 int ground = darker(cast, 57, 55, 60, 58.9f, false);
                 int hull = darker(cast, 61, 43, 68, 48.5f, false);
                 int air = darker(cast, 70, 43, 76.5f, 48.5f, false);
-                System.out.printf("[SUN] ground=%d ship=%d aircraft=%d%n", ground, hull, air);
-                check(ground > 100 && hull > 100 && air == 0, "wrong unit shadow coverage");
+                // Low-altitude Zenith shifts from vanilla's 1.0x offset to its Layer.flyingUnitLow altitude:
+                // verify the old far-SW stock shadow was cleanly erased without adding a stacked contact shadow.
+                Vec2 alo = Core.camera.project(70f * 8f, 43f * 8f).cpy();
+                Vec2 ahi = Core.camera.project(76.5f * 8f, 48.5f * 8f);
+                int airErased = 0, airStacked = 0;
+                for (int y = Mathf.ceil(alo.y); y < (int)ahi.y; y++) for (int x = Mathf.ceil(alo.x); x < (int)ahi.x; x++) {
+                    int idx = (y * 1280 + x) * 4;
+                    int delta = 0;
+                    for (int c = 0; c < 3; c++) delta += (bare[idx + c] & 255) - (cast[idx + c] & 255);
+                    if (delta < -6) airErased++;
+                    if (delta > 20) airStacked++;
+                }
+                System.out.printf("[SUN] ground=%d ship=%d aircraft=%d erased=%d stacked=%d%n",
+                    ground, hull, air, airErased, airStacked);
+                check(ground > 100 && hull > 100 && air > 100 && airErased > 100 && airStacked == 0,
+                    "wrong unit shadow coverage");
                 System.out.println("[PASS] Directional shadows, native fringe removal, shoreline, inner corners and toggle recovery");
-                // The mirror now falls nearly straight down. Change only the upper
-                // wall's colour to isolate its contribution in the diagonal water tile.
+                // At 5x zoom the default 65% reach (0.1625 tiles) leaves a sub-pixel window past sand's
+                // 0.125-tile edge stencil on calm water; verify the diagonal ray geometry at 100% reach.
+                Core.settings.put("detuned-string-building-reflection-length", 100);
+            }
+            case 73 -> {
+                bare = ScreenUtils.getFrameBufferPixels(0, 0, 1280, 800, false);
                 world.tile(69, 53).setBlock(Blocks.thoriumWall, own);
             }
             case 74 -> {
@@ -1074,6 +1092,7 @@ public class WaterUiTest extends ClientLauncher {
                 System.out.printf("[DIAGONAL] upper wall=%d%n", diagonal);
                 check(!world.tile(68, 53).floor().isLiquid && world.tile(68, 52).floor().isLiquid && diagonal > 0 && diagonal <= 25,
                     "missing or extended diagonal contact reflection");
+                Core.settings.put("detuned-string-building-reflection-length", 65);
                 world.tile(69, 53).setBlock(Blocks.titaniumWall, own);
                 Core.settings.put(sideKey, true);
                 Core.settings.put(key, false);

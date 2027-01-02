@@ -41,6 +41,7 @@ public final class WaterRenderer {
     private final Rand drops = new Rand(0L);
     private Shader wake;
     private final Sunlight sunlight;
+    private final WaterSkybox skybox = new WaterSkybox();
     private final WaterLightRays rays = new WaterLightRays();
     private final WaterLight light = new WaterLight();
     private final WaterBounce bounce;
@@ -77,7 +78,8 @@ public final class WaterRenderer {
         this.submerged = submerged;
         this.concealed = concealed;
         sunlight = new Sunlight(sky);
-        waves = new WaterWaves(surface, contacts, sunlight);
+        sunlight.setSkybox(skybox);
+        waves = new WaterWaves(surface, contacts, sunlight, skybox);
         bounce = new WaterBounce(waves, sunlight, light);
         Events.on(EventType.ClientLoadEvent.class, e -> {
             WaterVisibility.install();
@@ -99,6 +101,7 @@ public final class WaterRenderer {
                 Log.warn("[detuned-string] Using simple wreck fragments: @", ex.getMessage());
             }
             sunlight.load();
+            skybox.load();
             try {
                 reflection = new WaterReflection(surface, waves, sunlight, light);
             } catch (RuntimeException ex) {
@@ -114,6 +117,9 @@ public final class WaterRenderer {
                     table.sliderPref(Sunlight.lengthSetting, 100, 50, 150, 5, value -> value + "%");
                     table.checkPref(Sunlight.solarSetting, true);
                     if (sunlight.lightingPack) table.checkPref(Sunlight.binarySetting, false);
+                    table.checkPref(WaterSkybox.setting, true);
+                    table.sliderPref(WaterSkybox.strengthSetting, 100, 25, 150, 5, value -> value + "%");
+                    table.checkPref(WaterSkybox.backdropSetting, true);
                 });
         });
         Events.on(EventType.UnitDestroyEvent.class, e -> impact(e.unit));
@@ -129,6 +135,7 @@ public final class WaterRenderer {
             clear();
             crash.dispose();
             if (wreckShader != null) wreckShader.dispose();
+            skybox.dispose();
             sunlight.dispose();
             waves.dispose();
             if (reflection != null) reflection.dispose();
@@ -172,6 +179,7 @@ public final class WaterRenderer {
         light.clear();
         bounce.dispose();
         rays.dispose();
+        skybox.clear();
         sunlight.clear();
         waves.clear();
         ordnance.clear();
@@ -262,6 +270,7 @@ public final class WaterRenderer {
 
     private void draw() {
         if (player == null || !state.isGame()) return;
+        skybox.updateSpaceBackdrop();
         if (!WaterSettings.enabled()) {
             if (viewer != null) clear();
             return;
@@ -275,10 +284,11 @@ public final class WaterRenderer {
         ice = reflection != null && Core.settings.getBool(WaterSettings.iceReflections, true);
         float z = Draw.z(), stroke = Lines.getStroke();
         Draw.z(Layer.debris - 1.2f);
+        skybox.update(sunlight, skybox.enabled());
         sunlight.schedule(viewer, reflect ? reflection::replaces : null);
         rays.schedule(viewer);
         boolean indirect = bounce.schedule(viewer);
-        light.begin(reflect || ice, indirect);
+        light.begin(reflect || ice || skybox.enabled(), indirect);
         if (reflection != null && (reflect || ice || sunlight.enabled() || sunlight.binary())) reflection.schedule(viewer, reflect, ice);
         contacts.begin(now);
         if (WaterVisibility.units()) {
@@ -322,7 +332,11 @@ public final class WaterRenderer {
         if (!wrecks.isEmpty()) Draw.draw(Layer.debris - 0.4f, this::drawWrecks);
         if (Fx.ripple.shouldCreate()) Events.fire(WaterInteraction.class, contacts);
         ordnance.flush(this);
-        boolean gpu = waves.schedule(now, sailing);
+        boolean gpu = waves.schedule(now, sailing, reflect);
+        boolean waterSkyFallback = !waves.available();
+        if (skybox.enabled()) {
+            skybox.scheduleSurface(viewer, surface, waterSkyFallback, true, reflection != null ? reflection.iceSurface : null, light);
+        }
         if (!gpu && sailing && wake != null) Draw.draw(Layer.debris - 0.65f, this::drawWakes);
         if (aerated && wake != null) Draw.draw(Layer.debris - 0.66f, this::drawWash);
         Draw.z(Layer.debris - 0.54f);

@@ -1,0 +1,29 @@
+{
+  "atmosphereZenith": "2b6cb8",
+  "atmosphereHorizon": "88c8f2",
+  "twilightColor": "f2803c",
+  "atmosphereDensity": 1.0,
+  "starGlareScale": 1.15,
+  "starVisibility": 1.05,
+  "reflectionStrength": 1.05,
+  "iceReflectionStrength": 1.05,
+  "hideSelfSurface": true,
+  "orbitalParallax": 0.035,
+  "orbitalRefreshSeconds": 0.25,
+  "stars": [
+    {
+      "planet": "detuned-string-yaoyang",
+      "color": "fff3d6",
+      "luminosity": 1.70,
+      "discScale": 1.05,
+      "glareScale": 1.15
+    },
+    {
+      "planet": "detuned-string-chaoyang",
+      "color": "d6f4ff",
+      "luminosity": 0.75,
+      "discScale": 0.85,
+      "glareScale": 1.05
+    }
+  ]
+}
