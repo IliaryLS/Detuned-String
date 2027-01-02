@@ -15,6 +15,9 @@ uniform vec4 u_cellTint;
 uniform sampler2D u_undersideShadow;
 uniform vec4 u_undersideShadowRect;
 uniform vec4 u_undersideShadowScale;
+uniform sampler2D u_ice;
+uniform vec3 u_iceGrid;
+uniform float u_iceRefract;
 uniform sampler2D u_stencil;
 uniform vec4 u_edge;
 uniform float u_tileScale;
@@ -125,20 +128,18 @@ vec4 bank(float bend, float rise, out float depth){
         if(edge.a < 0.5) discard;
     }
     depth = clamp((travel - rise * u_tileScale) / reach, 0.0, 1.0);
-    if(v_edge.z < 3.5){
-        // Sample just inside the actual waterline. Keep the first visible
-        // texel if the inset would jump over a thin lip or enter a cutout.
-        float inset = 0.04 + 0.12 * depth;
-        vec2 hit = p + ray * travel;
-        bool west = hit.x < 0.015625;
-        vec2 inner = hit + (west ? vec2(inset, 0.0) : vec2(0.0, inset));
-        // Never sample across the last visible cell into fog.
-        if(v_bank.y < 0.5 || all(equal(floor(hit), floor(inner)))){
-            vec4 pigment = facade(inner);
-            if(pigment.a >= 0.5) edge = pigment;
-        }
-        edge.rgb *= west ? 0.68 : 0.92;
+    // Sample just inside the actual waterline for both water and ice facades.
+    // Keep the first visible texel if the inset would jump over a thin lip or enter a cutout.
+    float inset = 0.04 + 0.12 * depth;
+    vec2 hit = p + ray * travel;
+    bool west = hit.x < 0.015625;
+    vec2 inner = hit + (west ? vec2(inset, 0.0) : vec2(0.0, inset));
+    // Never sample across the last visible cell into fog.
+    if(v_bank.y < 0.5 || all(equal(floor(hit), floor(inner)))){
+        vec4 pigment = facade(inner);
+        if(pigment.a >= 0.5) edge = pigment;
     }
+    edge.rgb *= west ? 0.68 : 0.92;
     return edge;
 }
 
@@ -196,9 +197,29 @@ float undersideShade(vec2 p, vec2 key){
     return clamp(interior * (0.48 + away), 0.0, 0.68);
 }
 
+// Sample the packed ice material map: R=highlight band, G=gloss, B=bandCut.
+vec3 iceMaterial(){
+    if(u_iceGrid.z <= 0.0 || v_surge < 0.5){
+        return vec3(0.0, v_edge.z > 7.5 ? 0.54 : 0.86, 1.0);
+    }
+    float slot = floor(v_surge + 0.5) - 1.0;
+    float col = mod(slot, u_iceGrid.x);
+    float row = floor(slot * u_iceGrid.y);
+    vec2 cell = clamp(fract(v_point.xy * u_tileScale + 0.5), vec2(0.015625), vec2(0.984375));
+    vec2 uv = vec2((col + cell.x) * u_iceGrid.y, (row + cell.y) * u_iceGrid.z);
+    return texture2D(u_ice, uv).rgb;
+}
+
+// Surface glare cuts over diffuse reflections while emissive lights punch through.
+float iceGlare(vec3 mat, float emissive){
+    if(mat.r <= 0.001) return 1.0;
+    float cut = mix(mat.b, max(mat.b, 0.74), clamp(emissive, 0.0, 1.0));
+    return mix(1.0, cut, mat.r);
+}
+
 // Keep the authored colour boundaries. Re-light the palette instead of
 // treating the sprite as a height field. Only the hull supplies armour colours.
-vec4 underside(vec2 p, float mask, float fade, vec2 streak){
+vec4 underside(vec2 p, float mask, float fade, vec2 streak, vec3 iceMat){
     bool dedicated = v_edge.b > 0.25 && v_edge.b < 0.75;
     // A wing light can sit entirely over a hole in the body sprite.
     // On dedicated undersides (B=128), solid belly armour occludes dorsal cells
@@ -224,6 +245,7 @@ vec4 underside(vec2 p, float mask, float fade, vec2 streak){
     vec4 texel = texture2D(u_texture, u_icon.xy + clamp(p, inset, 1.0 - inset) * u_icon.zw);
     vec2 key = (v_edge.rg * 255. - 127.) / 127.;
     float wing = clamp((p.x - .5) * 4., -1., 1.);
+    float glare = u_pass == 3 ? iceGlare(iceMat, lamp.a) : 1.0;
     // B=128 is a dedicated underside. Keep authored flat belly planes, apply restrained
     // 45° directional shift and water-computed soft belly shading, then composite cutout cells.
     if(dedicated){
@@ -232,7 +254,7 @@ vec4 underside(vec2 p, float mask, float fade, vec2 streak){
         vec3 bellyTint = mix(vec3(1.0), vec3(0.88, 0.92, 0.98), belly * 0.42);
         hull *= bellyTint * (1.0 - 0.16 * belly);
         vec3 surface = (hull * mask * (1. - lamp.a) + lamp.rgb) / coverage;
-        return vec4(surface, coverage * fade * 1.17 * reflectionStrength);
+        return vec4(surface, coverage * fade * glare * 1.17 * reflectionStrength);
     }
     vec3 dark = vec3(110.,112.,128.) / 255.;
     vec3 base = vec3(152.,154.,164.) / 255.;
@@ -257,7 +279,7 @@ vec4 underside(vec2 p, float mask, float fade, vec2 streak){
     }
 
     vec3 surface = (steel * mask * (1. - lamp.a) + lamp.rgb) / coverage;
-    return vec4(surface, coverage * fade * 1.17 * reflectionStrength);
+    return vec4(surface, coverage * fade * glare * 1.17 * reflectionStrength);
 }
 
 // Transform a shadow displacement to sprite UVs, including the inverted V.
@@ -303,27 +325,40 @@ void reflectSurface(){
         return;
     }
     if(u_pass == 7){
-        float flame = iconAlpha(.5 + v_region.xy * v_region.z);
-        gl_FragColor = vec4(v_edge.rgb, flame * v_point.w * wet * reflectionStrength);
+        vec3 iceMat = iceMaterial();
+        vec2 shift = vec2(-0.38, -0.38) * (iceMat.r * u_iceRefract);
+        float flame = iconAlpha(.5 + (v_region.xy + shift) * v_region.z);
+        float glare = iceGlare(iceMat, 1.0);
+        gl_FragColor = vec4(v_edge.rgb, flame * v_point.w * wet * glare * reflectionStrength);
         return;
     }
     if(u_pass == 6){
-        gl_FragColor = armament(vec2(0.), wet, 0.);
+        vec3 iceMat = iceMaterial();
+        vec2 shift = vec2(-0.38, -0.38) * (iceMat.r * u_iceRefract);
+        vec4 arm = armament(shift, wet, 0.);
+        float hi = max(arm.r, max(arm.g, arm.b));
+        float lo = min(arm.r, min(arm.g, arm.b));
+        float glow = smoothstep(0.76, 0.94, hi) * max(smoothstep(0.35, 0.65, hi - lo), smoothstep(0.86, 0.96, lo));
+        arm.a *= iceGlare(iceMat, glow);
+        gl_FragColor = arm;
         return;
     }
     if(u_pass == 3){
-        // Crisp silhouette with minimal antialiasing, no wave displacement on ice.
-        float mask = softMask(v_region.xy, 0.14, 0.20);
-        gl_FragColor = underside(v_region.xy, mask, wet * v_point.w, vec2(0.));
+        // Crisp 1:1 silhouette with highlight-band cut-over and optional diagonal crystal refraction.
+        vec3 iceMat = iceMaterial();
+        vec2 uv = v_region.xy + localShift(vec2(-0.38, -0.38) * (iceMat.r * u_iceRefract));
+        float mask = iconAlpha(uv);
+        gl_FragColor = underside(uv, mask, wet * v_point.w, vec2(0.), iceMat);
         return;
     }
     if(u_pass == 0 && v_edge.z > 3.5){
         float distance;
-        // The hit test already resolved coverage. Stretching the alpha of
-        // the first filtered texel down the mirror would stripe the bevel.
-        bank(0.0, 0.0, distance);
-        float gloss = v_edge.z > 7.5 ? 0.48 : 0.68;
-        gl_FragColor = vec4(u_outline, reflectionStrength * gloss * wet * (1.0 - smoothstep(0.69, 1.0, distance)));
+        vec3 iceMat = iceMaterial();
+        // Reflect the real building facade on ice, with highlight-band cut-over and optional micro-refraction.
+        vec4 edge = bank(0.28 * iceMat.r * u_iceRefract, 0.0, distance);
+        float fade = 1.0 - smoothstep(0.45, 1.0, distance);
+        float glare = iceGlare(iceMat, 0.0);
+        gl_FragColor = vec4(edge.rgb, reflectionStrength * iceMat.g * glare * wet * edge.a * fade);
         return;
     }
 
@@ -366,7 +401,7 @@ void reflectSurface(){
         }
         vec2 uv = v_region.xy + localShift(drift);
         float mask = softMask(uv, 0.42 + 0.23 * rough, 0.60 + 0.18 * rough);
-        gl_FragColor = underside(uv, mask, v_point.w * wet * visibility, streak);
+        gl_FragColor = underside(uv, mask, v_point.w * wet * visibility, streak, vec3(0.0, 1.0, 1.0));
         return;
     }
     float depth;

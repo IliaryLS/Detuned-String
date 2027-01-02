@@ -42,7 +42,9 @@ final class WaterArmament {
     private final Mat saved = new Mat();
     private final Rect view = new Rect();
     private final Seq<Unit> armed = new Seq<>();
+    private final Seq<Unit> propelled = new Seq<>();
     private final Seq<Bullet> rounds = new Seq<>();
+    private TextureRegion circle;
     final IntSet tiles = new IntSet();
     private boolean unavailable;
     private int left, right, bottom, top;
@@ -57,6 +59,7 @@ final class WaterArmament {
         if (buffer != null) buffer.dispose();
         buffer = null;
         armed.clear();
+        propelled.clear();
         rounds.clear();
         tiles.clear();
     }
@@ -95,10 +98,25 @@ final class WaterArmament {
         right = Math.min(world.width() - 1, World.toTile(view.x + view.width) + 1);
         top = Math.min(world.height() - 1, World.toTile(view.y + view.height) + 1);
         armed.clear();
+        propelled.clear();
         rounds.clear();
         tiles.clear();
         for (Unit u : units) {
-            if (u.mounts.length == 0 || u.dead || underside.body(u.type) == null) continue;
+            if (u.dead || underside.body(u.type) == null) continue;
+            float drop = WaterUnderside.drop(u);
+            if (!u.type.engines.isEmpty()) {
+                boolean stock = u.isFlying() || u.type.shadowElevation > 0f;
+                float alpha = stock ? u.shadowAlpha : 1f;
+                float scale = u.type.useEngineElevation ? u.elevation : 1f;
+                if (alpha > 0f && scale > 0.0001f) {
+                    float ext = 0f;
+                    for (var e : u.type.engines) {
+                        ext = Math.max(ext, Mathf.len(e.x, e.y) + e.radius * 1.35f * scale);
+                    }
+                    if (ext > 0f && collect(u.x, u.y - drop, ext + 4f, water, ice)) propelled.add(u);
+                }
+            }
+            if (u.mounts.length == 0) continue;
             boolean skipTop = WaterUnderside.aircraft(u.type) && underside.dedicated(u.type);
             float extent = 0f;
             for (WeaponMount m : u.mounts) {
@@ -108,7 +126,7 @@ final class WaterArmament {
                 if (!w.parts.isEmpty()) r = Math.max(r, u.hitSize);
                 if (r > 0f) extent = Math.max(extent, Mathf.len(w.x, w.y) + r + Math.abs(w.recoil));
             }
-            if (extent > 0f && collect(u.x, u.y - WaterUnderside.drop(u), extent + 4f, water, ice)) armed.add(u);
+            if (extent > 0f && collect(u.x, u.y - drop, extent + 4f, water, ice)) armed.add(u);
         }
         // A shot can cross the camera after the shooter has left the screen.
         // Use the live spatial index, never replay a shoot effect or draw callback.
@@ -161,6 +179,7 @@ final class WaterArmament {
         height = buffer.getHeight() * tilesize / pitch;
         render(units);
         armed.clear();
+        propelled.clear();
         rounds.clear();
         return true;
     }
@@ -175,6 +194,10 @@ final class WaterArmament {
             Draw.proj(x0, y0, width, height);
             Draw.reset();
             Draw.blend();
+            if (circle == null) circle = Core.atlas.find("circle");
+            if (found(circle)) {
+                for (Unit u : propelled) exhaust(u, u.y - WaterUnderside.drop(u));
+            }
             for (Unit u : armed) {
                 float y = u.y - WaterUnderside.drop(u);
                 boolean skipTop = WaterUnderside.aircraft(u.type) && underside.dedicated(u.type);
@@ -206,6 +229,33 @@ final class WaterArmament {
             Draw.proj(saved);
             buffer.end();
         }
+    }
+
+    private void exhaust(Unit u, float y) {
+        var type = u.type;
+        boolean stock = u.isFlying() || type.shadowElevation > 0f;
+        float alpha = stock ? u.shadowAlpha : 1f;
+        float scale = type.useEngineElevation ? u.elevation : 1f;
+        if (alpha <= 0f || scale <= 0.0001f) return;
+        float angle = u.rotation - 90f, c = Mathf.cosDeg(angle), s = Mathf.sinDeg(angle);
+        Color outer = type.engineColor == null ? u.team.color : type.engineColor;
+        for (var e : type.engines) {
+            float radius = (e.radius + Mathf.absin(arc.util.Time.time, 2f, e.radius / 4f)) * scale;
+            if (radius < 0.02f) continue;
+            float px = u.x + c * e.x - s * e.y, py = y + s * e.x + c * e.y;
+            Color col = e.color == null ? outer : e.color;
+            if (col != null && col.a > 0f) {
+                Draw.color(col, col.a * alpha);
+                Draw.rect(circle, px, py, radius * 2f, radius * 2f);
+            }
+            if (type.engineColorInner != null && type.engineColorInner.a > 0f) {
+                float ix = px - Mathf.cosDeg(angle + e.rotation) * radius / 4f;
+                float iy = py - Mathf.sinDeg(angle + e.rotation) * radius / 4f;
+                Draw.color(type.engineColorInner, type.engineColorInner.a * alpha);
+                Draw.rect(circle, ix, iy, radius, radius);
+            }
+        }
+        Draw.reset();
     }
 
     // Only the two sprite layers and bolt core. No trails, lights or muzzle flashes.

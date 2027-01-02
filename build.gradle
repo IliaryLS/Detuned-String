@@ -121,7 +121,7 @@ def lightingKeys = ['ui.detuned-string-lighting', 'category.detuned-string-light
 ['enabled', 'hull', 'spread', 'dispersion', 'foam', 'turbulence', 'lighting', 'rain', 'wind', 'ocean', 'breakers', 'spray'].each {
     lightingKeys.add('setting.detuned-string-water-' + it + '.name')
 }
-['reflections', 'ice-reflections', 'air-reflection-compat', 'bullet-reflections', 'reflection-light', 'building-reflection-length',
+['reflections', 'ice-reflections', 'ice-refraction', 'air-reflection-compat', 'bullet-reflections', 'reflection-light', 'building-reflection-length',
  'light-rays', 'light-bounce', 'side-shadows', 'shadow-length', 'solar-shadows', 'binary-sun'].each {
     lightingKeys.add('setting.detuned-string-' + it + '.name')
     lightingKeys.add('setting.detuned-string-' + it + '.description')
@@ -169,6 +169,7 @@ tasks.register('verifyLighting') {
             def files = jar.entries().findAll { !it.directory }.collect { it.name }
             assert files.containsAll(['mod.hjson', 'detunedstring/lighting/LightingMod.class',
                 'detunedstring/lighting/graphics/WaterRenderer.class', 'detunedstring/lighting/graphics/SurfaceEffects.class',
+                'detunedstring/lighting/graphics/WaterIce.class',
                 'detunedstring/lighting/graphics/WaterUnderside.class', 'detunedstring/lighting/graphics/WaterUndersideGenerator.class'])
             assert files.count { it.startsWith(lightingShaders + '/') } == 14
             assert files.containsAll(['detunedstring/lighting/graphics/WaterBounce.class',

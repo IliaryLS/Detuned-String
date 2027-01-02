@@ -52,6 +52,7 @@ import static mindustry.Vars.*;
 /** Stock client and sprites, with either the client-only mod or both jars installed. */
 public class LightingUiTest extends ClientLauncher {
     private static final String lighting = "detuned-string-lighting", iceKey = "detuned-string-ice-reflections";
+    private static final String iceRefractKey = "detuned-string-ice-refraction";
     private static final String binaryKey = "detuned-string-binary-sun";
     private static final String lightKey = "detuned-string-reflection-light";
     private static final String waterKey = "detuned-string-reflections";
@@ -111,6 +112,9 @@ public class LightingUiTest extends ClientLauncher {
         Core.settings.put(binaryKey, false);
         check(settings.count(s -> iceKey.equals(s.name)) == 1 && Boolean.TRUE.equals(Core.settings.getDefault(iceKey)),
             "ice control and default");
+        check(settings.count(s -> iceRefractKey.equals(s.name)) == 1 && Boolean.FALSE.equals(Core.settings.getDefault(iceRefractKey)),
+            "opt-in ice refraction control");
+        Core.settings.put(iceRefractKey, false);
         check(settings.count(s -> lightKey.equals(s.name)) == 1 && Boolean.FALSE.equals(Core.settings.getDefault(lightKey)),
             "opt-in reflection lighting");
         for (String key : new String[]{airKey, bulletsKey, waterKey}) {
@@ -838,12 +842,13 @@ public class LightingUiTest extends ClientLauncher {
             checkBank(57, 24, i, -8, false);
             checkBank(55, 18, i, 14 - i, true);
             checkBank(59, 18, i, 14 - i, false);
-            // A crisp ice mirror must not stretch antialiasing into stripes.
+            // A crisp ice facade mirror reflects real building colour evenly without striping.
             Tile ice = world.tile(55, 18);
             int pixel = bankPixel(ice, i, 15 - i);
-            int base = beforeLight[pixel] & 255;
-            float alpha = (base - (afterLight[pixel] & 255)) / (base - ice.block().outlineColor.r * 255f);
-            check(Math.abs(alpha - 0.85f * 0.68f) < 0.025f, "ice bevel alpha " + i + " = " + alpha);
+            int delta = Math.abs((beforeLight[pixel] & 255) - (afterLight[pixel] & 255))
+                + Math.abs((beforeLight[pixel + 1] & 255) - (afterLight[pixel + 1] & 255))
+                + Math.abs((beforeLight[pixel + 2] & 255) - (afterLight[pixel + 2] & 255));
+            check(delta > 40, "ice bevel facade reflection " + i + " delta=" + delta);
         }
         for (int x : new int[]{57, 64}) {
             checkBank(x, 24, 32, -2, true);
@@ -1046,6 +1051,15 @@ public class LightingUiTest extends ClientLauncher {
                 }
                 case 41 -> {
                     on = shot("ice-on");
+                    Core.settings.put(iceRefractKey, true);
+                }
+                case 42 -> {
+                    var refracted = shot("ice-refract");
+                    int shifted = 0;
+                    for (int i = 0; i < on.length; i += 4) if (changed(on, refracted, i)) shifted++;
+                    System.out.printf("[ICE-REFRACT] shifted=%d%n", shifted);
+                    check(shifted > 200, "optional ice highlight refraction had no effect");
+                    Core.settings.put(iceRefractKey, false);
                     Core.settings.put(iceKey, false);
                 }
                 case 44 -> {

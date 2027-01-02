@@ -46,7 +46,8 @@ final class WaterReflection extends Shader {
     private static final int frozenExhaust = 7;
     private final WaterUnderside underside = new WaterUnderside();
     private final WaterArmament weapons = new WaterArmament(underside);
-    private boolean water, ice;
+    private final WaterIce iceSurface = new WaterIce();
+    private boolean water, ice, iceRefract;
     private final Seq<Unit> images = new Seq<>();
     private final Seq<ShadowLayer> layers = new Seq<>();
     private final Seq<WaterRipple> waves = new Seq<>();
@@ -80,6 +81,7 @@ final class WaterReflection extends Shader {
     @Override public void dispose() {
         weapons.clear();
         underside.dispose();
+        iceSurface.dispose();
         super.dispose();
     }
 
@@ -157,7 +159,9 @@ final class WaterReflection extends Shader {
     void schedule(Team team, boolean water, boolean ice) {
         this.water = water;
         this.ice = ice;
+        this.iceRefract = ice && Core.settings.getBool(WaterSettings.iceRefraction, false);
         underside.begin();
+        if (ice) iceSurface.begin();
         clearImages();
         viewer = team;
         float z = Draw.z();
@@ -185,6 +189,14 @@ final class WaterReflection extends Shader {
         setUniformi("u_stencil", 1);
         setUniformf("u_edge", stencil.u, stencil.v, (stencil.u2 - stencil.u) / 3f, (stencil.v2 - stencil.v) / 3f);
         setUniformf("u_tileScale", 1f / tilesize);
+        setUniformf("u_iceRefract", iceRefract ? 1f : 0f);
+        if (pass == bank || pass == mirror || pass == frozenArms || pass == frozenExhaust) {
+            // Bank uses units 2/3/6 for water waves and leaves unit 7 free; ice-only
+            // passes leave unit 2 free while preserving unit 7 for underside shadows.
+            iceSurface.uniforms(this, pass == bank ? 7 : 2);
+        } else {
+            setUniformf("u_iceGrid", 0f, 0f, 0f);
+        }
         if (pass == lift || pass == bank) {
             // The lift and bank passes both reuse the
             // unused lamp sampler for this building's actual silhouette.
@@ -261,14 +273,14 @@ final class WaterReflection extends Shader {
         try {
             Draw.blend(restoreShadow ? unshadow : Blending.normal);
             if (water || restoreShadow) {
-                if (!restoreShadow) drawExhaust(units, false);
+                if (!restoreShadow && !armed) drawExhaust(units, false);
                 if (armed) drawArms(false);
                 pass = restoreShadow ? lift : silhouette;
                 for (Unit u : units) project(u);
                 Draw.flush();
             }
             if (ice && !restoreShadow) {
-                drawExhaust(units, true);
+                if (!armed) drawExhaust(units, true);
                 if (armed) drawArms(true);
                 pass = mirror;
                 for (Unit u : units) project(u);
@@ -302,10 +314,12 @@ final class WaterReflection extends Shader {
             Tile t = world.tile(x, y);
             if (!receives(t, frozen)) continue;
             int n = frozen ? 1 : density(x, y), shore = shore(x, y, frozen);
-            float gloss = !frozen ? 0.49f : t.floor() == Blocks.iceSnow ? 0.48f : 0.68f;
+            SurfaceEffects.IceSurface iceSpec = frozen ? SurfaceEffects.iceSurface(t) : null;
+            float gloss = !frozen ? 0.49f : iceSpec != null ? iceSpec.gloss : SurfaceEffects.defaultIceGloss;
             float tint = Color.toFloatBits(1f, 1f, 1f, gloss);
+            int iceSlot = frozen ? iceSurface.slot(t) : -1;
             for (int cell = 0; cell < n * n; cell++) {
-                grid(x, y, n, cell, 0, 0, shore);
+                grid(x, y, n, cell, 0, 0, shore, iceSlot);
                 for (int q = 0; q < quad.length; q += 6) {
                     quad[q + 2] = tint;
                     quad[q + 3] = (quad[q] - weapons.x0) / weapons.width;
@@ -357,8 +371,10 @@ final class WaterReflection extends Shader {
         float bodyRy = (Math.abs(s) * w + Math.abs(c) * h) / 2f;
         float width = !layered || lamp == null ? w : Math.max(w, lamp.width * lamp.scl());
         float height = !layered || lamp == null ? h : Math.max(h, lamp.height * lamp.scl());
-        // Allow space for both components of the normal and stretched lights.
-        float pad = !frozen && !undo && (field.active() || !waves.isEmpty()) ? 5f : 0f;
+        // Allow space for both components of the normal and stretched lights,
+        // plus optional crystal micro-refraction offset on ice.
+        float pad = !frozen && !undo && (field.active() || !waves.isEmpty()) ? 5f
+            : (frozen && iceRefract ? 1f : 0f);
         boolean split = undo && sun.binary();
         if (split) {
             float tx = UnitType.shadowTX, ty = UnitType.shadowTY;
@@ -393,10 +409,12 @@ final class WaterReflection extends Shader {
             // The lift pass has no hull lighting. Use RG for height and coast coverage.
             int red = undo ? Math.round(Mathf.clamp(elevation / 4f) * 255f) : fore;
             int green = undo ? (wet ? 255 : 0) : side;
-            float gloss = undo ? Pal.shadow.a : !frozen ? 0.49f :
-                world.tile(i, j).floor() == Blocks.iceSnow ? 0.48f : 0.68f;
+            SurfaceEffects.IceSurface iceSpec = frozen ? SurfaceEffects.iceSurface(tile) : null;
+            float gloss = undo ? Pal.shadow.a : !frozen ? 0.49f
+                : iceSpec != null ? iceSpec.gloss : SurfaceEffects.defaultIceGloss;
+            int iceSlot = frozen ? iceSurface.slot(tile) : -1;
             for (int cell = 0; cell < n * n; cell++) {
-                grid(i, j, n, cell, cos, sin, shore);
+                grid(i, j, n, cell, cos, sin, shore, iceSlot);
                 for (int q = 0; q < quad.length; q += 6) {
                     float dx = quad[q] - x, dy = quad[q + 1] - y;
                     // The reflecting plane reverses altitude, not map Y. Translate
@@ -432,7 +450,7 @@ final class WaterReflection extends Shader {
     private void flame(float x, float y, float radius, Color color, float alpha) {
         if (radius < 0.02f || color == null || color.a <= 0f) return;
         boolean frozen = pass == frozenExhaust;
-        float extent = radius + (!frozen && (field.active() || !waves.isEmpty()) ? 5f : 0.5f);
+        float extent = radius + (!frozen && (field.active() || !waves.isEmpty()) ? 5f : (frozen && iceRefract ? 1f : 0.5f));
         int left = World.toTile(x - extent), right = World.toTile(x + extent);
         int bottom = World.toTile(y - extent), top = World.toTile(y + extent);
         // Pass the diameter in 8.8 fixed point through the unused rotation
@@ -440,10 +458,12 @@ final class WaterReflection extends Shader {
         int diameter = Math.min(65535, Math.round(radius * 512f));
         float tint = Color.toFloatBits(color.r, color.g, color.b, color.a * 0.66f * alpha);
         for (int j = bottom; j <= top; j++) for (int i = left; i <= right; i++) {
-            if (!receives(world.tile(i, j), frozen)) continue;
+            Tile tile = world.tile(i, j);
+            if (!receives(tile, frozen)) continue;
             int n = frozen ? 1 : density(i, j), shore = shore(i, j, frozen);
+            int iceSlot = frozen ? iceSurface.slot(tile) : -1;
             for (int cell = 0; cell < n * n; cell++) {
-                grid(i, j, n, cell, diameter >> 8, diameter & 255, shore);
+                grid(i, j, n, cell, diameter >> 8, diameter & 255, shore, iceSlot);
                 for (int q = 0; q < quad.length; q += 6) {
                     quad[q + 2] = tint;
                     quad[q + 3] = quad[q] - x;
@@ -489,20 +509,27 @@ final class WaterReflection extends Shader {
 
     // Calm tiles cost one quad. Subdivide only near active impacts. Arc reserves
     // the low alpha bit, so encode zero slope at 126 and step by two.
-    private void grid(int x, int y, int n, int cell, int red, int green, int blue) {
+    // On ice tiles (iceSlot >= 0), wave slope is unused; encode 2 * iceSlot instead.
+    private void grid(int x, int y, int n, int cell, int red, int green, int blue, int iceSlot) {
         float step = (float)tilesize / n;
         float left = (x - 0.5f) * tilesize + (cell % n) * step;
         float bottom = (y - 0.5f) * tilesize + (cell / n) * step;
         for (int k = 0; k < 4; k++) {
             float px = k < 2 ? left : left + step;
             float py = k == 1 || k == 2 ? bottom + step : bottom;
-            float slope = 0f;
-            if (n > 1) for (int i = 0; i < waves.size; i++) {
-                slope += waves.get(i).slope(px, py) * gains.get(i);
+            int alphaByte;
+            if (iceSlot >= 0) {
+                alphaByte = Math.min(254, iceSlot * 2);
+            } else {
+                float slope = 0f;
+                if (n > 1) for (int i = 0; i < waves.size; i++) {
+                    slope += waves.get(i).slope(px, py) * gains.get(i);
+                }
+                alphaByte = 126 + 2 * Math.round(63f * Mathf.clamp(slope * 10f, -1f, 1f));
             }
             quad[k * 6] = px;
             quad[k * 6 + 1] = py;
-            quad[k * 6 + 5] = Color.toFloatBits(red, green, blue, 126 + 2 * Math.round(63f * Mathf.clamp(slope * 10f, -1f, 1f)));
+            quad[k * 6 + 5] = Color.toFloatBits(red, green, blue, alphaByte);
         }
     }
 
@@ -587,14 +614,16 @@ final class WaterReflection extends Shader {
                 iceOutline = block.outlineColor;
             }
             int n = frozen ? 1 : density(x, y), shore = shore(x, y, frozen);
-            int finish = !frozen ? 0 : world.tile(x, y).floor() == Blocks.iceSnow ? 8 : 4;
+            SurfaceEffects.IceSurface iceSpec = frozen ? SurfaceEffects.iceSurface(receiver) : null;
+            int finish = !frozen ? 0 : (iceSpec != null && iceSpec.gloss < 0.70f ? 8 : 4);
             // Low five bits: receiver origin in building coordinates, biased by
             // two. High bits: three possible occluders. B holds size and finish.
             int mask = blockers(tile, receiver);
             float data = Color.toFloatBits(ox - i + 2 + ((mask & 7) << 5), oy - j + 2 + ((mask >> 3) << 5),
                 (size - 1) * 16 + finish + rot, reach);
+            int iceSlot = frozen ? iceSurface.slot(receiver) : -1;
             for (int cell = 0; cell < n * n; cell++) {
-                grid(x, y, n, cell, spanU, spanV, shore);
+                grid(x, y, n, cell, spanU, spanV, shore, iceSlot);
                 for (int q = 0; q < quad.length; q += 6) {
                     quad[q + 2] = data;
                     quad[q + 3] = r.u;
