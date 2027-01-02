@@ -133,9 +133,7 @@ public final class DetunedTechTree {
             block("spcific-reconstructor"),
             block("unlimited-assembler"));
 
-        attach(index, Blocks.coreShard, unit("aleph"));
-        attach(index, Blocks.coreFoundation, unit("bet"));
-        attach(index, Blocks.coreNucleus, unit("gimel"));
+        attachMobileCores(index);
 
         attach(index, UnitTypes.risso, unit("cyanonorm"));
         TechTree.TechNode wake = attach(index, UnitTypes.risso, unit("wake"));
@@ -194,6 +192,27 @@ public final class DetunedTechTree {
             DetunedStringMod.MOD_NAME, attachedModNodes);
     }
 
+    private static void attachMobileCores(ObjectMap<UnlockableContent, TechTree.TechNode> index) {
+        var shard = index.get(Blocks.coreShard);
+        var aleph = mobileCore(index, shard, Blocks.coreShard, "aleph");
+        var bet = mobileCore(index, aleph, Blocks.coreFoundation, "bet");
+        mobileCore(index, bet, Blocks.coreNucleus, "gimel");
+
+        Block marine = block("core-marine");
+        var sea = attachRaw(index, shard, marine, marine.researchRequirements(),
+            Seq.with(new Objectives.SectorComplete(DetunedSectors.brokenMoonIslands)), false);
+        mobileCore(index, sea, marine, "breeze");
+    }
+
+    // Vehicles have no factory recipe. Research costs one set of parts for the paired core.
+    private static TechTree.TechNode mobileCore(ObjectMap<UnlockableContent, TechTree.TechNode> index,
+                                                TechTree.TechNode parent, Block core, String vehicle) {
+        var node = attachRaw(index, parent, unit(vehicle), ItemStack.copy(core.requirements),
+            Seq.with(new Objectives.SectorComplete(DetunedSectors.brokenMoonIslands)), false);
+        if (core != parent.content) node.objectives.add(new Objectives.Research(core));
+        return node;
+    }
+
     private static void attachChain(ObjectMap<UnlockableContent, TechTree.TechNode> index,
                                     UnlockableContent anchor, UnlockableContent... chain) {
         TechTree.TechNode cur = index.get(anchor);
@@ -227,7 +246,7 @@ public final class DetunedTechTree {
         if (child == block("unlimited-assembler")) {
             node.objectives.add(new Objectives.Research(unit("frontier")));
         } else if (!parent.content.name.startsWith(DetunedStringMod.MOD_NAME + "-")) {
-            // Items and mobile cores stay available after the first landing. Ordinary units
+            // Items stay available after the first landing. Ordinary units
             // require the captured factory, even when their parent is a vanilla unit.
             boolean factory = child instanceof UnitType && parent.content instanceof UnitType;
             Block entry = block(factory ? "spcific-reconstructor" : "current-generator");

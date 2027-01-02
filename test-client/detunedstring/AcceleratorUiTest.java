@@ -22,9 +22,11 @@ import mindustry.content.Blocks;
 import mindustry.content.Items;
 import mindustry.content.Planets;
 import mindustry.game.EventType.Trigger;
+import mindustry.game.Objectives;
 import mindustry.game.Rules;
 import mindustry.game.Team;
 import mindustry.gen.Groups;
+import mindustry.io.SaveIO;
 import mindustry.type.Planet;
 import mindustry.type.Sector;
 import mindustry.ui.dialogs.PlanetDialog;
@@ -101,6 +103,7 @@ public class AcceleratorUiTest extends ClientLauncher {
         first.preset.clearUnlock();
         for (var b : content.blocks()) if (b.name.startsWith("detuned-string-")) b.clearUnlock();
         content.unit("detuned-string-frontier").clearUnlock();
+        for (String id : new String[]{"aleph", "bet", "gimel", "breeze"}) content.unit("detuned-string-" + id).clearUnlock();
         content.sector("detuned-string-after-the-ebb").clearUnlock();
         block.unlock();
         Core.settings.put("lastplanet", origin.planet.name);
@@ -191,6 +194,7 @@ public class AcceleratorUiTest extends ClientLauncher {
     }
 
     private void checkArrival() {
+        checkMobileResearch(false);
         check(state.rules.planet == chorda && state.getSector() == first, "wrong campaign after launch");
         check(Team.sharded.core() != null && Team.sharded.core().block == block.launchBlock, "wrong landing core");
         var items = Team.sharded.core().items;
@@ -200,6 +204,15 @@ public class AcceleratorUiTest extends ClientLauncher {
             && Team.crux.cores().size == 15, "island attack");
         check(content.block("detuned-string-current-generator").unlockedNowHost() &&
             !content.block("detuned-string-current-generator").isBanned(), "landing generator");
+    }
+
+    private void checkMobileResearch(boolean captured) {
+        for (var entry : new mindustry.ctype.UnlockableContent[]{
+            content.unit("detuned-string-aleph"), content.unit("detuned-string-bet"), content.unit("detuned-string-gimel"),
+            content.block("detuned-string-core-marine"), content.unit("detuned-string-breeze")}) {
+            var gate = entry.techNode.objectives.find(o -> o instanceof Objectives.SectorComplete goal && goal.preset == first.preset);
+            check(gate != null && gate.complete() == captured && !entry.unlockedHost(), "MCV research gate " + entry);
+        }
     }
 
     private int minute(Sector sector) throws Exception {
@@ -364,6 +377,22 @@ public class AcceleratorUiTest extends ClientLauncher {
         }
     }
 
+    // SaveSlot.save also queues a minimap PNG from the live pixmap. Loading another
+    // world in this same frame disposes it while the encoder is still reading.
+    private void saveBeforeImmediateLoad(Sector sector) {
+        SaveIO.save(sector.save.file);
+        sector.save.meta = SaveIO.getMeta(sector.save.file);
+    }
+
+    private void checkQuota(int available, int owned) {
+        Label line = dialog.sectorTop.find("detuned-string-marine-counts");
+        String expected = Core.bundle.format("detuned-string.marine-counts", available, owned);
+        check(line != null && expected.contentEquals(line.getText()),
+            "marine quota expected " + expected + ", got " + (line == null ? "none" : line.getText()));
+        check(line.getWidth() >= line.getPrefWidth() - 1f && dialog.sectorTop.getCells().peek().get() instanceof TextButton,
+            "sector quota clipped or displaced the campaign action");
+    }
+
     @Override public void update() {
         try {
             super.update();
@@ -408,7 +437,7 @@ public class AcceleratorUiTest extends ClientLauncher {
                     savedMinute = minute(first);
                     check(day() > 1 && savedMinute > dawn + 60, "campaign time did not advance");
                     check(!Core.settings.getBool(forecast), "campaign time jump unlocked forecast");
-                    first.save.save();
+                    saveBeforeImmediateLoad(first);
                     origin.save.load();
                     check(state.getSector() == origin && world.build(40, 40).items.total() == 0,
                         "return to source restored spent freight");
@@ -464,21 +493,27 @@ public class AcceleratorUiTest extends ClientLauncher {
                     ScreenUtils.saveScreenshot(dir.child("island-target.png"));
                     for (int i = 0; i < 8; i++) Team.crux.cores().first().kill();
                     check(content.unit("detuned-string-frontier").unlockedNowHost(), "missing carrier reward");
+                    checkMobileResearch(false);
                     press("moon-targets");
                 }
                 case 13 -> {
                     if (frame < 30) return;
                     ScreenUtils.saveScreenshot(dir.child("island-progress.png"));
                     Core.scene.getDialog().hide();
-                    while (Team.crux.cores().any()) Team.crux.cores().first().kill();
+                    while (Team.crux.cores().size > 1) Team.crux.cores().first().kill();
+                    checkMobileResearch(false);
+                    Team.crux.cores().first().kill();
                 }
                 case 14 -> {
                     if (frame < 35) return;
                     check(first.isCaptured() && first.info.wasCaptured && !state.rules.waves && !state.gameOver,
                         "last core did not secure a playable sector");
                     check(content.sector("detuned-string-after-the-ebb").unlocked(), "next sector unavailable");
-                    first.save.save();
+                    checkMobileResearch(true);
+                    saveBeforeImmediateLoad(first);
                     first.save.load();
+                    checkMobileResearch(true);
+                    System.out.println("[PASS] MCV research opens after capture, stays paid and survives reload");
                     check(first.isCaptured() && !state.rules.attackMode && !state.rules.waves, "peace lost after reload");
                     System.out.println("[PASS] Broken Moon target controls, camera, carrier, capture and return");
                     // Simulate a pre-migration cleared sector with no carrier in its research.
@@ -629,6 +664,18 @@ public class AcceleratorUiTest extends ClientLauncher {
                     checkAchievements(3);
                     check(!Core.settings.getBool(pending), "duplicate call");
                     System.out.println("[PASS] Hidden forecast achievement, live planet list and retained progress");
+                    content.block("detuned-string-core-marine").quietUnlock();
+                    dialog.selectSector(first);
+                }
+                case 33 -> {
+                    checkQuota(1, 0);
+                    content.unit("detuned-string-breeze").spawn(Team.sharded, 505 * tilesize, 78 * tilesize);
+                }
+                case 34 -> {
+                    if (dialog.find("chorda-call") != null && frame < 900) return;
+                    checkQuota(0, 1);
+                    ScreenUtils.saveScreenshot(dir.child("marine-quota.png"));
+                    saveBeforeImmediateLoad(first);
                     dialog.hide(null);
                     origin.save.load();
                     for (String name : new String[]{"emagnetic-concentrator", "combustion-boiler", "lead-wall"}) {
@@ -637,6 +684,18 @@ public class AcceleratorUiTest extends ClientLauncher {
                             "unusable Serpulo reward " + name);
                     }
                     System.out.println("[PASS] Captured blueprints can be placed back on Serpulo");
+                    dialog.show();
+                    dialog.viewPlanet(chorda, false);
+                    dialog.selectSector(first);
+                }
+                case 35 -> {
+                    checkQuota(0, 1);
+                    dialog.viewPlanet(origin.planet, false);
+                    dialog.selectSector(origin);
+                }
+                case 36 -> {
+                    checkQuota(1, 0);
+                    System.out.println("[PASS] Live and saved sector quotas, Breeze and switching planets");
                     System.exit(0);
                 }
             }

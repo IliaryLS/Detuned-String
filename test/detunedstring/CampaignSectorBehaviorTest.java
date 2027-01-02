@@ -11,6 +11,7 @@ import mindustry.entities.units.BuildPlan;
 import mindustry.io.SaveIO;
 import mindustry.game.Team;
 import mindustry.game.EventType;
+import mindustry.game.Objectives;
 import mindustry.io.JsonIO;
 import mindustry.maps.generators.FileMapGenerator;
 import mindustry.type.Planet;
@@ -175,6 +176,24 @@ public class CampaignSectorBehaviorTest {
         }
         assertTrue(hasAccelReq, "T2: broken-moon-islands must require Objectives.Research(interplanetaryAccelerator)");
 
+        var aleph = Vars.content.unit("detuned-string-aleph");
+        var bet = Vars.content.unit("detuned-string-bet");
+        var gimel = Vars.content.unit("detuned-string-gimel");
+        var marine = Vars.content.block("detuned-string-core-marine");
+        var breeze = Vars.content.unit("detuned-string-breeze");
+        for (var entry : new mindustry.ctype.UnlockableContent[]{aleph, bet, gimel, marine, breeze}) {
+            var node = entry.techNode;
+            assertTrue(seen.contains(entry) && !entry.alwaysUnlocked && entry.shownPlanets.contains(chorda)
+                && node.requirements.length > 0 && node.objectives.contains(o ->
+                o instanceof Objectives.SectorComplete goal && goal.preset == s1), "missing MCV gate " + entry);
+        }
+        assertTrue(aleph.techNode.parent.content == Blocks.coreShard && bet.techNode.parent.content == aleph
+            && gimel.techNode.parent.content == bet && marine.techNode.parent.content == Blocks.coreShard
+            && breeze.techNode.parent.content == marine, "MCV branches");
+        assertTrue(bet.techNode.objectives.contains(o -> o instanceof Objectives.Research r && r.content == Blocks.coreFoundation)
+            && gimel.techNode.objectives.contains(o -> o instanceof Objectives.Research r && r.content == Blocks.coreNucleus),
+            "MCV tier must require the matching core");
+
         int[] gatedEntries = {0};
         root.each(parentNode -> {
             if (parentNode.content == null || parentNode.content.name == null) return;
@@ -182,7 +201,8 @@ public class CampaignSectorBehaviorTest {
             for (TechTree.TechNode childNode : parentNode.children) {
                 if (childNode.content == null || childNode.content.name == null) continue;
                 if (!childNode.content.name.startsWith("detuned-string-")) continue;
-                if (!(childNode.content instanceof Block) || childNode.content.name.equals("detuned-string-current-generator")) continue;
+                if (!(childNode.content instanceof Block) || childNode.content == marine
+                    || childNode.content.name.equals("detuned-string-current-generator")) continue;
                 assertTrue(childNode.objectives.contains(o -> o.getClass().getName().equals("detunedstring.world.campaign.MoonTarget")),
                     "T2: Missing core condition for " + childNode.content.name);
                 gatedEntries[0]++;

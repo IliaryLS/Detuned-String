@@ -106,9 +106,12 @@ public final class McvSystem {
         eventsRegistered = true;
 
         SaveVersion.addCustomChunk(DetunedStringMod.name("mcv-reserves"), new ReserveChunk());
+        Events.on(EventType.SaveWriteEvent.class, e -> MarineQuota.save());
         McvRespawn.registerEvents();
         Events.on(EventType.ClientLoadEvent.class, e -> McvAlert.install());
         Events.on(EventType.ContentInitEvent.class, e -> resolveUnits());
+        Events.on(EventType.ContentInitEvent.class, e -> McvAttack.install());
+        Events.run(EventType.Trigger.afterGameUpdate, McvAttack::idleSquads);
         Events.on(EventType.ResetEvent.class, e -> clearAll());
         Events.on(EventType.WorldLoadEvent.class, e -> {
             packOrders.clear();

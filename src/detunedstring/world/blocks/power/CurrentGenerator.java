@@ -9,6 +9,7 @@ import detunedstring.world.water.OceanCurrents;
 import detunedstring.world.water.WaterSurface;
 import mindustry.game.Team;
 import mindustry.gen.Building;
+import mindustry.gen.Bullet;
 import mindustry.gen.Iconc;
 import mindustry.graphics.Pal;
 import mindustry.ui.Bar;
@@ -57,6 +58,12 @@ public class CurrentGenerator extends PowerGenerator {
     public class CurrentBuild extends GeneratorBuild {
         public final OceanCurrents.Flow flow = new OceanCurrents.Flow();
         private float travel, rotor;
+
+        // underBullets alone still catches direct hits and unguided shots.
+        @Override
+        public boolean collide(Bullet bullet) {
+            return false;
+        }
 
         @Override
         public void updateTile() {

@@ -47,5 +47,6 @@
   },
   "powerProduction": 0.6,
   "targetable": false,
+  "underBullets": true,
   "type": "DetunedCurrentGenerator"
 }

@@ -2,22 +2,30 @@ package detunedstring.world.blocks.storage;
 
 import arc.Core;
 import arc.math.Mathf;
+import arc.math.geom.Rect;
 import arc.scene.ui.layout.Table;
 import arc.util.Strings;
+import arc.util.Tmp;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
 import detunedstring.entities.units.DetunedMcvUnit;
+import detunedstring.world.mcv.MarineQuota;
 import detunedstring.world.mcv.McvCoreBuild;
 import detunedstring.world.water.OceanCurrents;
+import detunedstring.world.water.WaterSurface;
 import mindustry.core.NetServer;
 import mindustry.ctype.Content;
 import mindustry.ctype.UnlockableContent;
+import mindustry.game.Team;
 import mindustry.gen.Building;
 import mindustry.gen.Iconc;
 import mindustry.graphics.Pal;
 import mindustry.logic.LAccess;
 import mindustry.type.Liquid;
 import mindustry.ui.Bar;
+import mindustry.world.Block;
+import mindustry.world.Tile;
+import mindustry.world.blocks.ConstructBlock.ConstructBuild;
 import mindustry.world.blocks.power.PowerGraph;
 import mindustry.world.blocks.storage.CoreBlock;
 import mindustry.world.meta.Stat;
@@ -35,6 +43,44 @@ public class MarineCoreBlock extends CoreBlock {
         hasLiquids = true;
         sync = true;
         buildType = MarineCoreBuild::new;
+    }
+
+    @Override
+    public boolean canPlaceOn(Tile tile, Team team, int rotation) {
+        if (tile == null) return false;
+        if (state.isEditor()) return true;
+        if (state.isCampaign() && team == state.rules.defaultTeam && !unlockedNowHost()) return false;
+        var footprint = tile.getLinkedTilesAs(this, tempTiles);
+        if (footprint.size != size * size || !footprint.allMatch(t ->
+            WaterSurface.water(t) && t.floor().placeableOn && !(t.block() instanceof CoreBlock))) return false;
+        // An existing site already reserved its slot. Deploying a vehicle uses
+        // McvSystem.canDeployAt and does not create another core.
+        if (tile.build instanceof ConstructBuild site && site.current == this && site.team == team && site.tile == tile) return true;
+        return state.rules.isInfiniteResources(team) || MarineQuota.count(team, this).available() > 0;
+    }
+
+    @Override
+    public boolean canReplace(Block other) {
+        return !(other instanceof CoreBlock) && super.canReplace(other);
+    }
+
+    @Override
+    public Rect bounds(int x, int y, Rect out) {
+        super.bounds(x, y, out);
+        // v160.8 CoreBlock.canReplace accepts every smaller CoreBlock before
+        // canBeReplaced can veto it. Build.validPlace then checks whether the new
+        // footprint (Tmp.r1) encloses the existing one (Tmp.r2). Only protect a
+        // deployed foundation in that check, never a blueprint or a vacant site.
+        if (out == Tmp.r2 && Tmp.r1.width > out.width && Tmp.r1.contains(out) && !state.isEditor()) {
+            Building existing = world.build(x, y);
+            if (existing != null && existing.block == this) out.width = Tmp.r1.width + 1f;
+        }
+        return out;
+    }
+
+    @Override
+    public void drawPlace(int x, int y, int rotation, boolean valid) {
+        if (valid) drawOutput(x, y);
     }
 
     public void drawOutput(int tx, int ty) {

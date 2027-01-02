@@ -1,6 +1,7 @@
 package detunedstring;
 
 import mindustry.content.Blocks;
+import mindustry.content.UnitTypes;
 import mindustry.entities.Units;
 import mindustry.game.Team;
 import mindustry.gen.Building;
@@ -121,6 +122,28 @@ public final class OceanCurrentTest {
         close(output(place(generator, 32, 5)), sea, "world reset cleared channel");
         System.out.println("[PASS] Marine intake and world reset");
         checkPowerAndTargeting();
+        checkShells();
+    }
+
+    private static void checkShells() {
+        reset();
+        water(10, 10, 11, 10);
+        Building turbine = place(generator, 10, 10);
+        Building wall = place(Blocks.copperWall, 13, 10);
+        check(generator.underBullets, "missile AI must ignore the low turbine");
+        var gun = UnitTypes.risso.weapons.first().bullet;
+        for (int aim : new int[]{13, 10, -1}) {
+            var shell = gun.create(null, Team.crux, 7 * tilesize, turbine.y, 0f);
+            shell.aimTile = aim < 0 ? null : world.tile(aim, 10);
+            shell.aimX = aim < 0 ? -1f : aim * tilesize;
+            shell.aimY = aim < 0 ? -1f : turbine.y;
+            float health = wall.health;
+            shell.tileRaycast(7, 10, 12, 10);
+            check(shell.isAdded() && turbine.health == turbine.maxHealth, "turbine intercepted shell " + aim);
+            shell.tileRaycast(12, 10, 15, 10);
+            check(!shell.isAdded() && wall.health < health, "shell failed to reach target behind turbine");
+        }
+        System.out.println("[PASS] Naval fire passes through a turbine with a distant, direct or missing aim point");
     }
 
     private static void checkPowerAndTargeting() {

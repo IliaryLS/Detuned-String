@@ -1,6 +1,6 @@
 {
   "template": "DetunedMcvUnit",
-  "alwaysUnlocked": true,
+  "alwaysUnlocked": false,
   "naval": true,
   "canDrown": false,
   "immunities": ["wet"],

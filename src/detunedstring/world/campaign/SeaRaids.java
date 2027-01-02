@@ -4,7 +4,7 @@ import arc.Core;
 import arc.math.Rand;
 import arc.struct.Seq;
 import arc.struct.StringMap;
-import mindustry.ai.types.GroundAI;
+import detunedstring.world.mcv.McvAttack;
 import mindustry.content.UnitTypes;
 import mindustry.entities.Units;
 import mindustry.gen.Groups;
@@ -184,7 +184,7 @@ public final class SeaRaids {
         if (!headless) ui.hudfrag.showToast(key.equals("raidend") ? Icon.ok : Icon.warning, Core.bundle.format(bundle + key, args));
     }
 
-    private static class RaidAI extends GroundAI {
+    private static class RaidAI extends McvAttack.Ground {
         @Override public void updateMovement() {
             if (!FleetSea.active()) {
                 // Use the native naval flow field on maps with islands and a core.

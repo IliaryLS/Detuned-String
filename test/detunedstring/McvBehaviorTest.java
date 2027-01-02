@@ -16,7 +16,9 @@ import arc.util.io.Writes;
 import mindustry.Vars;
 import mindustry.ai.BlockIndexer;
 import mindustry.ai.ControlPathfinder;
+import mindustry.ai.Pathfinder;
 import mindustry.ai.UnitCommand;
+import mindustry.ai.types.CommandAI;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
 import mindustry.content.Liquids;
@@ -27,6 +29,7 @@ import mindustry.core.FileTree;
 import mindustry.core.GameState;
 import mindustry.core.World;
 import mindustry.entities.EntityCollisions;
+import mindustry.entities.units.AIController;
 import mindustry.entities.units.BuildPlan;
 import mindustry.game.EventType;
 import mindustry.game.Team;
@@ -42,8 +45,11 @@ import mindustry.net.Net;
 import mindustry.type.Item;
 import mindustry.type.UnitType;
 import mindustry.world.Block;
+import mindustry.world.Build;
 import mindustry.world.Tile;
 import mindustry.world.Tiles;
+import mindustry.world.blocks.ConstructBlock.ConstructBuild;
+import mindustry.world.blocks.payloads.UnitPayload;
 import mindustry.world.blocks.storage.CoreBlock;
 
 import java.io.ByteArrayInputStream;
@@ -175,6 +181,9 @@ public class McvBehaviorTest {
         test15MarineStores();
         MarineCorePowerTest.run();
         LiquidUnloaderTest.run();
+        marineConstruction();
+        marineQuota();
+        attackMobileCore();
 
         System.out.println("ALL MCV BEHAVIORAL TESTS PASSED!");
     }
@@ -706,6 +715,201 @@ public class McvBehaviorTest {
         assertTrue(!core.customShadow && core.displayShadow(team.core().tile) && type.shadowElevation > 0f,
             "T13: marine core or MCV excluded from normal shadows");
         System.out.println("[PASS] Test 13: Marine core mapping, water movement, coastline, deep-water deployment");
+    }
+
+    private static void marineConstruction() throws Exception {
+        // ConstructBuild updates path costs. Load those services only for this full-world test.
+        Vars.pathfinder = new Pathfinder();
+        Vars.controlPath = new ControlPathfinder();
+        Vars.fogControl = new mindustry.game.FogControl();
+        HeadlessTestEnv.resetWorld(32, 32);
+        Team team = Team.sharded;
+        var marine = Vars.content.block("detuned-string-core-marine");
+        var breeze = Vars.content.unit("detuned-string-breeze");
+        var home = place(Blocks.coreShard, 5, 5, team);
+        var builder = UnitTypes.alpha.create(team);
+        var rules = Vars.state.rules;
+        var sector = rules.sector;
+        boolean infinite = rules.infiniteResources;
+        try {
+            rules.sector = Planets.serpulo.getStartSector();
+            rules.infiniteResources = false;
+            marine.clearUnlock();
+            breeze.clearUnlock();
+            for (int x = 14; x <= 15; x++) for (int y = 14; y <= 15; y++) {
+                Vars.world.tile(x, y).setFloor(Blocks.water.asFloor());
+            }
+            assertTrue(!Build.validPlace(marine, team, 14, 14, 0), "unresearched marine core");
+            marine.unlock();
+            assertTrue(!Build.validPlace(marine, team, 15, 14, 0), "half-beached marine core");
+            assertTrue(Build.validPlace(marine, team, 14, 14, 0), "free water without a core zone");
+            for (var cost : marine.requirements) home.items.set(cost.item, cost.amount);
+            Build.beginPlace(builder, marine, team, 14, 14, 0, null);
+            assertTrue(Vars.world.build(14, 14) instanceof ConstructBuild, "expected a paid build site");
+            var site = (ConstructBuild)Vars.world.build(14, 14);
+            site.construct(builder, home, 1f, null);
+            var base = (CoreBlock.CoreBuild)Vars.world.build(14, 14);
+            assertTrue(base.block == marine && marine.requirements.length > 0 && home.items.empty(), "core cost");
+            assertTrue(pack(base, 0f) == null && base.isValid(), "missing Breeze research");
+
+            rules.infiniteResources = true;
+            for (var land : new Block[]{Blocks.coreShard, Blocks.coreFoundation, Blocks.coreNucleus}) {
+                for (int x = 14; x <= 15; x++) for (int y = 14; y <= 15; y++) {
+                    assertTrue(!Build.validPlace(land, team, x, y, 0), "upgraded marine core into " + land);
+                }
+                Build.beginPlace(builder, land, team, 14, 14, 0, null);
+                assertTrue(base.isValid(), "marine core replaced by " + land);
+            }
+            assertTrue(Build.validPlace(Blocks.coreFoundation, team, 5, 5, 0), "normal land upgrade blocked");
+            breeze.unlock();
+            Unit ship = pack(base, 0f);
+            assertTrue(ship != null && ship.type == breeze, "researched Breeze unavailable");
+            Vars.world.tile(15, 15).setFloor(Blocks.deepwater.asFloor());
+            assertTrue(deploy(ship, 14, 14).block == marine, "Breeze did not restore the marine core");
+        } finally {
+            rules.sector = sector;
+            rules.infiniteResources = infinite;
+        }
+        System.out.println("[PASS] Paid water construction, separate Breeze research and land-only core upgrades");
+    }
+
+    private static void attackMobileCore() throws Exception {
+        HeadlessTestEnv.resetWorld(96, 64);
+        var rules = Vars.state.rules;
+        boolean attack = rules.attackMode, rts = Team.crux.rules().rtsAi;
+        try {
+            for (var tile : Vars.world.tiles) {
+                if (tile.y < 40) tile.setFloor(Blocks.deepwater.asFloor());
+            }
+            Events.fire(new EventType.WorldLoadEvent());
+            rules.attackMode = true;
+            Team.crux.rules().rtsAi = false;
+            place(Blocks.coreShard, 5, 54, Team.crux);
+            var core = (CoreBlock.CoreBuild)place(Vars.content.block("detuned-string-core-marine"), 78, 20, Team.sharded);
+            var ship = UnitTypes.risso.spawn(Team.crux, 32 * 8f, 20 * 8f);
+            var air = UnitTypes.flare.spawn(Team.crux, 32 * 8f, 20 * 8f);
+            var pilot = (AIController)air.controller();
+            assertTrue(ship.closestEnemyCore() == core, "missing initial naval objective");
+            Unit breeze = pack(core, 90f);
+            Vars.state.teams.updateTeamStats();
+            assertTrue(Team.sharded.cores().isEmpty() && ship.closestEnemyCore() == null, "mobile-only setup");
+            assertTrue(pilot.findMainTarget(air.x, air.y, air.range(), true, true) == breeze,
+                "aircraft ignored the last Breeze beyond weapon range");
+            assertTrue(pilot.findMainTarget(air.x, air.y, air.range(), true, false) == null,
+                "air-only mount targeted a surface vessel");
+            awaitPursuit(ship, 1, "ship stalled after the last core packed");
+            breeze.set(5 * 8f, 20 * 8f);
+            ship.vel.setZero();
+            awaitPursuit(ship, -1, "ship pursued a stale position");
+            boolean fired = false;
+            for (int i = 0; i < 300 && !fired; i++) {
+                Time.time++;
+                Vars.state.teams.updateTeamStats();
+                ship.controller().updateUnit();
+                ship.move(ship.vel.x, ship.vel.y);
+                for (var mount : ship.mounts) if (mount.shoot && mount.target == breeze) fired = true;
+            }
+            assertTrue(fired, "ship never closed to firing range on Breeze");
+            Team.crux.rules().rtsAi = true;
+            var idle = (CommandAI)UnitTypes.risso.spawn(Team.crux, 44 * 8f, 20 * 8f).controller();
+            var busy = (CommandAI)UnitTypes.risso.spawn(Team.crux, 46 * 8f, 20 * 8f).controller();
+            busy.commandPosition(new Vec2(200f, 150f));
+            Vars.state.teams.updateTeamStats();
+            Events.fire(EventType.Trigger.afterGameUpdate);
+            assertTrue(idle.attackTarget == breeze && busy.attackTarget == null && busy.hasCommand(), "RTS idle orders");
+            var deployed = deploy(breeze, 5, 20);
+            assertTrue(deployed != null && ship.closestEnemyCore() == deployed
+                && pilot.findMainTarget(air.x, air.y, air.range(), true, true) == deployed, "deployment left a stale objective");
+            deployed.tile.setAir();
+            Team.crux.rules().rtsAi = false;
+            var ground = UnitTypes.dagger.spawn(Team.crux, 20 * 8f, 50 * 8f);
+            var land = aleph.spawn(Team.sharded, 80 * 8f, 50 * 8f);
+            Vars.state.teams.updateTeamStats();
+            awaitPursuit(ground, 1, "ground attacker ignored land MCV");
+            land.remove();
+            ground.vel.setZero();
+            ground.controller().updateUnit();
+            assertTrue(ground.vel.isZero(), "attacker chased removed MCV");
+        } finally {
+            rules.attackMode = attack;
+            Team.crux.rules().rtsAi = rts;
+        }
+        System.out.println("[PASS] Enemy ships, aircraft, land waves and idle RTS squads attack the last mobile core");
+    }
+
+    private static void awaitPursuit(Unit attacker, int direction, String message) throws InterruptedException {
+        // Native path requests are calculated on the Control Pathfinder thread.
+        long start = Time.millis();
+        while (Time.timeSinceMillis(start) < 3000L) {
+            Time.time++;
+            attacker.controller().updateUnit();
+            if (attacker.vel.x * direction > 0.1f) return;
+            Thread.sleep(2);
+        }
+        throw new AssertionError(message + " " + attacker.controller() + " " + attacker.vel);
+    }
+
+    private static void marineQuota() throws Exception {
+        HeadlessTestEnv.resetWorld(48, 48);
+        Team own = Team.sharded;
+        var marine = Vars.content.block("detuned-string-core-marine");
+        var breeze = Vars.content.unit("detuned-string-breeze");
+        var builder = UnitTypes.alpha.create(own);
+        float enemyRadius = Vars.state.rules.enemyCoreBuildRadius;
+        for (int x = 12; x <= 28; x++) for (int y = 12; y <= 15; y++) {
+            Vars.world.tile(x, y).setFloor(Blocks.deepwater.asFloor());
+        }
+        var rules = Vars.state.rules;
+        boolean infinite = rules.infiniteResources;
+        try {
+            rules.infiniteResources = false;
+            place(Blocks.coreShard, 42, 42, Team.crux);
+            rules.enemyCoreBuildRadius = 0f;
+            assertTrue(!Build.validPlace(marine, own, 12, 12, 0), "foreign land core granted a slot");
+            var land = (CoreBlock.CoreBuild)place(Blocks.coreShard, 5, 5, own);
+            assertTrue(Build.validPlace(marine, own, 12, 12, 0), "first marine slot unavailable");
+            Build.beginPlace(builder, marine, own, 12, 12, 0, null);
+            assertTrue(Vars.world.build(12, 12) instanceof ConstructBuild
+                && Build.validPlace(marine, own, 12, 12, 0), "cannot resume reserved site");
+            Build.beginPlace(builder, marine, own, 16, 12, 0, null);
+            assertTrue(Vars.world.build(16, 12) == null, "simultaneous builds bypassed the slot");
+            Vars.world.tile(12, 12).setAir();
+            assertTrue(Build.validPlace(marine, own, 16, 12, 0), "cancelled site held a slot");
+            var sea = (CoreBlock.CoreBuild)place(marine, 12, 12, own);
+            assertTrue(!Build.validPlace(marine, own, 16, 12, 0), "marine core funded itself");
+            Unit ship = pack(sea, 90f);
+            assertTrue(ship != null && !Build.validPlace(marine, own, 16, 12, 0), "packing freed a slot");
+            Vars.state.teams.updateTeamStats();
+            assertTrue(!Build.validPlace(marine, own, 16, 12, 0), "recount lost Breeze");
+            var second = place(Blocks.coreFoundation, 5, 20, own);
+            assertTrue(Build.validPlace(marine, own, 16, 12, 0), "second land core gave no slot");
+            var extra = breeze.spawn(own, 20 * Vars.tilesize, 12 * Vars.tilesize);
+            assertTrue(!Build.validPlace(marine, own, 16, 12, 0), "arriving ship not counted");
+            second.tile.setAir();
+            Unit mobileLand = pack(land, 0f);
+            assertTrue(mobileLand != null && deploy(ship, 12, 12) != null && deploy(extra, 20, 12) != null,
+                "lost land cores prevented deployment of existing ships");
+            Vars.world.tile(12, 12).setAir();
+            Vars.world.tile(20, 12).setAir();
+            assertTrue(!Build.validPlace(marine, own, 16, 12, 0), "packed land core supplied a slot");
+            assertTrue(deploy(mobileLand, 5, 5) != null && Build.validPlace(marine, own, 16, 12, 0),
+                "redeployed land core did not restore its slot");
+            var last = breeze.spawn(own, 12 * Vars.tilesize, 12 * Vars.tilesize);
+            last.remove();
+            assertTrue(Build.validPlace(marine, own, 16, 12, 0), "departed ship retained a slot");
+            var conveyor = place(Blocks.payloadConveyor, 32, 12, own);
+            conveyor.handlePayload(conveyor, new UnitPayload(last));
+            assertTrue(!Build.validPlace(marine, own, 16, 12, 0), "Breeze in payload transit freed a slot");
+            conveyor.takePayload();
+            assertTrue(Build.validPlace(marine, own, 16, 12, 0), "empty conveyor retained a slot");
+            place(marine, 12, 12, own);
+            rules.infiniteResources = true;
+            assertTrue(Build.validPlace(marine, own, 16, 12, 0), "sandbox quota");
+        } finally {
+            rules.infiniteResources = infinite;
+            rules.enemyCoreBuildRadius = enemyRadius;
+        }
+        System.out.println("[PASS] Per-team marine quota, construction, cancellation, both MCV forms and reinforcements");
     }
 
     private static void test14CoreHealth() throws Exception {

@@ -9,7 +9,15 @@
   "liquidCapacity": 1000,
   "unitType": "detuned-string-cyano",
   "solid": true,
-  "buildVisibility": "sandboxOnly",
+  "buildVisibility": "shown",
+  "shownPlanets": ["serpulo"],
+  "isFirstTier": true,
+  "requirements": [
+    "copper/1000",
+    "lead/800",
+    "metaglass/400"
+  ],
+  "researchCostMultiplier": 0.07,
   "category": "effect",
   "databaseTag": "effect",
   "type": "DetunedMarineCore",
