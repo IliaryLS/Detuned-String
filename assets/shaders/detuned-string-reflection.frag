@@ -1,7 +1,12 @@
 #define HIGHP
 uniform sampler2D u_texture;
 uniform int u_pass;
-uniform vec4 u_delta;
+uniform float u_layerShadow;
+uniform float u_shadowAlpha;
+uniform float u_hasOcclusion;
+uniform sampler2D u_sunOcc;
+uniform vec2 u_stockShift;
+uniform vec4 u_sunCast;
 uniform vec2 u_shares;
 uniform float u_darkness;
 uniform vec4 u_lightArea;
@@ -31,6 +36,7 @@ varying vec2 v_bank;
 varying vec4 v_region;
 varying vec4 v_point;
 varying float v_surge;
+varying vec2 v_screen;
 // Scale only the final reflection, leaving wave travel and shadow removal alone.
 const float reflectionStrength = 0.85;
 // WAVE_FIELD
@@ -282,11 +288,11 @@ vec4 underside(vec2 p, float mask, float fade, vec2 streak, vec3 iceMat){
     return vec4(surface, coverage * fade * glare * 1.17 * reflectionStrength);
 }
 
-// Transform a shadow displacement to sprite UVs, including the inverted V.
-float shifted(vec2 offset){
+// Transform a world-space shadow displacement to sprite UVs, including the inverted V.
+float shiftedWorld(vec2 offset){
     vec2 cs = v_region.zw;
     vec2 d = vec2(dot(offset, cs), dot(offset, vec2(cs.y, -cs.x)));
-    return iconAlpha(v_region.xy + d * u_invSize * (4.0 * v_edge.r));
+    return iconAlpha(v_region.xy + d * u_invSize);
 }
 
 // Weapons, mounted parts and projectiles were composed before fading. Filter
@@ -300,6 +306,28 @@ vec4 armament(vec2 offset, float fade, float spread){
 }
 
 void reflectSurface(){
+    if(u_pass == 10){
+        // Composite max-accumulated airborne occlusion once using exact per-star max darkness
+        // against Sunlight's terrain/building occlusion map: zero double-darkening inside wall shadows.
+        vec2 airOcc = texture2D(u_texture, v_region.xy).rg;
+        if(max(airOcc.x, airOcc.y) <= 0.002) discard;
+        vec2 wallOcc = u_hasOcclusion > 0.5 ? texture2D(u_sunOcc, v_region.xy).rg : vec2(0.0);
+        vec2 dWall = 0.40 * wallOcc;
+        vec2 dAir = u_shadowAlpha * airOcc;
+        float baseDark = dot(dWall, u_shares);
+        float finalDark = dot(max(dWall, dAir), u_shares);
+        float extra = max(0.0, finalDark - baseDark) / max(0.01, 1.0 - baseDark);
+        if(extra <= 0.001) discard;
+        gl_FragColor = vec4(0.0, 0.0, 0.0, extra);
+        return;
+    }
+    if(u_pass == 8){
+        // Stage 1: algebraically invert vanilla stock airborne shadow in-place.
+        float mask = iconAlpha(v_region.xy) * v_point.w;
+        float change = mask / max(0.001, 1.0 - mask);
+        gl_FragColor = vec4(vec3(change), 0.0);
+        return;
+    }
     // Most of a multi-tile building is opaque. Reject it before evaluating
     // the wave field. Unit mirrors sit below the rendered roof.
     if(u_pass == 0 && min(v_edge.x, v_edge.y) > -0.5){
@@ -307,17 +335,57 @@ void reflectSurface(){
         if(facade(p).a >= 0.5) discard;
     }
     float wet = waterWeight();
+    if(u_pass == 9){
+        // Stage 2: accumulate Layer-projected, roof-pulled-back sun occlusion per star via GL_MAX.
+        float roofMask = u_cover.z > 0.0 ? roof(v_point.xy) : (v_surge > 0.001 ? 1.0 : 0.0);
+        float wetFlag = step(0.25, v_edge.b);
+        float airFlag = step(0.75, v_edge.b);
+        float wetArea = wet * wetFlag * (1.0 - (u_cover.z > 0.0 ? roofMask : 0.0));
+        float zCast = 4.0 * v_edge.r;
+        float zRecv = v_surge * roofMask;
+        float drop = zCast - zRecv;
+        float above = smoothstep(0.0, 0.15, drop);
+        if(above <= 0.001) discard;
+        float eNew = drop / 3.2;
+        float sA = u_shares.x > 0.0 ? shiftedWorld(-u_sunCast.xy * eNew) : 0.0;
+        float sB = u_shares.y > 0.0 ? shiftedWorld(-u_sunCast.zw * eNew) : 0.0;
+        float weight = v_edge.g * above * (1.0 - wetArea * (1.0 - 0.12 * airFlag));
+        gl_FragColor = vec4(sA * weight, sB * weight, 0.0, 1.0);
+        return;
+    }
     if(u_pass == 1){
-        // Undo the stock projection in place. Fade its removal at the actual
-        // shoreline, independently of the vertical reflection's coordinates.
-        // A faint directional shadow under aircraft still indicates altitude.
-        if(u_cover.z > 0.0) wet *= 1.0 - roof(v_point.xy);
+        // Single-pass fallback (or directional shadows off): undo stock shadow and
+        // apply water attenuation / non-duplicate wall occlusion.
+        float roofMask = u_cover.z > 0.0 ? roof(v_point.xy) : (v_surge > 0.001 ? 1.0 : 0.0);
+        float wetFlag = step(0.25, v_edge.b);
+        float airFlag = step(0.75, v_edge.b);
+        float wetArea = wet * wetFlag * (1.0 - (u_cover.z > 0.0 ? roofMask : 0.0));
         float mask = iconAlpha(v_region.xy) * v_point.w;
         float target = mask;
-        if(u_shares.y > 0.0 || u_shares.x < 1.0){
-            target = dot(vec2(shifted(u_delta.xy), shifted(u_delta.zw)), u_shares) * v_point.w;
+        if(u_layerShadow > 0.5){
+            float zCast = 4.0 * v_edge.g;
+            float zRecv = v_surge * roofMask;
+            float drop = zCast - zRecv;
+            float above = smoothstep(0.0, 0.15, drop);
+            if(above <= 0.001){
+                target = 0.0;
+            }else{
+                float eStock = 4.0 * v_edge.r;
+                float eNew = max(0.0, drop) / 3.2;
+                vec2 stockVec = u_stockShift * eStock;
+                vec2 wallOcc = u_hasOcclusion > 0.5 ? texture2D(u_sunOcc, v_screen).rg : vec2(0.0);
+                vec2 airOcc = vec2(
+                    u_shares.x > 0.0 ? shiftedWorld(stockVec - u_sunCast.xy * eNew) : 0.0,
+                    u_shares.y > 0.0 ? shiftedWorld(stockVec - u_sunCast.zw * eNew) : 0.0
+                ) * above;
+                vec2 dWall = 0.40 * wallOcc;
+                vec2 dAir = v_point.w * airOcc;
+                float baseDark = dot(dWall, u_shares);
+                float finalDark = dot(max(dWall, dAir), u_shares);
+                target = max(0.0, finalDark - baseDark) / max(0.01, 1.0 - baseDark);
+            }
         }
-        target *= 1.0 - v_edge.g * wet * (1.0 - 0.12 * v_edge.b);
+        target *= 1.0 - wetArea * (1.0 - 0.12 * airFlag);
         // Destination already contains (1-mask). Correct that factor once,
         // before drawing the aircraft. Neither light duplicates the reflection.
         float change = (mask - target) / (1.0 - mask);
@@ -417,7 +485,7 @@ void reflectSurface(){
 // Apply that same factor to the mirror only, never to the shadow correction.
 void main(){
     reflectSurface();
-    if(u_pass != 1 && u_darkness > 0.0){
+    if(u_pass != 1 && u_pass < 8 && u_darkness > 0.0){
         vec2 uv = (v_point.xy - u_lightArea.xy) * u_lightArea.zw;
         float local = 0.0;
         if(u_lightArea.z > 0.0 && all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))){

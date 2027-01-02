@@ -34,6 +34,7 @@ final class WaterLightRays {
     private static final Color unseen = new Color(0f, 0f, 1f, 0f);
     private final WaterLampCache lamps = new WaterLampCache(this);
     private final WaterFlightLights flights = new WaterFlightLights();
+    final WaterTerrainSdf terrain = new WaterTerrainSdf();
     private boolean collect;
     private final Seq<Building> dynamic = new Seq<>();
     private final IntSeq states = new IntSeq();
@@ -53,11 +54,23 @@ final class WaterLightRays {
     private final IntSet concealed = new IntSet();
     private final IntSeq dirty = new IntSeq();
     private byte[] cells = new byte[0];
-    private int casterCount;
+    private int casterCount, buildingCount;
     private long[] profiles = new long[0];
     // An empty list with a new revision means the grid was rebuilt.
     private final IntSeq changedCasters = new IntSeq();
     private int geometryRevision, fullMaskUpdates, partialMaskUpdates;
+
+    void onWorldLoad() {
+        terrain.onWorldLoad();
+    }
+
+    void onTilePreChange(Tile t) {
+        terrain.onTilePreChange(t);
+    }
+
+    void onTileChange(Tile t) {
+        terrain.onTileChange(t);
+    }
 
     void unit(Unit unit) {
         if (collect) flights.add(unit);
@@ -115,6 +128,7 @@ final class WaterLightRays {
             @Override public void apply() {
                 if (!bake) flights.uniforms(this);
                 lamps.uniforms(this);
+                terrain.uniforms(this, 4, x0, y0, buildingCount != 0);
                 mask.getTexture().bind(1);
                 Gl.activeTexture(Gl.texture0);
                 setUniformi("u_mask", 1);
@@ -222,6 +236,7 @@ final class WaterLightRays {
             if (cells.length < size) cells = new byte[size];
             if (profiles.length < size) profiles = new long[size];
             casterCount = 0;
+            buildingCount = 0;
             fullMaskUpdates++;
         } else {
             changes();
@@ -231,19 +246,30 @@ final class WaterLightRays {
             for (int i = 0; i < dirty.size; i++) {
                 int pos = dirty.get(i), x = Point2.x(pos), y = Point2.y(pos);
                 int p = index(x, y);
-                byte old = cells[p], now = stateAt(world.tile(x, y));
+                Tile tile = world.tile(x, y);
+                byte old = cells[p], now = stateAt(tile);
                 if (old == now) continue;
                 cells[p] = now;
-                profiles[p] = profile(world.tile(x, y), now);
+                profiles[p] = profile(tile, now);
                 dirty.items[n++] = pos;
                 if (old >= solid || now == solid) {
                     if (old < solid) casterCount++;
                     if (now < solid) casterCount--;
+                    if (tile != null && tile.build != null) {
+                        if (old < solid) buildingCount++;
+                        if (now < solid) buildingCount--;
+                    } else {
+                        terrain.onFogTile(tile);
+                    }
                     changedCasters.add(pos);
                 }
             }
             dirty.size = n;
-            if (n == 0) return;
+            if (n == 0) {
+                terrain.ensure(viewer, fog, x0, y0, x1, y1);
+                occupied = buildingCount != 0 || terrain.hasTerrain();
+                return;
+            }
             partialMaskUpdates++;
         }
 
@@ -273,7 +299,10 @@ final class WaterLightRays {
                     long key = profile(t, now);
                     if (!reset && profiles[p] != key) changedCasters.add(Point2.pack(x, y));
                     profiles[p] = key;
-                    if (now == solid) casterCount++;
+                    if (now == solid) {
+                        casterCount++;
+                        if (t.build != null) buildingCount++;
+                    }
                     if (now != (masked ? hidden : empty)) drawCell(t, now);
                 }
             } else {
@@ -290,12 +319,15 @@ final class WaterLightRays {
             Draw.proj(saved);
             mask.end();
         }
-        if (reset || !changedCasters.isEmpty()) geometryRevision++;
-        occupied = casterCount != 0;
+        boolean terrainUpdated = terrain.ensure(viewer, fog, x0, y0, x1, y1);
+        if (reset || terrainUpdated || !changedCasters.isEmpty()) geometryRevision++;
+        occupied = buildingCount != 0 || terrain.hasTerrain();
     }
 
     private void drawCell(Tile t, byte kind) {
-        if (kind != solid) {
+        // Static natural terrain walls are traced analytically via WaterTerrainSdf;
+        // keep u_mask strictly for dynamic buildings and fog unseen cells.
+        if (kind != solid || t.build == null) {
             Draw.color(kind == hidden ? unseen : Color.clear);
             Draw.rect(Core.atlas.white(), t.x, t.y, 1f, 1f);
             return;
@@ -334,6 +366,7 @@ final class WaterLightRays {
         restore();
         flights.dispose();
         lamps.dispose();
+        terrain.dispose();
         collect = false;
         cached = false;
         fog.clear();

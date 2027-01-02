@@ -6,6 +6,7 @@ import arc.graphics.Blending;
 import arc.graphics.Color;
 import arc.graphics.Gl;
 import arc.graphics.Texture.TextureFilter;
+import arc.graphics.Texture.TextureWrap;
 import arc.graphics.g2d.Draw;
 import arc.graphics.g2d.Fill;
 import arc.graphics.g2d.TextureRegion;
@@ -35,6 +36,7 @@ import mindustry.world.blocks.defense.Wall;
 import mindustry.world.blocks.defense.turrets.Turret;
 import mindustry.world.draw.DrawTurret;
 import mindustry.world.blocks.environment.Floor;
+import mindustry.world.blocks.environment.Prop;
 import mindustry.world.blocks.environment.StaticWall;
 
 import static mindustry.Vars.*;
@@ -68,9 +70,9 @@ final class Sunlight {
     private final float[] quad = new float[24];
     private int[] heights = new int[0], reachMask = new int[0];
     private final Mat saved = new Mat();
-    private FrameBuffer footprint;
-    private boolean noMask;
-    private int maskX, maskY, density;
+    private FrameBuffer footprint, occlusion;
+    private boolean noMask, hasOcclusion, noOcclusion, occlusionRecorded;
+    private int maskX, maskY, density, mode;
     private Shader shader, turretFilter;
     private final Seq<Unit> units = new Seq<>();
     private TextureRegion sprite;
@@ -83,6 +85,40 @@ final class Sunlight {
 
     Sunlight(WaterRenderer.Sky sky) {
         this.sky = sky;
+    }
+
+    static final float lowFlightHeight = 1.9f, highFlightHeight = 3.2f, maxFlightHeight = 4.0f;
+
+    /** Unified Layer -> physical height in tiles for point lights and directional shadows. */
+    static float layerHeight(float layer) {
+        if (layer <= Layer.groundUnit) return 0.6f;
+        if (layer < Layer.flyingUnitLow) {
+            return Mathf.lerp(0.6f, lowFlightHeight, (layer - Layer.groundUnit) / (Layer.flyingUnitLow - Layer.groundUnit));
+        }
+        float slope = (highFlightHeight - lowFlightHeight) / (Layer.flyingUnit - Layer.flyingUnitLow);
+        return Mathf.clamp(lowFlightHeight + (layer - Layer.flyingUnitLow) * slope, lowFlightHeight, maxFlightHeight);
+    }
+
+    static float unitAltitude(Unit u) {
+        float e = Mathf.clamp(u.elevation);
+        if (e <= 0f) return 0f;
+        return layerHeight(u.type.flyingLayer) * e;
+    }
+
+    static float shadowAltitude(Unit u) {
+        var type = u.type;
+        float e = Mathf.clamp(u.elevation, type.shadowElevation, 1f) * type.shadowElevationScl * (1f - u.drownTime);
+        if (e <= 0f) return 0f;
+        float layer = (type.flying || u.elevation > 0f) ? type.flyingLayer : type.groundLayer;
+        return layerHeight(layer) * e;
+    }
+
+    boolean enabled() {
+        return enabled;
+    }
+
+    float scale() {
+        return scale;
     }
 
     boolean binary() {
@@ -99,7 +135,8 @@ final class Sunlight {
                     setUniformf("u_shares", shares);
                     setUniformf("u_length", scale);
                     setUniformi("u_unit", sprite == null ? 0 : 1);
-                    if (sprite == null && footprint != null) {
+                    setUniformi("u_mode", mode);
+                    if (sprite == null && mode != 2 && footprint != null) {
                         footprint.getTexture().bind(1);
                         Gl.activeTexture(Gl.texture0);
                         setUniformi("u_footprint", 1);
@@ -112,6 +149,11 @@ final class Sunlight {
                     if (sprite != null) {
                         setUniformf("u_region", sprite.u, sprite.v, sprite.u2 - sprite.u, sprite.v2 - sprite.v);
                         setUniformf("u_tile", tilesize / (sprite.width * sprite.scl()), tilesize / (sprite.height * sprite.scl()));
+                        if (!hasOcclusion()) setUniformi("u_sunOcc", 0);
+                        bindOcclusion(this, 2);
+                    } else {
+                        setUniformf("u_hasOcclusion", 0f);
+                        setUniformi("u_sunOcc", 0);
                     }
                 }
             };
@@ -141,8 +183,27 @@ final class Sunlight {
         heights = reachMask = new int[0];
         if (footprint != null) footprint.dispose();
         footprint = null;
+        if (occlusion != null) occlusion.dispose();
+        occlusion = null;
+        hasOcclusion = false;
+        occlusionRecorded = false;
+        mode = 0;
         units.clear();
         viewer = null;
+    }
+
+    boolean hasOcclusion() {
+        return enabled && hasOcclusion && occlusion != null;
+    }
+
+    void bindOcclusion(Shader target, int unit) {
+        boolean active = hasOcclusion();
+        target.setUniformf("u_hasOcclusion", active ? 1f : 0f);
+        if (active) {
+            occlusion.getTexture().bind(unit);
+            Gl.activeTexture(Gl.texture0);
+            target.setUniformi("u_sunOcc", unit);
+        }
     }
 
     void dispose() {
@@ -353,6 +414,8 @@ final class Sunlight {
 
     void schedule(Team team, Boolf<Tile> replaced) {
         restoreLight();
+        hasOcclusion = false;
+        occlusionRecorded = false;
         this.replaced = replaced;
         viewer = team;
         units.clear();
@@ -364,6 +427,9 @@ final class Sunlight {
         scheduleAmbient();
         if (enabled) {
             project();
+            // Record the offscreen sun occlusion map before drawUnits so both ground contact
+            // shadows and airborne lift passes can composite without double-darkening.
+            Draw.draw(Layer.debris - 1.3f, this::recordOcclusion);
             // SpriteBatch adds 16 before sorting. A single float step at z=29 rounds away.
             Draw.draw(Layer.debris - 1.2f, this::drawUnits);
             Draw.drawRange(stockLayer, 0.0001f, replacement::begin, replacement::restore);
@@ -431,12 +497,12 @@ final class Sunlight {
                 float offset = UnitType.shadowTY * reach;
                 float first = opacity * shares.x;
                 if (first > 0f) silhouette(unit.x + castA.x * offset, unit.y + castA.y * offset,
-                    unit.rotation - 90f, first);
+                    unit.rotation - 90f, first, 0f);
                 if (shares.y > 0f) {
                     // Source-over composition must retain the single-sun total
                     // opacity wherever both complete silhouettes coincide.
                     silhouette(unit.x + castB.x * offset, unit.y + castB.y * offset,
-                        unit.rotation - 90f, opacity * shares.y / (1f - first));
+                        unit.rotation - 90f, opacity * shares.y / (1f - first), 1f);
                 }
             }
         } finally {
@@ -448,7 +514,7 @@ final class Sunlight {
 
     // The same silhouette can span grass and metal. Clip its bounding box to the tile grid,
     // keeping continuous sprite coordinates across each change of filter width.
-    private void silhouette(float x, float y, float angle, float alpha) {
+    private void silhouette(float x, float y, float angle, float alpha, float sun) {
         float w = sprite.width * sprite.scl(), h = sprite.height * sprite.scl();
         if (w <= 0f || h <= 0f) return;
         float c = Mathf.cosDeg(angle), s = Mathf.sinDeg(angle);
@@ -461,7 +527,7 @@ final class Sunlight {
             if (t == null || !t.floor().canShadow || (state.rules.fog && !fogControl.isVisibleTile(viewer, i, j))) continue;
             // Keep a lighter, directional contact shadow under the vertical reflection.
             float opacity = replaced != null && replaced.get(t) ? alpha * 0.54f : alpha;
-            float color = Color.toFloatBits(material(t.floor()) * 0.25f, 0f, 0f, opacity);
+            float color = Color.toFloatBits(material(t.floor()) * 0.25f, sun, 0f, opacity);
             for (int k = 0; k < 4; k++) {
                 float px = (i + (k < 2 ? -0.5f : 0.5f)) * tilesize;
                 float py = (j + (k == 1 || k == 2 ? 0.5f : -0.5f)) * tilesize;
@@ -486,13 +552,16 @@ final class Sunlight {
 
     // Also used by point lights after visibility has been resolved from the frame snapshot.
     static int heightVisible(Tile t) {
+        if (t == null) return 0;
         // Mirrors and shoreline bounce use the same caster test. Terrain
-        // walls have no Building and keep their shadows in either mode.
+        // walls and natural props have no Building and keep their shadows in either mode.
         if (t.build != null && !WaterVisibility.buildings()) return 0;
         var b = t.block();
         if (b == Blocks.air || b.privileged || b.customShadow || !b.displayShadow(t)) return 0;
+        int custom = SurfaceEffects.shadowHeight(t);
+        if (custom > 0) return Math.min(200, Math.max(2, custom & ~1));
         if (b instanceof StaticWall) return 124;
-        if (t.build == null) return b.solid ? 76 : 24;
+        if (t.build == null) return b.solid ? 76 : (b instanceof Prop ? 36 : 24);
         if (b instanceof Wall) return 84;
         if (!b.solid) return 22;
         // Include the longest distorted reflection within the two-tile sample margin.
@@ -500,8 +569,11 @@ final class Sunlight {
     }
 
     // Shadows and mirrors must follow the same fixed sprite, including when
-    // a door changes shape or a multi-tile building has several variants.
+    // a door changes shape, a boulder picks a variant, or a custom block overrides its silhouette.
     static TextureRegion profile(Tile tile) {
+        if (tile == null) return null;
+        TextureRegion custom = SurfaceEffects.shadowProfile(tile);
+        if (custom != null && custom.found()) return custom;
         var block = tile.block();
         if (block instanceof Door door && tile.build instanceof Door.DoorBuild b) return b.open ? door.openRegion : door.region;
         if (block instanceof AutoDoor door && tile.build instanceof AutoDoor.AutoDoorBuild b) return b.open ? door.openRegion : door.region;
@@ -511,18 +583,28 @@ final class Sunlight {
             int seed = tile.build == null ? tile.pos() : tile.build.tile.pos();
             region = block.variantRegions[Mathf.randomSeed(seed, 0, block.variantRegions.length - 1)];
         }
-        return region != null && region.found() ? region : null;
+        if (region != null && region.found()) return region;
+        return block.region != null && block.region.found() ? block.region : null;
     }
 
     static boolean shaped(Tile tile) {
-        return tile.build != null && (!(tile.block() instanceof Wall) || tile.block() instanceof Door || tile.block() instanceof AutoDoor);
+        if (tile == null) return false;
+        var block = tile.block();
+        if (block == null || block == Blocks.air) return false;
+        if (SurfaceEffects.shadowProfile(tile) != null) return true;
+        if (tile.build != null) {
+            return !(block instanceof Wall) || block instanceof Door || block instanceof AutoDoor;
+        }
+        return !(block instanceof StaticWall);
     }
 
     static void drawProfile(Tile t, TextureRegion r, float color, float[] quad) {
         // Clip each tile separately so a hidden part of a multiblock
         // never writes height into a revealed neighbour.
-        int size = t.block().size, rot = t.block().rotate && t.block().rotateDraw ? t.build.rotation & 3 : 0;
-        float dx = t.x - t.build.x / tilesize, dy = t.y - t.build.y / tilesize;
+        int size = t.block().size;
+        int rot = t.build != null && t.block().rotate && t.block().rotateDraw ? t.build.rotation & 3 : 0;
+        float dx = t.build == null ? 0f : t.x - t.build.x / tilesize;
+        float dy = t.build == null ? 0f : t.y - t.build.y / tilesize;
         for (int k = 0; k < 4; k++) {
             float a = k < 2 ? -0.5f : 0.5f, b = k == 1 || k == 2 ? 0.5f : -0.5f;
             float u = (dx + a) / size, v = (dy + b) / size;
@@ -597,7 +679,172 @@ final class Sunlight {
         }
     }
 
+    private boolean ensureOcclusion() {
+        if (noOcclusion || Core.graphics.getWidth() <= 0 || Core.graphics.getHeight() <= 0) return false;
+        int w = Mathf.clamp(Core.graphics.getWidth(), 1, 2048);
+        int h = Mathf.clamp(Core.graphics.getHeight(), 1, 2048);
+        if (occlusion == null || occlusion.getWidth() != w || occlusion.getHeight() != h) {
+            if (occlusion != null) occlusion.dispose();
+            try {
+                occlusion = new FrameBuffer(w, h);
+                occlusion.getTexture().setFilter(TextureFilter.linear);
+                occlusion.getTexture().setWrap(TextureWrap.clampToEdge, TextureWrap.clampToEdge);
+            } catch (RuntimeException ex) {
+                occlusion = null;
+                noOcclusion = true;
+                Log.warn("[detuned-string] Using direct sun shadows: @", ex.getMessage());
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean prepareCasters(int x0, int y0, int x1, int y1, int margin, int stride) {
+        int size = stride * (y1 - y0 + margin);
+        if (heights.length < size) {
+            heights = new int[size];
+            reachMask = new int[size];
+        }
+        boolean any = false, buildings = false;
+        int i = 0;
+        for (int y = y0; y < y1 + margin; y++) for (int x = x0; x < x1 + margin; x++) {
+            Tile tile = world.tile(x, y);
+            reachMask[i] = 0;
+            int h = height(tile, viewer);
+            heights[i++] = h;
+            if (h > 0) {
+                any = true;
+                if (shaped(tile)) buildings = true;
+            }
+        }
+        if (!any) return false;
+        if (buildings) profiles(x0, y0, stride, y1 - y0 + margin, margin);
+        return true;
+    }
+
+    private boolean emitReceivers(int x0, int y0, int x1, int y1, int stride, boolean extended) {
+        boolean emitted = false;
+        for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+            // The two vertex colours hold the first eight casters.
+            int p = (y - y0) * stride + x - x0, n = p + stride, nn = n + stride;
+            if (heights[p] > 0) continue;
+            // Only five more tiles can intersect the ray. Pack their even
+            // heights in seven bits each above the material and corner bits.
+            int east = 0, north = 0;
+            if (extended) {
+                int row = nn + stride;
+                east = (heights[n + 3] >> 1) | (heights[nn + 3] << 6);
+                north = (heights[row + 1] >> 1) | (heights[row + 2] << 6) | (heights[row + 3] << 13);
+            }
+            if ((heights[p + 1] | heights[p + 2] | heights[n] | heights[n + 1] |
+                heights[n + 2] | heights[nn] | heights[nn + 1] | heights[nn + 2] | east | north | reachMask[p]) == 0) continue;
+            Tile t = world.tile(x, y);
+            if (!t.floor().canShadow || (state.rules.fog && !fogControl.isVisibleTile(viewer, x, y))) continue;
+            float surface = 2f * material(t.floor());
+            float near = Color.toFloatBits(heights[p + 1], heights[n], heights[n + 1], heights[p + 2]);
+            float far = Color.toFloatBits(heights[n + 2], heights[nn], heights[nn + 1], heights[nn + 2]);
+            for (int k = 0; k < 4; k++) {
+                int a = k < 2 ? 0 : 1, b = k == 1 || k == 2 ? 1 : 0;
+                int j = k * 6;
+                quad[j] = (x + a - 0.5f) * tilesize;
+                quad[j + 1] = (y + b - 0.5f) * tilesize;
+                quad[j + 2] = near;
+                float packed = east * 16f + surface + a;
+                // The low five bits cap the search at the tallest nearby
+                // sprite, rounded up to a multiple of eight height units.
+                quad[j + 3] = reachMask[p] == 0 ? packed : -packed * 32f - ((reachMask[p] + 7) >> 3);
+                quad[j + 4] = north * 2f + b;
+                quad[j + 5] = far;
+            }
+            Draw.vert(Core.atlas.white().texture, quad, 0, quad.length);
+            emitted = true;
+        }
+        return emitted;
+    }
+
+    private void recordOcclusion() {
+        hasOcclusion = false;
+        occlusionRecorded = false;
+        if (!ensureOcclusion()) return;
+        if (shares.x <= 0f && shares.y <= 0f) {
+            occlusionRecorded = true;
+            return;
+        }
+        Core.camera.bounds(bounds);
+        int x0 = Math.max(0, World.toTile(bounds.x)), y0 = Math.max(0, World.toTile(bounds.y));
+        int x1 = Math.min(world.width(), World.toTile(bounds.x + bounds.width) + 1);
+        int y1 = Math.min(world.height(), World.toTile(bounds.y + bounds.height) + 1);
+        if (x0 >= x1 || y0 >= y1) {
+            occlusionRecorded = true;
+            return;
+        }
+        // The longest caster spans 1.6 tiles before scaling. Include the soft
+        // edge on grass and a third row only if the ray can reach it.
+        boolean extended = (1.6f * scale + 0.34f) * extent > 2f;
+        int margin = extended ? 3 : 2;
+        int stride = x1 - x0 + margin;
+        if (!prepareCasters(x0, y0, x1, y1, margin, stride)) {
+            occlusionRecorded = true;
+            return;
+        }
+        Blending old = Draw.getBlend();
+        Draw.flush();
+        mode = 1;
+        Draw.shader(shader);
+        occlusion.begin(Color.clear);
+        try {
+            Draw.blend(Blending.disabled);
+            boolean any = emitReceivers(x0, y0, x1, y1, stride, extended);
+            Draw.flush();
+            hasOcclusion = any;
+            occlusionRecorded = true;
+        } finally {
+            Draw.flush();
+            occlusion.end();
+            Draw.shader();
+            mode = 0;
+            Draw.blend(old);
+            old.apply();
+        }
+    }
+
+    private void blitOcclusion() {
+        Blending old = Draw.getBlend();
+        saved.set(Draw.proj());
+        Draw.flush();
+        mode = 2;
+        Draw.shader(shader);
+        try {
+            Draw.proj(0f, 0f, 1f, 1f);
+            Draw.blend(Blending.normal);
+            for (int k = 0; k < 4; k++) {
+                float u = k < 2 ? 0f : 1f, v = k == 1 || k == 2 ? 1f : 0f;
+                int j = k * 6;
+                quad[j] = u;
+                quad[j + 1] = v;
+                quad[j + 2] = Color.whiteFloatBits;
+                quad[j + 3] = u;
+                quad[j + 4] = v;
+                quad[j + 5] = Color.clearFloatBits;
+            }
+            Draw.vert(occlusion.getTexture(), quad, 0, quad.length);
+            Draw.flush();
+        } finally {
+            Draw.flush();
+            Draw.shader();
+            mode = 0;
+            Draw.blend(old);
+            old.apply();
+            Draw.proj(saved);
+        }
+    }
+
     private void draw() {
+        if (occlusionRecorded) {
+            if (hasOcclusion && occlusion != null) blitOcclusion();
+            return;
+        }
+        if (shares.x <= 0f && shares.y <= 0f) return;
         Core.camera.bounds(bounds);
         int x0 = Math.max(0, World.toTile(bounds.x)), y0 = Math.max(0, World.toTile(bounds.y));
         int x1 = Math.min(world.width(), World.toTile(bounds.x + bounds.width) + 1);
@@ -607,57 +854,14 @@ final class Sunlight {
         // edge on grass and a third row only if the ray can reach it.
         boolean extended = (1.6f * scale + 0.34f) * extent > 2f;
         int margin = extended ? 3 : 2;
-        int stride = x1 - x0 + margin, size = stride * (y1 - y0 + margin);
-        if (heights.length < size) {
-            heights = new int[size];
-            reachMask = new int[size];
-        }
-        boolean buildings = false;
-        int i = 0;
-        for (int y = y0; y < y1 + margin; y++) for (int x = x0; x < x1 + margin; x++) {
-            Tile tile = world.tile(x, y);
-            reachMask[i] = 0;
-            heights[i++] = height(tile, viewer);
-            if (heights[i - 1] > 0 && shaped(tile)) buildings = true;
-        }
-        if (buildings) profiles(x0, y0, stride, y1 - y0 + margin, margin);
+        int stride = x1 - x0 + margin;
+        if (!prepareCasters(x0, y0, x1, y1, margin, stride)) return;
 
+        mode = 0;
         Draw.shader(shader);
         try {
-            for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
-                // The two vertex colours hold the first eight casters.
-                int p = (y - y0) * stride + x - x0, n = p + stride, nn = n + stride;
-                if (heights[p] > 0) continue;
-                // Only five more tiles can intersect the ray. Pack their even
-                // heights in seven bits each above the material and corner bits.
-                int east = 0, north = 0;
-                if (extended) {
-                    int row = nn + stride;
-                    east = (heights[n + 3] >> 1) | (heights[nn + 3] << 6);
-                    north = (heights[row + 1] >> 1) | (heights[row + 2] << 6) | (heights[row + 3] << 13);
-                }
-                if ((heights[p + 1] | heights[p + 2] | heights[n] | heights[n + 1] |
-                    heights[n + 2] | heights[nn] | heights[nn + 1] | heights[nn + 2] | east | north | reachMask[p]) == 0) continue;
-                Tile t = world.tile(x, y);
-                if (!t.floor().canShadow || (state.rules.fog && !fogControl.isVisibleTile(viewer, x, y))) continue;
-                float surface = 2f * material(t.floor());
-                float near = Color.toFloatBits(heights[p + 1], heights[n], heights[n + 1], heights[p + 2]);
-                float far = Color.toFloatBits(heights[n + 2], heights[nn], heights[nn + 1], heights[nn + 2]);
-                for (int k = 0; k < 4; k++) {
-                    int a = k < 2 ? 0 : 1, b = k == 1 || k == 2 ? 1 : 0;
-                    int j = k * 6;
-                    quad[j] = (x + a - 0.5f) * tilesize;
-                    quad[j + 1] = (y + b - 0.5f) * tilesize;
-                    quad[j + 2] = near;
-                    float packed = east * 16f + surface + a;
-                    // The low five bits cap the search at the tallest nearby
-                    // sprite, rounded up to a multiple of eight height units.
-                    quad[j + 3] = reachMask[p] == 0 ? packed : -packed * 32f - ((reachMask[p] + 7) >> 3);
-                    quad[j + 4] = north * 2f + b;
-                    quad[j + 5] = far;
-                }
-                Draw.vert(Core.atlas.white().texture, quad, 0, quad.length);
-            }
+            emitReceivers(x0, y0, x1, y1, stride, extended);
+            Draw.flush();
         } finally {
             Draw.shader();
         }

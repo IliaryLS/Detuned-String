@@ -33,6 +33,7 @@ import mindustry.content.UnitTypes;
 import mindustry.core.GameState.State;
 import mindustry.entities.abilities.Ability;
 import mindustry.entities.bullet.BasicBulletType;
+import mindustry.entities.bullet.LaserBoltBulletType;
 import mindustry.gen.Bullet;
 import mindustry.entities.units.WeaponMount;
 import mindustry.game.EventType;
@@ -889,7 +890,7 @@ public class LightingUiTest extends ClientLauncher {
         plane.shadowAlpha = plane.elevation = 1f;
         plane.rotation = 90f;
         Events.run(EventType.Trigger.draw, () -> {
-            if (frame != 764) return;
+            if (frame != 764 && frame != 767) return;
             float z = Draw.z();
             Draw.draw(Layer.darkness - 0.04f, () -> baseline = lightPixels());
             Draw.draw(Layer.darkness + 0.04f, () -> afterLight = lightPixels());
@@ -897,12 +898,17 @@ public class LightingUiTest extends ClientLauncher {
         });
     }
 
-    private void checkFlight() {
+    private void checkFlight(boolean shadedCorner) {
         var node = world.tile(57, 24);
         float water = darkness(afterLight, node.drawx() - 6.65f, node.drawy() + 6.65f);
         float roof = darkness(afterLight, node.drawx() - 5f, node.drawy() + 5f);
-        System.out.printf("[FLIGHT] corner=%.3f roof=%.3f%n", water, roof);
-        check(water > 0f && water < 0.06f && roof > 0.17f, "square aircraft shadow in exposed corner");
+        System.out.printf("[FLIGHT] shaded=%b corner=%.3f roof=%.3f%n", shadedCorner, water, roof);
+        if (shadedCorner) {
+            // Surge tower to the north already shades this exposed corner: true occlusion adds zero duplicate shadow.
+            check(Math.abs(water) < 0.015f && roof > 0.17f, "duplicate aircraft shadow inside building shadow");
+        } else {
+            check(water > 0f && water < 0.06f && roof > 0.17f, "square aircraft shadow in exposed corner");
+        }
     }
 
     private void checkFlash() {
@@ -940,6 +946,168 @@ public class LightingUiTest extends ClientLauncher {
             e.color = side == -1 ? Color.red : Color.green;
             plane.type.engines.add(e);
         }
+    }
+
+    private Unit showcaseFlyer, showcaseVela, showcaseNova;
+    private Bullet groundBolt, antiAirBolt, megaBolt;
+
+    private void showcaseScene() {
+        logic.reset();
+        state.map = new mindustry.maps.Map(StringMap.of("name", "Boulder and Occlusion"));
+        state.rules.canGameOver = state.rules.pvpAutoPause = state.rules.waves = false;
+        state.rules.lighting = false;
+        world.loadGenerator(128, 104, tiles -> {
+            for (int x = 0; x < tiles.width; x++) for (int y = 0; y < tiles.height; y++) {
+                tiles.set(x, y, new Tile(x, y, x < 64 ? Blocks.sand : Blocks.metalFloor, Blocks.air, Blocks.air));
+            }
+            tiles.getn(19, 77).setBlock(Blocks.coreShard, Team.sharded);
+            // Irregular natural boulders on sand (left half)
+            tiles.getn(59, 23).setBlock(Blocks.boulder);
+            tiles.getn(61, 24).setBlock(Blocks.sandBoulder);
+            // Raised wall platform on metal floor (right half) for non-duplicate wall + aircraft occlusion check
+            for (int x = 67; x <= 70; x++) for (int y = 20; y <= 23; y++) {
+                tiles.getn(x, y).setBlock(Blocks.titaniumWall, Team.sharded);
+            }
+        });
+        player.team(Team.sharded);
+        logic.play();
+        ui.hudfrag.shown = false;
+        Core.settings.put("detuned-string-side-shadows", true);
+        Core.settings.put("detuned-string-reflections", true);
+        Core.settings.put(iceKey, true);
+        Core.settings.put(airKey, true);
+        Core.settings.put(bulletsKey, true);
+        renderer.setScale(6f);
+        renderer.camerascale = renderer.getScale();
+        // Hover Zenith right over the north-west corner of the wall block (Image 3 scenario).
+        showcaseFlyer = unit(UnitTypes.zenith, 67.2f, 23.2f, 0f);
+        showcaseFlyer.elevation = showcaseFlyer.shadowAlpha = 1f;
+        Events.run(EventType.Trigger.draw, () -> {
+            if (frame != 893) return;
+            float z = Draw.z();
+            Draw.draw(Layer.darkness - 0.04f, () -> baseline = lightPixels());
+            Draw.draw(Layer.darkness + 0.04f, () -> afterLight = lightPixels());
+            Draw.z(z);
+        });
+    }
+
+    private void checkBoulderAndOcclusion() {
+        shot("boulder-and-occlusion");
+        // 1) Non-duplicate wall + aircraft occlusion: inside the titanium wall's west shadow strip
+        // at (66.15, 22.0), the wall already blocks 100% of the sun so Zenith must add ~0 extra darkness,
+        // while on top of the sunlit titanium wall roof at (66.6+0.5=67.1, 22.2), Zenith casts a crisp shadow.
+        float wallShadowExtra = darkness(afterLight, 66.2f * tilesize, 22.0f * tilesize);
+        float roofShadow = darkness(afterLight, 67.0f * tilesize, 22.4f * tilesize);
+        System.out.printf("[OCCLUSION] wallExtra=%.3f roof=%.3f%n", wallShadowExtra, roofShadow);
+        check(Math.abs(wallShadowExtra) < 0.025f && roofShadow > 0.16f,
+            "airborne shadow duplicated inside wall shadow or missing on roof");
+    }
+
+    private void showcaseWaterScene() {
+        logic.reset();
+        state.map = new mindustry.maps.Map(StringMap.of("name", "Boost Feet and Bullets"));
+        state.rules.canGameOver = state.rules.pvpAutoPause = state.rules.waves = false;
+        state.rules.lighting = false;
+        world.loadGenerator(128, 104, tiles -> {
+            for (int x = 0; x < tiles.width; x++) for (int y = 0; y < tiles.height; y++) {
+                tiles.set(x, y, new Tile(x, y, x >= 66 ? Blocks.ice : Blocks.deepwater, Blocks.air, Blocks.air));
+            }
+            tiles.getn(19, 77).setBlock(Blocks.coreShard, Team.sharded);
+        });
+        player.team(Team.sharded);
+        logic.play();
+        ui.hudfrag.shown = false;
+        Core.settings.put("animatedwater", false);
+        Core.settings.put("detuned-string-reflections", true);
+        Core.settings.put(iceKey, true);
+        Core.settings.put(airKey, true);
+        Core.settings.put(bulletsKey, true);
+        renderer.setScale(6f);
+        renderer.camerascale = renderer.getScale();
+
+        // Boosting support mechs (canBoost = true) over open water and ice, clear of Antumbra.
+        showcaseVela = unit(UnitTypes.vela, 63.0f, 25.5f, 0f);
+        showcaseVela.elevation = showcaseVela.shadowAlpha = 1f;
+        showcaseNova = unit(UnitTypes.nova, 69.5f, 25.5f, 0f);
+        showcaseNova.elevation = showcaseNova.shadowAlpha = 1f;
+
+        // Antumbra firing ground-capable vs pure anti-air bullets, plus Mega firing LaserBoltBulletType.
+        Unit antumbra = unit(UnitTypes.antumbra, 57.0f, 25.0f, 0f);
+        antumbra.elevation = antumbra.shadowAlpha = 1f;
+        BasicBulletType groundType = new BasicBulletType(0f, 0f);
+        groundType.lifetime = 100f;
+        groundType.width = 7f;
+        groundType.height = 10f;
+        groundType.collidesAir = true;
+        groundType.collidesGround = true;
+        groundType.shrinkX = groundType.shrinkY = 0f;
+        groundType.load();
+        groundBolt = groundType.create(antumbra, Team.sharded, 61.5f * tilesize, 22.0f * tilesize, 0f);
+
+        BasicBulletType aaType = new BasicBulletType(0f, 0f);
+        aaType.lifetime = 100f;
+        aaType.width = 7f;
+        aaType.height = 10f;
+        aaType.collidesAir = true;
+        aaType.collidesGround = false;
+        aaType.shrinkX = aaType.shrinkY = 0f;
+        aaType.load();
+        antiAirBolt = aaType.create(antumbra, Team.sharded, 64.0f * tilesize, 22.0f * tilesize, 0f);
+
+        LaserBoltBulletType boltType = new LaserBoltBulletType(0f, 0f);
+        boltType.lifetime = 100f;
+        boltType.width = 2f;
+        boltType.height = 7f;
+        boltType.backColor = mindustry.graphics.Pal.heal;
+        boltType.frontColor = Color.white;
+        boltType.load();
+        megaBolt = boltType.create(null, Team.sharded, 69.5f * tilesize, 21.5f * tilesize, 0f);
+
+        Events.run(EventType.Trigger.draw, () -> {
+            if (frame != 899 && frame != 902) return;
+            float z = Draw.z();
+            Draw.draw(Layer.debris - 0.71f, () -> beforeLight = lightPixels());
+            Draw.draw(Layer.debris - 0.69f, () -> afterLight = lightPixels());
+            Draw.z(z);
+        });
+    }
+
+    private void checkBoostAndBullets() {
+        // Advance both shooter-owned bullets to 75% lifetime (after frame 895 initial launch drop capture).
+        // At frame 899 they are still at ~4% lifetime; let's inspect the rendered frame first!
+        shot("boost-feet-and-bullets");
+        // Verify Vela (water) and Nova (ice) reflections exist with feet included, and Mega laser bolt is slim (~2px, not 5px!).
+        float antDrop = 0.47f * UnitTypes.antumbra.hitSize + 9f; // ~29.7 world units
+        int groundAtLaunch = mirrorPixels(groundBolt.x, groundBolt.y - antDrop, 4f, 4f);
+        int aaAtLaunch = mirrorPixels(antiAirBolt.x, antiAirBolt.y - antDrop, 4f, 4f);
+        // Mega LaserBoltBulletType (width=2, height=7, rotation=0 horizontal):
+        // Reflection center at y - 1.5; at +/-2.0 world units perpendicular (above/below), a 2px bolt has 0 pixels,
+        // whereas the old 5px bug filled +/-2.5 world units!
+        float boltY = megaBolt.y - 1.5f;
+        int boltCore = mirrorPixels(megaBolt.x, boltY, 2f, 0.7f);
+        int boltWide = mirrorPixels(megaBolt.x, boltY + 2.1f, 2f, 0.4f);
+        // Vela splayed feet stick out behind/beside its torso at drop = edge + 9f (~10.25)
+        float velaDrop = 1.25f + 9f;
+        int velaMirror = mirrorPixels(showcaseVela.x, showcaseVela.y - velaDrop, 16f, 16f);
+        int novaMirror = mirrorPixels(showcaseNova.x, showcaseNova.y - (0.96f + 9f), 8f, 8f);
+        System.out.printf("[SHOWCASE] groundLaunch=%d aaLaunch=%d boltCore=%d boltWide=%d vela=%d nova=%d%n",
+            groundAtLaunch, aaAtLaunch, boltCore, boltWide, velaMirror, novaMirror);
+        check(groundAtLaunch > 10 && aaAtLaunch > 10, "aircraft bullets did not align with shooter drop");
+        check(boltCore > 10 && boltWide == 0, "LaserBoltBulletType reflection still oversized: wide=" + boltWide);
+        check(velaMirror > 300 && novaMirror > 80, "boost mech reflection missing");
+    }
+
+    private void checkBulletLifetimeConvergence() {
+        shot("boost-feet-and-bullets-late");
+        float antDrop = 0.47f * UnitTypes.antumbra.hitSize + 9f;
+        int groundAtOld = mirrorPixels(groundBolt.x, groundBolt.y - antDrop, 3f, 3f);
+        int groundNear = mirrorPixels(groundBolt.x, groundBolt.y - antDrop * 0.25f, 4f, 4f);
+        int aaStillLow = mirrorPixels(antiAirBolt.x, antiAirBolt.y - antDrop, 4f, 4f);
+        int aaNear = mirrorPixels(antiAirBolt.x, antiAirBolt.y - antDrop * 0.25f, 3f, 3f);
+        System.out.printf("[BULLET-TRAJ] groundOld=%d groundNear=%d aaLow=%d aaNear=%d%n",
+            groundAtOld, groundNear, aaStillLow, aaNear);
+        check(groundAtOld == 0 && groundNear > 10, "ground-capable bullet reflection did not converge toward bullet");
+        check(aaStillLow > 10 && aaNear == 0, "anti-air bullet reflection did not keep shooter relative offset");
     }
 
     private Bullet seaShot, iceShot, submergedShot;
@@ -1331,7 +1499,12 @@ public class LightingUiTest extends ClientLauncher {
                     overflight();
                 }
                 case 765 -> {
-                    checkFlight();
+                    checkFlight(true);
+                    // Remove the shading surge tower north of the node to expose the bevel corner to direct sun.
+                    world.tile(56, 26).setAir();
+                }
+                case 768 -> {
+                    checkFlight(false);
                     ui.settings.show();
                 }
                 case 777 -> {
@@ -1580,7 +1753,27 @@ public class LightingUiTest extends ClientLauncher {
                 case 888 -> {
                     shot("lighting-keys");
                     System.out.println("[PASS] Native lighting key bindings, shared key, reset and dialog guard");
-                    System.out.println("[PASS] Lighting, ice, vanilla wrecks, building edges, twin suns and local lights");
+                    ui.controls.hide(null);
+                    showcaseScene();
+                }
+                case 892 -> {
+                    state.set(State.paused);
+                }
+                case 894 -> {
+                    checkBoulderAndOcclusion();
+                    showcaseWaterScene();
+                }
+                case 898 -> {
+                    state.set(State.paused);
+                }
+                case 900 -> {
+                    checkBoostAndBullets();
+                    groundBolt.time = 75f;
+                    antiAirBolt.time = 75f;
+                }
+                case 903 -> {
+                    checkBulletLifetimeConvergence();
+                    System.out.println("[PASS] Lighting, ice, vanilla wrecks, building edges, twin suns, local lights, boulder contours, non-duplicate occlusion, bullet trajectory, laser bolt width and boost mech feet");
                     System.exit(0);
                 }
             }

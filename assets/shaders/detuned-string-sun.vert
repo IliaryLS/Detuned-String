@@ -1,5 +1,6 @@
 uniform mat4 u_projTrans;
 uniform bool u_unit;
+uniform int u_mode;
 attribute vec4 a_position;
 attribute vec4 a_color;
 attribute vec4 a_mix_color;
@@ -13,6 +14,7 @@ varying vec4 v_near;
 varying vec4 v_far;
 varying vec2 v_cell;
 varying float v_soft;
+varying vec2 v_screen;
 
 void main(){
     v_near = a_color * 2.04;
@@ -22,7 +24,7 @@ void main(){
     v_outer = vec4(0.0);
     v_corner = 0.0;
     v_profile = vec3(0.0);
-    if(!u_unit){
+    if(!u_unit && u_mode != 2){
         vec2 packedCell = a_texCoord0;
         if(packedCell.x < 0.0){
             float reach = mod(-packedCell.x, 32.0) * (0.064 * u_length);
@@ -42,4 +44,5 @@ void main(){
     }
     v_soft = 0.012 + 0.058 * material;
     gl_Position = u_projTrans * a_position;
+    v_screen = gl_Position.xy * 0.5 + 0.5;
 }

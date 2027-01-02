@@ -178,6 +178,7 @@ tasks.register('verifyLighting') {
                 'detunedstring/lighting/graphics/WaterFlightLights.class',
                 'detunedstring/lighting/graphics/WaterLampCache.class',
                 'detunedstring/lighting/graphics/WaterRayFog.class',
+                'detunedstring/lighting/graphics/WaterTerrainSdf.class',
                 lightingShaders + '/detuned-string-rays.vert', lightingShaders + '/detuned-string-rays.frag'])
             assert files.contains(lightingShaders + '/detuned-string-turret.vert')
             assert files.contains(lightingShaders + '/detuned-string-wreck.frag')

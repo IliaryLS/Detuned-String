@@ -118,7 +118,12 @@ public final class WaterRenderer {
         });
         Events.on(EventType.UnitDestroyEvent.class, e -> impact(e.unit));
         Events.on(EventType.ResetEvent.class, e -> clear());
-        Events.on(EventType.WorldLoadEvent.class, e -> clear());
+        Events.on(EventType.WorldLoadEvent.class, e -> {
+            clear();
+            rays.onWorldLoad();
+        });
+        Events.on(EventType.TilePreChangeEvent.class, e -> rays.onTilePreChange(e.tile));
+        Events.on(EventType.TileChangeEvent.class, e -> rays.onTileChange(e.tile));
         Events.on(EventType.DisposeEvent.class, e -> {
             restoreTrails();
             clear();
@@ -274,7 +279,7 @@ public final class WaterRenderer {
         rays.schedule(viewer);
         boolean indirect = bounce.schedule(viewer);
         light.begin(reflect || ice, indirect);
-        if (reflection != null && (reflect || ice || sunlight.binary())) reflection.schedule(viewer, reflect, ice);
+        if (reflection != null && (reflect || ice || sunlight.enabled() || sunlight.binary())) reflection.schedule(viewer, reflect, ice);
         contacts.begin(now);
         if (WaterVisibility.units()) {
             Groups.unit.intersect(view.x, view.y, view.width, view.height, this::unit);
@@ -391,7 +396,7 @@ public final class WaterRenderer {
             // Native aircraft remain drawable from death until ground contact.
             if (!u.inFogTo(viewer) && !concealed.get(u, viewer)) {
                 if (u.dead && u.type.flying) rays.unit(u);
-                if (reflection != null && (reflect || ice || sunlight.binary())) reflection.falling(u);
+                if (reflection != null && (reflect || ice || sunlight.enabled() || sunlight.binary())) reflection.falling(u);
             }
             return;
         }
@@ -417,7 +422,7 @@ public final class WaterRenderer {
         if (dived || !visible) return;
         rays.unit(u);
         sunlight.unit(u);
-        if (reflection != null && (reflect || ice || sunlight.binary())) reflection.add(u);
+        if (reflection != null && (reflect || ice || sunlight.enabled() || sunlight.binary())) reflection.add(u);
     }
 
     /** Sample in world space. Old samples stay behind when a ship turns or stops. */
