@@ -12,6 +12,9 @@ uniform vec4 u_cellRect;
 uniform vec4 u_cover;
 uniform vec4 u_cellScale;
 uniform vec4 u_cellTint;
+uniform sampler2D u_undersideShadow;
+uniform vec4 u_undersideShadowRect;
+uniform vec4 u_undersideShadowScale;
 uniform sampler2D u_stencil;
 uniform vec4 u_edge;
 uniform float u_tileScale;
@@ -169,17 +172,49 @@ vec4 cell(vec2 p){
     return vec4(lamp.rgb * lamp.a, lamp.a);
 }
 
+// Water-computed soft underside shadow / belly AO interface for aircraft.
+// Uses optional <unit>-underside-shadow texture when bound; otherwise computes
+// gentle, flat belly softening directly on the water surface.
+float undersideShade(vec2 p, vec2 key){
+    if(u_undersideShadowRect.z > 0.0){
+        vec2 q = (p - 0.5) * u_undersideShadowScale.xy + 0.5;
+        if(min(q.x, q.y) < 0.0 || max(q.x, q.y) >= 1.0) return 0.0;
+        q = clamp(q, u_undersideShadowScale.zw, 1.0 - u_undersideShadowScale.zw);
+        vec4 s = texture2D(u_undersideShadow, u_undersideShadowRect.xy + q * u_undersideShadowRect.zw);
+        float authored = s.a * (1.0 - dot(s.rgb, vec3(0.299, 0.587, 0.114)));
+        float dirMod = 1.0 + clamp(-0.06 * key.x - 0.08 * clamp((p.x - 0.5) * 4.0, -1.0, 1.0) * key.y, -0.10, 0.10);
+        return clamp(authored * dirMod, 0.0, 1.0);
+    }
+
+    vec2 d = u_invSize * 2.2;
+    vec2 dx = vec2(d.x, 0.0), dy = vec2(0.0, d.y);
+    float interior = (
+        iconAlpha(p - dx) + iconAlpha(p + dx) + iconAlpha(p - dy) + iconAlpha(p + dy) +
+        iconAlpha(p - d) + iconAlpha(p + d) + iconAlpha(p + dx - dy) + iconAlpha(p - dx + dy)
+    ) * 0.125;
+    float away = clamp(-0.08 * key.x - 0.10 * clamp((p.x - 0.5) * 4.0, -1.0, 1.0) * key.y, -0.10, 0.14);
+    return clamp(interior * (0.48 + away), 0.0, 0.68);
+}
+
 // Keep the authored colour boundaries. Re-light the palette instead of
 // treating the sprite as a height field. Only the hull supplies armour colours.
 vec4 underside(vec2 p, float mask, float fade, vec2 streak){
+    bool dedicated = v_edge.b > 0.25 && v_edge.b < 0.75;
     // A wing light can sit entirely over a hole in the body sprite.
+    // On dedicated undersides (B=128), solid belly armour occludes dorsal cells
+    // while transparent cutouts inside the underside canvas pass live team cells.
     vec4 lamp = vec4(0.);
     if(u_cellTint.a > 0.){
-        lamp = cell(p);
-        if(dot(streak, streak) > 0.){
-            vec2 d = localShift(streak);
-            lamp = .40 * lamp + .20 * (cell(p - .5*d) + cell(p + .5*d))
-                + .10 * (cell(p - d) + cell(p + d));
+        if(!dedicated || (min(p.x, p.y) >= 0.0 && max(p.x, p.y) < 1.0)){
+            lamp = cell(p);
+            if(dot(streak, streak) > 0.){
+                vec2 d = localShift(streak);
+                lamp = .40 * lamp + .20 * (cell(p - .5*d) + cell(p + .5*d))
+                    + .10 * (cell(p - d) + cell(p + d));
+            }
+            if(dedicated){
+                lamp *= clamp(1.0 - iconAlpha(p) * 1.5, 0.0, 1.0);
+            }
         }
     }
     float coverage = lamp.a + mask * (1. - lamp.a);
@@ -187,9 +222,17 @@ vec4 underside(vec2 p, float mask, float fade, vec2 streak){
 
     vec2 inset = 0.5 / u_pixels;
     vec4 texel = texture2D(u_texture, u_icon.xy + clamp(p, inset, 1.0 - inset) * u_icon.zw);
-    // B=128 is a dedicated underside. Preserve its authored values.
-    if(v_edge.b > 0.25 && v_edge.b < 0.75){
-        return vec4(texel.rgb, mask * fade * 1.17 * reflectionStrength);
+    vec2 key = (v_edge.rg * 255. - 127.) / 127.;
+    float wing = clamp((p.x - .5) * 4., -1., 1.);
+    // B=128 is a dedicated underside. Keep authored flat belly planes, apply restrained
+    // 45° directional shift and water-computed soft belly shading, then composite cutout cells.
+    if(dedicated){
+        float belly = undersideShade(p, key);
+        vec3 hull = texel.rgb * (0.97 + 0.025 * key.x + 0.045 * wing * key.y);
+        vec3 bellyTint = mix(vec3(1.0), vec3(0.88, 0.92, 0.98), belly * 0.42);
+        hull *= bellyTint * (1.0 - 0.16 * belly);
+        vec3 surface = (hull * mask * (1. - lamp.a) + lamp.rgb) / coverage;
+        return vec4(surface, coverage * fade * 1.17 * reflectionStrength);
     }
     vec3 dark = vec3(110.,112.,128.) / 255.;
     vec3 base = vec3(152.,154.,164.) / 255.;
@@ -198,16 +241,20 @@ vec4 underside(vec2 p, float mask, float fade, vec2 streak){
     float chroma = max(max(texel.r,texel.g),texel.b) - min(min(texel.r,texel.g),texel.b);
     float band = smoothstep(.50,.55,texel.g) + smoothstep(.64,.69,texel.g) - 1.;
     float paint = smoothstep(.12,.22,chroma);
-    vec2 key = (v_edge.rg * 255. - 127.) / 127.;
-    float wing = clamp((p.x - .5) * 8., -1., 1.);
-    float value = band * (.72 + .26 * key.x) + wing * key.y * (.68 - .34 * abs(band));
+    float wingFull = clamp((p.x - .5) * 8., -1., 1.);
+    float value = band * (.72 + .26 * key.x) + wingFull * key.y * (.68 - .34 * abs(band));
     vec3 steel = mix(base, dark, clamp(-value, 0., 1.));
     steel = mix(steel, light, clamp(value, 0., 1.));
     float outline = 1. - smoothstep(.32,.405,texel.g);
     steel = mix(steel, vec3(74.,75.,83.) / 255., outline);
-    vec3 pigment = texel.rgb * (.95 + .05 * key.x + .12 * wing * key.y);
+    vec3 pigment = texel.rgb * (.95 + .05 * key.x + .12 * wingFull * key.y);
     vec3 finish = mix(base, pigment, v_edge.b * texel.a);
     steel = mix(steel, finish, paint);
+    if(v_edge.b > 0.75){
+        float belly = undersideShade(p, key);
+        vec3 bellyTint = mix(vec3(1.0), vec3(0.88, 0.92, 0.98), belly * 0.42);
+        steel *= bellyTint * (1.0 - 0.16 * belly);
+    }
 
     vec3 surface = (steel * mask * (1. - lamp.a) + lamp.rgb) / coverage;
     return vec4(surface, coverage * fade * 1.17 * reflectionStrength);
@@ -265,8 +312,8 @@ void reflectSurface(){
         return;
     }
     if(u_pass == 3){
-        // A single sprite texel of antialiasing, no wave displacement on ice.
-        float mask = softMask(v_region.xy, 0.25, 0.45);
+        // Crisp silhouette with minimal antialiasing, no wave displacement on ice.
+        float mask = softMask(v_region.xy, 0.14, 0.20);
         gl_FragColor = underside(v_region.xy, mask, wet * v_point.w, vec2(0.));
         return;
     }
@@ -275,7 +322,7 @@ void reflectSurface(){
         // The hit test already resolved coverage. Stretching the alpha of
         // the first filtered texel down the mirror would stripe the bevel.
         bank(0.0, 0.0, distance);
-        float gloss = v_edge.z > 7.5 ? 0.38 : 0.54;
+        float gloss = v_edge.z > 7.5 ? 0.48 : 0.68;
         gl_FragColor = vec4(u_outline, reflectionStrength * gloss * wet * (1.0 - smoothstep(0.69, 1.0, distance)));
         return;
     }

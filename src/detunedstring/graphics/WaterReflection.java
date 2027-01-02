@@ -52,7 +52,7 @@ final class WaterReflection extends Shader {
     private final Seq<WaterRipple> waves = new Seq<>();
     private final FloatSeq gains = new FloatSeq();
     private final TextureRegion stencil, circle;
-    private TextureRegion sprite, cellSprite;
+    private TextureRegion sprite, cellSprite, underShadow;
     private Building cover;
     private final Color cellTint = new Color();
     private Color iceOutline = Pal.darkerMetal;
@@ -79,7 +79,7 @@ final class WaterReflection extends Shader {
 
     @Override public void dispose() {
         weapons.clear();
-        underside.clear();
+        underside.dispose();
         super.dispose();
     }
 
@@ -218,6 +218,21 @@ final class WaterReflection extends Shader {
             } else {
                 setUniformf("u_cellTint", 0f, 0f, 0f, 0f);
             }
+            if (pass != lift && underShadow != null) {
+                underShadow.texture.bind(7);
+                Gl.activeTexture(Gl.texture0);
+                setUniformi("u_undersideShadow", 7);
+                setUniformf("u_undersideShadowRect", underShadow.u, underShadow.v,
+                    underShadow.u2 - underShadow.u, underShadow.v2 - underShadow.v);
+                float uScale = sprite.scl() / underShadow.scl();
+                setUniformf("u_undersideShadowScale",
+                    uScale * sprite.width / underShadow.width,
+                    uScale * sprite.height / underShadow.height,
+                    0.5f / underShadow.width,
+                    0.5f / underShadow.height);
+            } else {
+                setUniformf("u_undersideShadowRect", 0f, 0f, 0f, 0f);
+            }
             setUniformf("u_pixels", (float)sprite.width, (float)sprite.height);
             setUniformf("u_icon", sprite.u, sprite.v, sprite.u2 - sprite.u, sprite.v2 - sprite.v);
             setUniformf("u_invSize", 1f / (sprite.width * sprite.scl()), 1f / (sprite.height * sprite.scl()));
@@ -261,7 +276,7 @@ final class WaterReflection extends Shader {
             }
         } finally {
             Draw.shader();
-            sprite = cellSprite = null;
+            sprite = cellSprite = underShadow = null;
             cover = null;
             Draw.blend(original);
             original.apply();
@@ -274,7 +289,7 @@ final class WaterReflection extends Shader {
         if (!circle.found()) return;
         pass = frozen ? frozenExhaust : exhaust;
         sprite = circle;
-        cellSprite = null;
+        cellSprite = underShadow = null;
         for (Unit u : units) if (!u.type.engines.isEmpty()) project(u);
         Draw.flush();
     }
@@ -287,7 +302,7 @@ final class WaterReflection extends Shader {
             Tile t = world.tile(x, y);
             if (!receives(t, frozen)) continue;
             int n = frozen ? 1 : density(x, y), shore = shore(x, y, frozen);
-            float gloss = !frozen ? 0.49f : t.floor() == Blocks.iceSnow ? 0.38f : 0.54f;
+            float gloss = !frozen ? 0.49f : t.floor() == Blocks.iceSnow ? 0.48f : 0.68f;
             float tint = Color.toFloatBits(1f, 1f, 1f, gloss);
             for (int cell = 0; cell < n * n; cell++) {
                 grid(x, y, n, cell, 0, 0, shore);
@@ -331,15 +346,17 @@ final class WaterReflection extends Shader {
         int side = shade(index - sunKey - 2, t);
         int cos = 127 + Math.round(c * 127f), sin = 127 + Math.round(s * 127f);
         boolean aircraft = WaterUnderside.aircraft(type);
-        int finish = !aircraft ? 0 : (undo || underside.layered(type) ? 255 : 128);
+        boolean dedicated = underside.dedicated(type);
+        boolean layered = underside.layered(type);
+        int finish = undo ? (aircraft ? 255 : 0) : (dedicated ? 128 : (aircraft ? 255 : 0));
         TextureRegion lamp = undo ? null : underside.cell(u);
+        TextureRegion shadow = undo ? null : underside.shadow(type);
 
-        // A cell can extend beyond the hull. Expand the tile search, keeping
-        // the original body coordinates for rotation and wave displacement.
-        // Keep body opacity independent of the size of the cell canvas.
+        // In compatible fallback, a wing light can extend beyond the hull.
+        // Dedicated undersides keep cell lighting strictly inside hull cutouts.
         float bodyRy = (Math.abs(s) * w + Math.abs(c) * h) / 2f;
-        float width = lamp == null ? w : Math.max(w, lamp.width * lamp.scl());
-        float height = lamp == null ? h : Math.max(h, lamp.height * lamp.scl());
+        float width = !layered || lamp == null ? w : Math.max(w, lamp.width * lamp.scl());
+        float height = !layered || lamp == null ? h : Math.max(h, lamp.height * lamp.scl());
         // Allow space for both components of the normal and stretched lights.
         float pad = !frozen && !undo && (field.active() || !waves.isEmpty()) ? 5f : 0f;
         boolean split = undo && sun.binary();
@@ -369,7 +386,7 @@ final class WaterReflection extends Shader {
                 }
             }
             if (!prepared) {
-                material(r, lamp, u);
+                material(r, lamp, shadow, u);
                 prepared = true;
             }
             int n = frozen || undo ? 1 : density(i, j), shore = split && !wet ? 0 : shore(i, j, frozen);
@@ -377,7 +394,7 @@ final class WaterReflection extends Shader {
             int red = undo ? Math.round(Mathf.clamp(elevation / 4f) * 255f) : fore;
             int green = undo ? (wet ? 255 : 0) : side;
             float gloss = undo ? Pal.shadow.a : !frozen ? 0.49f :
-                world.tile(i, j).floor() == Blocks.iceSnow ? 0.38f : 0.54f;
+                world.tile(i, j).floor() == Blocks.iceSnow ? 0.48f : 0.68f;
             for (int cell = 0; cell < n * n; cell++) {
                 grid(i, j, n, cell, cos, sin, shore);
                 for (int q = 0; q < quad.length; q += 6) {
@@ -438,12 +455,14 @@ final class WaterReflection extends Shader {
     }
 
     // Save the tint before flushing. UnitType.cellColor returns a temporary colour.
-    private void material(TextureRegion body, TextureRegion lamp, Unit u) {
+    private void material(TextureRegion body, TextureRegion lamp, TextureRegion shadow, Unit u) {
         int tint = lamp == null ? 0 : u.type.cellColor(u).rgba();
-        if (sprite == body && cellSprite == lamp && (lamp == null || cellTint.rgba() == tint)) return;
+        if (sprite == body && cellSprite == lamp && underShadow == shadow
+            && (lamp == null || cellTint.rgba() == tint)) return;
         Draw.flush();
         sprite = body;
         cellSprite = lamp;
+        underShadow = shadow;
         if (lamp != null) cellTint.rgba8888(tint);
     }
 

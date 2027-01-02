@@ -335,6 +335,44 @@ public class HeadlessModVerify {
                 }
             }
         }
+        String[] vanillaAircraftUndersides = {
+            "flare", "horizon", "zenith", "antumbra", "eclipse",
+            "mono", "poly", "mega", "quad", "oct",
+            "alpha", "beta", "gamma",
+            "avert", "obviate", "quell", "disrupt",
+            "evoke", "incite", "emanate",
+            "manifold", "assembly-drone"
+        };
+        for (String name : vanillaAircraftUndersides) {
+            Fi sprite = zip.child("sprites").child(name + "-underside.png");
+            if (!sprite.exists()) throw new AssertionError("Missing vanilla underside sprite " + sprite);
+            try (var in = sprite.read()) {
+                var img = javax.imageio.ImageIO.read(in);
+                if (img == null || !img.getColorModel().hasAlpha()) {
+                    throw new AssertionError("Invalid RGBA underside sprite: " + name);
+                }
+                int maxAlpha = 0;
+                for (int y = 0; y < img.getHeight(); y++) {
+                    for (int x = 0; x < img.getWidth(); x++) {
+                        int a = (img.getRGB(x, y) >>> 24) & 0xFF;
+                        if (a > maxAlpha) maxAlpha = a;
+                    }
+                }
+                if (maxAlpha <= 0) throw new AssertionError("Empty underside sprite: " + name);
+            }
+        }
+        String[] modAircraft = {
+            "centaurea", "equinox", "frontier-equinox", "frontier-saiun",
+            "glint", "lilium", "lycoris", "nelumbo",
+            "plantago", "prelude", "skim", "su-47"
+        };
+        for (String name : modAircraft) {
+            if (zip.child("sprites").child(name + "-underside.png").exists()
+                || zip.child("sprites").child(name + "-underside-shadow.png").exists()) {
+                throw new AssertionError("Mod aircraft must not bundle default underside texture: " + name);
+            }
+        }
+        System.out.println("[PASS] Verified " + vanillaAircraftUndersides.length + " vanilla aircraft underside sprites in JAR");
         if (generatedCount != 0) {
             throw new AssertionError("Unexpected generated/ entries found in JAR: " + generatedCount);
         }

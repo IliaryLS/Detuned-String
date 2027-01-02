@@ -98,10 +98,12 @@ final class WaterArmament {
         rounds.clear();
         tiles.clear();
         for (Unit u : units) {
-            if (u.mounts.length == 0 || u.dead || !underside.layered(u.type)) continue;
+            if (u.mounts.length == 0 || u.dead || underside.body(u.type) == null) continue;
+            boolean skipTop = WaterUnderside.aircraft(u.type) && underside.dedicated(u.type);
             float extent = 0f;
             for (WeaponMount m : u.mounts) {
                 var w = m.weapon;
+                if (skipTop && w.top) continue;
                 float r = Math.max(radius(w.region), Math.max(radius(w.outlineRegion), radius(w.cellRegion)));
                 if (!w.parts.isEmpty()) r = Math.max(r, u.hitSize);
                 if (r > 0f) extent = Math.max(extent, Mathf.len(w.x, w.y) + r + Math.abs(w.recoil));
@@ -175,7 +177,8 @@ final class WaterArmament {
             Draw.blend();
             for (Unit u : armed) {
                 float y = u.y - WaterUnderside.drop(u);
-                for (WeaponMount m : u.mounts) weapon(u, m, y);
+                boolean skipTop = WaterUnderside.aircraft(u.type) && underside.dedicated(u.type);
+                for (WeaponMount m : u.mounts) if (!skipTop || !m.weapon.top) weapon(u, m, y);
             }
             for (Bullet b : rounds) projectile(b, (BasicBulletType)b.type);
             // Sorted SpriteBatch does not flush on blend changes inside a
@@ -183,10 +186,14 @@ final class WaterArmament {
             Draw.flush();
             Draw.blend(erase);
             for (Unit u : units) {
+                var body = underside.body(u.type);
+                if (body == null) continue;
                 float y = u.y - WaterUnderside.drop(u);
-                Draw.rect(underside.body(u.type), u.x, y, u.rotation - 90f);
-                var cell = underside.cell(u);
-                if (cell != null) Draw.rect(cell, u.x, y, u.rotation - 90f);
+                Draw.rect(body, u.x, y, u.rotation - 90f);
+                if (underside.layered(u.type)) {
+                    var cell = underside.cell(u);
+                    if (cell != null) Draw.rect(cell, u.x, y, u.rotation - 90f);
+                }
             }
             Draw.flush();
         } finally {

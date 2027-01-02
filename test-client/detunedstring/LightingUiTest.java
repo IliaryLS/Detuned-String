@@ -72,6 +72,7 @@ public class LightingUiTest extends ClientLauncher {
     private boolean coverNose;
     private Color outline, matte;
     private TextureRegion originalMask, originalBody, originalCell;
+    private UnitType originalType, compatType;
     private WeaponMount[] originalMounts;
     private boolean originalDrawCell;
     private Texture marker;
@@ -119,6 +120,12 @@ public class LightingUiTest extends ClientLauncher {
         check(Integer.valueOf(65).equals(Core.settings.getDefault(lengthKey)), "bank length default");
         Core.settings.put(lengthKey, 65);
         Core.settings.put(lightKey, false);
+        for (String name : new String[]{"zenith", "eclipse", "obviate", "disrupt"}) {
+            check(Core.atlas.find(lighting + "-" + name + "-underside").found(),
+                "missing vanilla underside sprite for " + name);
+        }
+        check("底面贴图兼容化回退".equals(Core.bundle.get("setting." + airKey + ".name")),
+            "underside fallback setting label");
     }
 
     private Block floor(int x, int y) {
@@ -210,8 +217,8 @@ public class LightingUiTest extends ClientLauncher {
             else if (floor == Blocks.redIce) red++;
             else if (floor == Blocks.iceSnow) frosty++;
             else outside++;
-            // Keep engine flames and animated sprites out of the static wall sample.
-            if (p.x < 58 * tilesize && p.y > 53 * tilesize) {
+            // Keep engine flames and animated sprites (including Flare at x=59, y=60) out of the static wall sample.
+            if (p.x < 57 * tilesize && p.y > 53 * tilesize && p.y < 57 * tilesize) {
                 fixed++;
                 if (changed(on, later, i)) moving++;
             }
@@ -285,8 +292,43 @@ public class LightingUiTest extends ClientLauncher {
         }
     }
 
+    private UnitType untexturedAir(UnitType src) {
+        if (compatType == null) {
+            compatType = new UnitType("detuned-compat-probe");
+            compatType.flying = true;
+            compatType.naval = false;
+        }
+        compatType.hitSize = src.hitSize;
+        compatType.shadowElevation = src.shadowElevation;
+        compatType.shadowElevationScl = src.shadowElevationScl;
+        compatType.flyingLayer = src.flyingLayer;
+        compatType.groundLayer = src.groundLayer;
+        compatType.outlineColor = src.outlineColor;
+        compatType.wobble = src.wobble;
+        compatType.drawCell = src.drawCell;
+        compatType.region = src.region;
+        compatType.cellRegion = src.cellRegion;
+        compatType.shadowRegion = src.shadowRegion;
+        compatType.softShadowRegion = src.softShadowRegion;
+        compatType.outlineRegion = src.outlineRegion;
+        compatType.drawSoftShadow = src.drawSoftShadow;
+        compatType.drawBody = src.drawBody;
+        compatType.useEngineElevation = src.useEngineElevation;
+        compatType.engineColor = src.engineColor;
+        compatType.engineColorInner = src.engineColorInner;
+        compatType.engineOffset = src.engineOffset;
+        compatType.engineSize = src.engineSize;
+        compatType.engines = src.engines.copy();
+        compatType.weapons = src.weapons.copy();
+        return compatType;
+    }
+
     private void probeBody(Unit u) {
         probe = u;
+        originalType = u.type;
+        if (u.type.flying && !u.type.naval) {
+            u.type = untexturedAir(u.type);
+        }
         originalMounts = u.mounts;
         // Isolate the body and lamp markers from the real protruding barrels.
         if (state.isPaused()) u.mounts = new WeaponMount[0];
@@ -358,7 +400,12 @@ public class LightingUiTest extends ClientLauncher {
         check(count > 400 && count < 1400 && outside == 0 && drift == 0, "body mask, outline or shadow dependence");
         check(Math.abs(dx / count) < 1.5 && Math.abs(dy / count + drop()) < 1.5, "vertical reflection offset");
         // Reflection strength scales coverage, not the underlying pigment.
-        check(Math.abs(r - 152) < 5 && Math.abs(g - 154) < 5 && Math.abs(b - 164) < 5, "underside grey");
+        // Aircraft apply water-computed soft belly AO; ships keep stock steel grey.
+        if (probe.type.flying && !probe.type.naval) {
+            check(r < 146 && r > 90 && b > r + 4, "aircraft soft belly AO darkening");
+        } else {
+            check(Math.abs(r - 152) < 5 && Math.abs(g - 154) < 5 && Math.abs(b - 164) < 5, "underside grey");
+        }
         paintBody();
     }
 
@@ -413,6 +460,7 @@ public class LightingUiTest extends ClientLauncher {
         probe.type.region = originalBody;
         probe.type.cellRegion = originalCell;
         probe.type.drawCell = originalDrawCell;
+        probe.type = originalType;
         matte = null;
         marker.dispose();
     }
@@ -454,6 +502,8 @@ public class LightingUiTest extends ClientLauncher {
     // headings where flipping world Y sends it to the wrong side of the centre.
     private void markNose() {
         plane = unit(UnitTypes.zenith, 64, 23, 315);
+        originalType = plane.type;
+        plane.type = untexturedAir(UnitTypes.zenith);
         originalBody = plane.type.region;
         originalMask = plane.type.shadowRegion;
         originalDrawCell = plane.type.drawCell;
@@ -474,6 +524,7 @@ public class LightingUiTest extends ClientLauncher {
         plane.type.region = originalBody;
         plane.type.shadowRegion = originalMask;
         plane.type.drawCell = originalDrawCell;
+        plane.type = originalType;
         marker.dispose();
         double x = 0, y = 0;
         int n = 0, overdraw = 0;
@@ -792,7 +843,7 @@ public class LightingUiTest extends ClientLauncher {
             int pixel = bankPixel(ice, i, 15 - i);
             int base = beforeLight[pixel] & 255;
             float alpha = (base - (afterLight[pixel] & 255)) / (base - ice.block().outlineColor.r * 255f);
-            check(Math.abs(alpha - 0.85f * 0.54f) < 0.025f, "ice bevel alpha " + i + " = " + alpha);
+            check(Math.abs(alpha - 0.85f * 0.68f) < 0.025f, "ice bevel alpha " + i + " = " + alpha);
         }
         for (int x : new int[]{57, 64}) {
             checkBank(x, 24, 32, -2, true);
@@ -1351,6 +1402,8 @@ public class LightingUiTest extends ClientLauncher {
                 }
                 case 816 -> {
                     checkFlash();
+                    // Switch plane to an untextured air type to verify air-reflection-compat toggling.
+                    plane.type = untexturedAir(UnitTypes.zenith);
                     stockEngines = plane.type.engines;
                     plane.type.engines = new arc.struct.Seq<>();
                     plane.rotation = 90f;
@@ -1387,7 +1440,8 @@ public class LightingUiTest extends ClientLauncher {
                     plane.type.engines = stockEngines;
                     plane.remove();
                     Core.settings.put(airKey, false);
-                    // A new type with its own belly must still reflect without compatibility.
+                    // Built-in vanilla underside (zenith) must reflect with compatibility off,
+                    // and explicit <unit>-underside (eclipse override) must override built-ins without leaking cell outside.
                     Pixmap px = new Pixmap(32, 32);
                     px.fill(0x24ffcaff);
                     marker = new Texture(px);

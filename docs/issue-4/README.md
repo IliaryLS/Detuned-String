@@ -156,11 +156,11 @@ stealthStrength 必须为正。detectionRange 用世界单位，8 单位等于 1
 
 [WaterReflection](../../src/detunedstring/graphics/WaterReflection.java) 沿整栋建筑的贴图寻找水线，只映墙脚和底座。多格建筑共用朝向和贴图变体。水面和冰面能映出[斜角和凹口](bank-contours.png)，西侧立面可以跨过沙地岸角。飞机飞过[大型电力节点](bank-overflight.png)时，屋顶保留投影，切角露出的水面与外侧连通。[相邻电力塔](bank-neighbour.png)也能映入切角。战争迷雾与实墙仍会遮挡倒影。
 
-单位倒影按原贴图的色块着色。来光固定在右上方，每 45° 取一档明暗，转向时在相邻两档之间过渡。冰面、水面的柔化半径分别为 0.25、0.42 个世界单位。倒影向正下方偏移，机头朝向与本体一致。潜航艇和未被发现的隐形飞机不新增倒影。
+单位倒影按原贴图的色块着色。来光固定在右上方，每 45° 取一档明暗，转向时在相邻两档之间过渡。冰面、水面的柔化半径分别为 0.14、0.42 个世界单位。倒影向正下方偏移，机头朝向与本体一致。潜航艇和未被发现的隐形飞机不新增倒影。
 
 正交俯视下，地面单位和舰船的倒影仅下移 0.75 至 1.25 个世界单位，约 3 至 5 个贴图像素。建筑和自然墙只画贴边的一段。飞行单位保留高度偏移，起降中的陆辅仍随高度移动。
 
-[机腹贴图](../../src/detunedstring/graphics/WaterUnderside.java)按图集名 `<单位完整名称>-underside` 查找。例如原版苍穹使用 `zenith-underside`，失准弦的掠影使用 `detuned-string-skim-underside`。底图与机身同向、同中心，自带涂装、挂载和灯的静态外观。专图优先于兼容选项。兼容绘制时，机身遮住武器，保留队色灯和翼灯。两种模式都按实际喷口绘制引擎外焰和焰心，水面随波起伏，冰面保持清晰。对照[开启兼容](compat-on.png)和[关闭兼容](compat-off.png)。
+[机腹贴图](../../src/detunedstring/graphics/WaterUnderside.java)按图集名 `<单位完整名称>-underside` 查找（例如模组空军使用 `detuned-string-skim-underside`）。光影资源目录 `lighting/assets/sprites/` 默认内置 22 架原版空军的偏平整纯结构底面贴图；对于未提供专用 `-underside` 的任意海陆空单位，开启「底面贴图兼容化回退」后，[WaterUndersideGenerator](../../src/detunedstring/graphics/WaterUndersideGenerator.java) 会参考原版自动描边流程在客户端自动从图集提取像素并打包生成偏平整的 4 色底面贴图（支持玩家或模组让原本非飞行单位升空后的底面反射）。实体底面遮挡机背队色灯与机背武器，风道等**镂空孔洞**内的 `cell` 按实际阵营队色透出并随波拉长，挂载于底面的武器（`top=false`）保持动态随动。机腹柔化阴影由水面着色器统一运算，同时预留可选的 `<单位完整名称>-underside-shadow` 阴影遮罩覆写接口。关闭回退后，无专图的飞机仅投下阴影。两种模式都按实际喷口绘制引擎外焰和焰心，水面随波起伏，冰面保持清晰。对照[开启兼容](compat-on.png)和[关闭兼容](compat-off.png)。
 
 [武器和弹体](../../src/detunedstring/graphics/WaterArmament.java)共用一张不超过 2048 × 2048 的缓冲。保留武器转向和后坐，移除倒影中的枪焰、烟雾和炮口余热。使用弹丸空间索引收集视野内的 `BasicBulletType` 及其子类，按当前位置、方向、自转、颜色和缩放绘制，包含激光弹的亮芯。水下弹丸、持续光束、烟迹和爆炸不复制。关闭子弹反射不影响落水波纹。
 

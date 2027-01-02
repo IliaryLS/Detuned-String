@@ -88,6 +88,15 @@ tasks.withType(JavaCompile).configureEach {
     options.release = 17
 }
 
+def vanillaAircraftUndersides = [
+    'flare', 'horizon', 'zenith', 'antumbra', 'eclipse',
+    'mono', 'poly', 'mega', 'quad', 'oct',
+    'alpha', 'beta', 'gamma',
+    'avert', 'obviate', 'quell', 'disrupt',
+    'evoke', 'incite', 'emanate',
+    'manifold', 'assembly-drone'
+]
+
 jar {
     archiveFileName = "DetunedString.jar"
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
@@ -99,6 +108,10 @@ jar {
     from('assets') {
         include '**'
         exclude 'sprites/generated/**'
+    }
+    from('lighting/assets/sprites') {
+        into 'sprites'
+        include '*-underside.png'
     }
 }
 
@@ -134,6 +147,10 @@ def lightingJar = tasks.register('lightingJar', Jar) {
             'detuned-string-water.vert', 'detuned-string-water.frag',
             'detuned-string-field.glsl', 'detuned-string-step.frag', 'detuned-string-wreck.frag'
     }
+    from('lighting/assets/sprites') {
+        into 'sprites'
+        include '*-underside.png'
+    }
     from('assets/bundles') {
         into 'bundles'
         include 'bundle.properties', 'bundle_zh_CN.properties'
@@ -151,7 +168,8 @@ tasks.register('verifyLighting') {
         new java.util.zip.ZipFile(lightingJar.get().archiveFile.get().asFile).withCloseable { jar ->
             def files = jar.entries().findAll { !it.directory }.collect { it.name }
             assert files.containsAll(['mod.hjson', 'detunedstring/lighting/LightingMod.class',
-                'detunedstring/lighting/graphics/WaterRenderer.class', 'detunedstring/lighting/graphics/SurfaceEffects.class'])
+                'detunedstring/lighting/graphics/WaterRenderer.class', 'detunedstring/lighting/graphics/SurfaceEffects.class',
+                'detunedstring/lighting/graphics/WaterUnderside.class', 'detunedstring/lighting/graphics/WaterUndersideGenerator.class'])
             assert files.count { it.startsWith(lightingShaders + '/') } == 14
             assert files.containsAll(['detunedstring/lighting/graphics/WaterBounce.class',
                 lightingShaders + '/detuned-string-bounce.vert', lightingShaders + '/detuned-string-bounce.frag'])
@@ -162,8 +180,11 @@ tasks.register('verifyLighting') {
                 lightingShaders + '/detuned-string-rays.vert', lightingShaders + '/detuned-string-rays.frag'])
             assert files.contains(lightingShaders + '/detuned-string-turret.vert')
             assert files.contains(lightingShaders + '/detuned-string-wreck.frag')
+            assert files.count { it.startsWith('sprites/') } == vanillaAircraftUndersides.size()
+            assert vanillaAircraftUndersides.every { files.contains('sprites/' + it + '-underside.png') }
             assert files.every { it in ['mod.hjson', 'META-INF/MANIFEST.MF'] ||
-                it.startsWith('detunedstring/lighting/') || it.startsWith('bundles/') || it.startsWith(lightingShaders + '/') }
+                it.startsWith('detunedstring/lighting/') || it.startsWith('bundles/') ||
+                it.startsWith('sprites/') || it.startsWith(lightingShaders + '/') }
             ['bundles/bundle.properties', 'bundles/bundle_zh_CN.properties'].each { path ->
                 def lines = jar.getInputStream(jar.getEntry(path)).getText('UTF-8').readLines()
                 assert lines.size() == lightingKeys.size()
