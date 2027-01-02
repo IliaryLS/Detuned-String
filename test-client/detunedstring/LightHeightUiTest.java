@@ -295,8 +295,38 @@ public class LightHeightUiTest extends ClientLauncher {
                 }
                 case 144 -> {
                     compare("high");
+                    // Verify natural-terrain R2 SDF smoothness when hovering right next to a StaticWall edge
+                    // (zero concentric dark-arc gaps) and that building edits do not rebuild the terrain SDF.
+                    world.tile(wall, row).setBlock(Blocks.daciteWall);
+                    state.rules.unitLight = true;
+                    pose(false, 1f);
+                    plane.set((wall - 0.1f) * tilesize, row * tilesize);
+                }
+                case 148 -> {
+                    byte[] cliff = shot("cliff-edge");
+                    // Sample radially east of the cliff edge: shadows must vary smoothly without bright gaps between dark rings.
+                    float prev = alpha(cliff, wall + 0.6f);
+                    int dips = 0;
+                    for (int k = 1; k <= 24; k++) {
+                        float cur = alpha(cliff, wall + 0.6f + k * 0.12f);
+                        if (k > 2 && cur < prev - 0.08f) dips++;
+                        prev = cur;
+                    }
+                    System.out.printf("[TERRAIN-SDF] cliff-edge dips=%d%n", dips);
+                    check(dips == 0, "concentric ray-marching ring dip near natural terrain wall: " + dips);
+                    if (mods.locateMod("detuned-string") == null) {
+                        Object graphics = Reflect.get(mods.locateMod("detuned-string-lighting").main, "renderer");
+                        Object rayObj = Reflect.get(graphics, "rays");
+                        Object sdf = Reflect.get(rayObj, "terrain");
+                        int before = Reflect.get(sdf, "rebuilds");
+                        world.tile(wall + 8, row + 8).setBlock(Blocks.titaniumWall, Team.sharded);
+                        world.tile(wall + 8, row + 8).setAir();
+                        int after = Reflect.get(sdf, "rebuilds");
+                        System.out.printf("[TERRAIN-SDF] rebuilds before=%d after=%d%n", before, after);
+                        check(before == after, "building edit triggered natural terrain SDF rebuild");
+                    }
                     restore();
-                    System.out.println("[PASS] Ground light, takeoff, flight layers, wall crossing, roof height, overlapping lamps and airborne receivers");
+                    System.out.println("[PASS] Ground light, takeoff, flight layers, wall crossing, roof height, overlapping lamps, airborne receivers and natural-terrain SDF");
                     System.exit(0);
                 }
             }

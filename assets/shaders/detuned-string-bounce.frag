@@ -72,9 +72,11 @@ void main(){
         vec2 openWater = nearWater + axis * (depth * u_tile);
         vec3 incoming = mix(lamps(nearWater), lamps(openWater), 0.65) + vec3(0.35 * u_sun.z);
         vec2 water = nearWater + axis * (0.38 + 0.62 * depth) * d * u_tile;
-        float falloff = (1.0 - smoothstep(0.14, 1.0, d)) * (1.0 - 0.68 * gap);
+        float reach = mix(0.62, 0.42, gap);
+        float ramp = 1.0 - smoothstep(0.02, reach, d);
+        float falloff = ramp * ramp * (1.0 - 0.78 * gap);
         float relief = 0.59 + 0.41 * dot(receiver.rgb, vec3(0.3, 0.6, 0.1));
-        float gain = 0.19 + 1.68 * focus(water, axis);
+        float gain = 0.16 + 1.68 * focus(water, axis);
         // This light is painted under units, before the vanilla night overlay.
         // Compensate for that overlay once, with a finite gain in deep shade.
         float transmit = clamp(1.0 - u_darkness + direct(v_pos * u_tile).a, 0.35, 1.0);

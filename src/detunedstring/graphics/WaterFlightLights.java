@@ -70,13 +70,11 @@ final class WaterFlightLights extends Batch {
             x += offset.x;
             y += offset.y;
         }
-        // Layers encode ordering, not metres. Map the two stock flight
-        // planes to 1.9 and 3.2 tiles, interpolating custom flight layers.
-        float layer = Mathf.clamp((type.flyingLayer - Layer.flyingUnitLow) / (Layer.flyingUnit - Layer.flyingUnitLow));
-        float z = Mathf.lerp(1.9f, 3.2f, layer) * Mathf.clamp(u.elevation);
+        // Use the shared Layer -> altitude mapping across point lights and directional shadows.
+        float z = Sunlight.unitAltitude(u);
         var body = type.shadowRegion != null && type.shadowRegion.found() ? type.shadowRegion : type.region;
         if (body != null && body.found()) {
-            if (z != 1.9f && z != 3.2f) cruising = false;
+            if (z != Sunlight.lowFlightHeight && z != Sunlight.highFlightHeight) cruising = false;
             bodies.add(body);
             poses.add(x, y, u.rotation - 90f, z);
         }
@@ -106,8 +104,8 @@ final class WaterFlightLights extends Batch {
     // lamp is disabled. Keep the highest visible silhouette per light texel.
     void receivers() {
         if (failed || bodies.isEmpty()) return;
-        int w = Mathf.clamp(Core.graphics.getWidth() / 4, 1, 1024);
-        int h = Mathf.clamp(Core.graphics.getHeight() / 4, 1, 1024);
+        int w = Mathf.clamp(Core.graphics.getWidth() / 2, 1, 2048);
+        int h = Mathf.clamp(Core.graphics.getHeight() / 2, 1, 2048);
         try {
             if (air == null) air = new FrameBuffer(w, h);
             else air.resize(w, h);

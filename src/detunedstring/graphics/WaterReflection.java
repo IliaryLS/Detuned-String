@@ -4,20 +4,26 @@ import arc.Core;
 import arc.graphics.Blending;
 import arc.graphics.Color;
 import arc.graphics.Gl;
+import arc.graphics.Texture.TextureFilter;
 import arc.graphics.g2d.Draw;
 import arc.graphics.g2d.TextureRegion;
+import arc.graphics.gl.FrameBuffer;
 import arc.graphics.gl.Shader;
+import arc.math.Angles;
+import arc.math.Mat;
 import arc.math.Mathf;
 import arc.math.geom.Geometry;
 import arc.math.geom.Point2;
 import arc.math.geom.Rect;
 import arc.struct.FloatSeq;
 import arc.struct.Seq;
+import arc.util.Log;
 import arc.util.Time;
 import mindustry.content.Blocks;
 import mindustry.core.World;
 import mindustry.game.Team;
 import mindustry.gen.Building;
+import mindustry.gen.Mechc;
 import mindustry.gen.Unit;
 import mindustry.graphics.Layer;
 import mindustry.graphics.Pal;
@@ -44,15 +50,20 @@ final class WaterReflection extends Shader {
     private static final int bank = 0, lift = 1, silhouette = 2, mirror = 3, exhaust = 4;
     private static final int arms = 5, frozenArms = 6;
     private static final int frozenExhaust = 7;
+    private static final int eraseStock = 8, accumAir = 9, applyAir = 10;
     private final WaterUnderside underside = new WaterUnderside();
     private final WaterArmament weapons = new WaterArmament(underside);
-    private boolean water, ice;
+    final WaterIce iceSurface = new WaterIce();
+    private final Mat savedProj = new Mat();
+    private FrameBuffer airShadow;
+    private boolean noAirShadow;
+    private boolean water, ice, iceRefract;
     private final Seq<Unit> images = new Seq<>();
     private final Seq<ShadowLayer> layers = new Seq<>();
     private final Seq<WaterRipple> waves = new Seq<>();
     private final FloatSeq gains = new FloatSeq();
     private final TextureRegion stencil, circle;
-    private TextureRegion sprite, cellSprite;
+    private TextureRegion sprite, cellSprite, underShadow;
     private Building cover;
     private final Color cellTint = new Color();
     private Color iceOutline = Pal.darkerMetal;
@@ -79,13 +90,22 @@ final class WaterReflection extends Shader {
 
     @Override public void dispose() {
         weapons.clear();
-        underside.clear();
+        underside.dispose();
+        iceSurface.dispose();
+        if (airShadow != null) {
+            airShadow.dispose();
+            airShadow = null;
+        }
         super.dispose();
     }
 
     void clear() {
         weapons.clear();
         underside.clear();
+        if (airShadow != null) {
+            airShadow.dispose();
+            airShadow = null;
+        }
         clearImages();
     }
 
@@ -132,7 +152,7 @@ final class WaterReflection extends Shader {
         boolean reflected = (water || ice) && underside.body(u.type) != null;
         if (reflected) images.add(u);
         if (!u.isFlying() && u.type.shadowElevation <= 0f) return;
-        if (!sun.binary() && !(water && reflected)) return;
+        if (!sun.enabled() && !sun.binary() && !(water && reflected)) return;
         // Match UnitType.draw. Queue one correction per native layer after all of that
         // layer's stock shadows, but before its units, weapons and cell lights.
         boolean airborne = u.elevation > 0.5f || (u.type.flying && u.dead);
@@ -157,7 +177,9 @@ final class WaterReflection extends Shader {
     void schedule(Team team, boolean water, boolean ice) {
         this.water = water;
         this.ice = ice;
+        this.iceRefract = ice && Core.settings.getBool(WaterSettings.iceRefraction, false);
         underside.begin();
+        if (ice) iceSurface.begin();
         clearImages();
         viewer = team;
         float z = Draw.z();
@@ -171,23 +193,42 @@ final class WaterReflection extends Shader {
     }
 
     @Override public void apply() {
-        field.uniforms(this);
-        if (pass != lift) light.uniforms(this);
+        boolean shadowPass = pass == lift || pass == eraseStock || pass == accumAir || pass == applyAir;
+        if (!shadowPass) {
+            field.uniforms(this);
+            light.uniforms(this);
+        }
         setUniformf("u_time", Time.time);
         setUniformf("u_motion", renderer.animateWater ? 1f : 0f);
         setUniformi("u_pass", pass);
         setUniformf("u_shares", sun.shares);
-        float x = UnitType.shadowTX, y = UnitType.shadowTY;
-        setUniformf("u_delta", x - y * sun.castA.x, y - y * sun.castA.y,
-            x - y * sun.castB.x, y - y * sun.castB.y);
+        setUniformf("u_layerShadow", sun.enabled() ? 1f : 0f);
+        setUniformf("u_shadowAlpha", Pal.shadow.a);
+        setUniformf("u_stockShift", UnitType.shadowTX, UnitType.shadowTY);
+        float sunY = UnitType.shadowTY * sun.scale();
+        setUniformf("u_sunCast", sun.castA.x * sunY, sun.castA.y * sunY,
+            sun.castB.x * sunY, sun.castB.y * sunY);
+        if (pass == applyAir || pass == lift) {
+            sun.bindOcclusion(this, 5);
+        } else {
+            setUniformf("u_hasOcclusion", 0f);
+        }
+        if (pass == applyAir) return;
         stencil.texture.bind(1);
         Gl.activeTexture(Gl.texture0);
         setUniformi("u_stencil", 1);
         setUniformf("u_edge", stencil.u, stencil.v, (stencil.u2 - stencil.u) / 3f, (stencil.v2 - stencil.v) / 3f);
         setUniformf("u_tileScale", 1f / tilesize);
-        if (pass == lift || pass == bank) {
-            // The lift and bank passes both reuse the
-            // unused lamp sampler for this building's actual silhouette.
+        setUniformf("u_iceRefract", iceRefract ? 1f : 0f);
+        if (pass == bank || pass == mirror || pass == frozenArms || pass == frozenExhaust) {
+            // Bank uses units 2/3/6/7 for water waves and exposure, leaving unit 5 free;
+            // ice-only passes leave unit 2 free while preserving unit 7 for underside shadows.
+            iceSurface.uniforms(this, pass == bank ? 5 : 2);
+        } else {
+            setUniformf("u_iceGrid", 0f, 0f, 0f);
+        }
+        if (pass == lift || pass == accumAir || pass == bank) {
+            // The shadow and bank passes reuse the unused lamp sampler for this building's silhouette.
             if (cover == null) {
                 setUniformf("u_cover", 0f, 0f, 0f, 0f);
             } else {
@@ -206,7 +247,7 @@ final class WaterReflection extends Shader {
             setUniformf("u_outline", iceOutline.r, iceOutline.g, iceOutline.b);
         } else if (sprite != null) {
             // The cell may live on another atlas page or use a cropped canvas.
-            if (pass != lift && cellSprite != null) {
+            if (!shadowPass && cellSprite != null) {
                 cellSprite.texture.bind(4);
                 Gl.activeTexture(Gl.texture0);
                 setUniformi("u_lamp", 4);
@@ -218,13 +259,28 @@ final class WaterReflection extends Shader {
             } else {
                 setUniformf("u_cellTint", 0f, 0f, 0f, 0f);
             }
+            if (!shadowPass && underShadow != null) {
+                underShadow.texture.bind(7);
+                Gl.activeTexture(Gl.texture0);
+                setUniformi("u_undersideShadow", 7);
+                setUniformf("u_undersideShadowRect", underShadow.u, underShadow.v,
+                    underShadow.u2 - underShadow.u, underShadow.v2 - underShadow.v);
+                float uScale = sprite.scl() / underShadow.scl();
+                setUniformf("u_undersideShadowScale",
+                    uScale * sprite.width / underShadow.width,
+                    uScale * sprite.height / underShadow.height,
+                    0.5f / underShadow.width,
+                    0.5f / underShadow.height);
+            } else {
+                setUniformf("u_undersideShadowRect", 0f, 0f, 0f, 0f);
+            }
             setUniformf("u_pixels", (float)sprite.width, (float)sprite.height);
             setUniformf("u_icon", sprite.u, sprite.v, sprite.u2 - sprite.u, sprite.v2 - sprite.v);
             setUniformf("u_invSize", 1f / (sprite.width * sprite.scl()), 1f / (sprite.height * sprite.scl()));
         }
     }
 
-    // Replace just the water pixels of the stock shadow. No global sprite or palette changes.
+    // Replace airborne shadows in place using true non-duplicate sun occlusion.
     private final class ShadowLayer implements Runnable {
         final float z;
         final Seq<Unit> members = new Seq<>();
@@ -234,7 +290,213 @@ final class WaterReflection extends Shader {
         }
 
         @Override public void run() {
-            drawImages(members, true);
+            if (sun.enabled() && ensureAirShadow()) {
+                drawOcclusionShadows(members);
+            } else {
+                drawImages(members, true);
+            }
+        }
+    }
+
+    private boolean ensureAirShadow() {
+        if (noAirShadow) return false;
+        int w = Mathf.clamp(Core.graphics.getWidth(), 1, 2048);
+        int h = Mathf.clamp(Core.graphics.getHeight(), 1, 2048);
+        if (w <= 0 || h <= 0) return false;
+        try {
+            if (airShadow == null) {
+                airShadow = new FrameBuffer(w, h);
+                airShadow.getTexture().setFilter(TextureFilter.linear);
+            } else if (airShadow.getWidth() != w || airShadow.getHeight() != h) {
+                airShadow.resize(w, h);
+            }
+            return true;
+        } catch (RuntimeException ex) {
+            noAirShadow = true;
+            if (airShadow != null) {
+                airShadow.dispose();
+                airShadow = null;
+            }
+            Log.warn("[detuned-string] Falling back to single-pass airborne shadows: @", ex.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Three-stage true occlusion for airborne shadows:
+     * 1) Algebraically invert all vanilla stock shadows on this layer (exact even when units overlap).
+     * 2) Accumulate Layer-projected, roof-pulled-back sun occlusion per star via GL_MAX (no unit-unit stacking).
+     * 3) Composite once against Sunlight's terrain/building occlusion map (no wall-unit double darkening).
+     */
+    private void drawOcclusionShadows(Seq<Unit> units) {
+        if (units.isEmpty()) return;
+        Blending original = Draw.getBlend();
+        savedProj.set(Draw.proj());
+        Draw.flush();
+        Draw.shader(this);
+        try {
+            // Stage 1: erase vanilla stock shadows cleanly in-place.
+            pass = eraseStock;
+            sprite = cellSprite = underShadow = null;
+            cover = null;
+            Draw.blend(unshadow);
+            for (Unit u : units) projectStockErase(u);
+            Draw.flush();
+
+            // Stage 2: accumulate per-sun airborne occlusion via GL_MAX in screen space.
+            pass = accumAir;
+            sprite = cellSprite = underShadow = null;
+            cover = null;
+            airShadow.begin(Color.clear);
+            try {
+                Draw.proj(savedProj);
+                Draw.blend(Blending.normal);
+                Gl.blendFunc(Gl.one, Gl.one);
+                Gl.blendEquationSeparate(Gl.max, Gl.max);
+                for (Unit u : units) projectAirOcclusion(u);
+                Draw.flush();
+            } finally {
+                Gl.blendEquationSeparate(Gl.funcAdd, Gl.funcAdd);
+                airShadow.end();
+            }
+
+            // Stage 3: composite non-duplicate airborne shadow once over the scene.
+            pass = applyAir;
+            sprite = cellSprite = underShadow = null;
+            cover = null;
+            Draw.proj(0f, 0f, 1f, 1f);
+            Draw.blend(Blending.normal);
+            Blending.normal.apply();
+            for (int k = 0; k < 4; k++) {
+                float u = k < 2 ? 0f : 1f;
+                float v = k == 1 || k == 2 ? 1f : 0f;
+                int q = k * 6;
+                quad[q] = u;
+                quad[q + 1] = v;
+                quad[q + 2] = Color.whiteFloatBits;
+                quad[q + 3] = u;
+                quad[q + 4] = v;
+                quad[q + 5] = Color.whiteFloatBits;
+            }
+            Draw.vert(airShadow.getTexture(), quad, 0, quad.length);
+            Draw.flush();
+        } finally {
+            Draw.shader();
+            Draw.proj(savedProj);
+            sprite = cellSprite = underShadow = null;
+            cover = null;
+            Draw.blend(original);
+            original.apply();
+            Draw.reset();
+            units.clear();
+        }
+    }
+
+    private void projectStockErase(Unit u) {
+        var type = u.type;
+        if (!u.isFlying() && type.shadowElevation <= 0f) return;
+        float alpha = u.shadowAlpha;
+        if (alpha <= 0f) return;
+        TextureRegion r = type.shadowRegion;
+        if (r == null || !r.found()) return;
+        float w = r.width * r.scl(), h = r.height * r.scl();
+        if (w <= 0f || h <= 0f) return;
+        float elevation = Mathf.clamp(u.elevation, type.shadowElevation, 1f) * type.shadowElevationScl * (1f - u.drownTime);
+        float x = u.x + UnitType.shadowTX * elevation, y = u.y + UnitType.shadowTY * elevation;
+        float c = Mathf.cosDeg(u.rotation - 90f), s = Mathf.sinDeg(u.rotation - 90f);
+        int cos = 127 + Math.round(c * 127f), sin = 127 + Math.round(s * 127f);
+        float rx = (Math.abs(c) * w + Math.abs(s) * h) / 2f + 2f;
+        float ry = (Math.abs(s) * w + Math.abs(c) * h) / 2f + 2f;
+        int left = World.toTile(x - rx), right = World.toTile(x + rx);
+        int bottom = World.toTile(y - ry), top = World.toTile(y + ry);
+        boolean prepared = false;
+        float color = Color.toFloatBits(0, 0, 0, (int)(255f * Pal.shadow.a * alpha));
+        for (int j = bottom; j <= top; j++) for (int i = left; i <= right; i++) {
+            Tile tile = world.tile(i, j);
+            if (tile == null || !tile.floor().canShadow ||
+                (state.rules.fog && !fogControl.isVisibleTile(viewer, i, j))) continue;
+            if (!prepared) {
+                material(r, null, null, u);
+                prepared = true;
+            }
+            grid(i, j, 1, 0, cos, sin, 0, -1, 0);
+            for (int q = 0; q < quad.length; q += 6) {
+                float dx = quad[q] - x, dy = quad[q + 1] - y;
+                quad[q + 2] = color;
+                quad[q + 3] = 0.5f + (dx * c + dy * s) / w;
+                quad[q + 4] = 0.5f + (dx * s - dy * c) / h;
+            }
+            Draw.vert(r.texture, quad, 0, quad.length);
+        }
+    }
+
+    private void projectAirOcclusion(Unit u) {
+        var type = u.type;
+        if (!u.isFlying() && type.shadowElevation <= 0f) return;
+        float alpha = u.shadowAlpha;
+        if (alpha <= 0f) return;
+        TextureRegion r = type.shadowRegion;
+        if (r == null || !r.found()) return;
+        float w = r.width * r.scl(), h = r.height * r.scl();
+        if (w <= 0f || h <= 0f) return;
+        float zCast = Sunlight.shadowAltitude(u);
+        if (zCast <= 0.001f) return;
+        float c = Mathf.cosDeg(u.rotation - 90f), s = Mathf.sinDeg(u.rotation - 90f);
+        int cos = 127 + Math.round(c * 127f), sin = 127 + Math.round(s * 127f);
+        boolean aircraft = WaterUnderside.aircraft(type);
+        TextureRegion body = underside.body(type);
+        float rx = (Math.abs(c) * w + Math.abs(s) * h) / 2f + 2f;
+        float ry = (Math.abs(s) * w + Math.abs(c) * h) / 2f + 2f;
+        float minX = u.x - rx, maxX = u.x + rx, minY = u.y - ry, maxY = u.y + ry;
+        float castScale = (zCast / Sunlight.highFlightHeight) * UnitType.shadowTY * sun.scale();
+        if (sun.shares.x > 0f) {
+            float ax = u.x + sun.castA.x * castScale, ay = u.y + sun.castA.y * castScale;
+            minX = Math.min(minX, ax - rx);
+            maxX = Math.max(maxX, ax + rx);
+            minY = Math.min(minY, ay - ry);
+            maxY = Math.max(maxY, ay + ry);
+        }
+        if (sun.shares.y > 0f) {
+            float bx = u.x + sun.castB.x * castScale, by = u.y + sun.castB.y * castScale;
+            minX = Math.min(minX, bx - rx);
+            maxX = Math.max(maxX, bx + rx);
+            minY = Math.min(minY, by - ry);
+            maxY = Math.max(maxY, by + ry);
+        }
+        int left = World.toTile(minX), right = World.toTile(maxX);
+        int bottom = World.toTile(minY), top = World.toTile(maxY);
+        int red = Math.round(Mathf.clamp(zCast / 4f) * 255f);
+        int green = Math.round(Mathf.clamp(alpha) * 255f);
+        boolean prepared = false;
+        for (int j = bottom; j <= top; j++) for (int i = left; i <= right; i++) {
+            Tile tile = world.tile(i, j);
+            boolean wet = water && body != null && receives(tile, false);
+            if (!wet && (tile == null || !tile.floor().canShadow ||
+                (state.rules.fog && !fogControl.isVisibleTile(viewer, i, j)))) continue;
+            int roofH = Sunlight.height(tile, viewer);
+            boolean shapedCover = tile.build != null && WaterVisibility.buildings()
+                && Sunlight.shaped(tile) && Sunlight.profile(tile) != null && (wet || roofH > 0);
+            Building roof = shapedCover ? tile.build : null;
+            if (cover != roof) {
+                Draw.flush();
+                cover = roof;
+            }
+            if (!prepared) {
+                material(r, null, null, u);
+                prepared = true;
+            }
+            int shore = wet ? shore(i, j, false) : 0;
+            int blueFinish = wet ? (aircraft ? 255 : 128) : 0;
+            int liftRoof = Math.min(254, roofH & ~1);
+            grid(i, j, 1, 0, cos, sin, shore, -1, liftRoof);
+            float color = Color.toFloatBits(red, green, blueFinish, 254);
+            for (int q = 0; q < quad.length; q += 6) {
+                float dx = quad[q] - u.x, dy = quad[q + 1] - u.y;
+                quad[q + 2] = color;
+                quad[q + 3] = 0.5f + (dx * c + dy * s) / w;
+                quad[q + 4] = 0.5f + (dx * s - dy * c) / h;
+            }
+            Draw.vert(r.texture, quad, 0, quad.length);
         }
     }
 
@@ -246,22 +508,28 @@ final class WaterReflection extends Shader {
         try {
             Draw.blend(restoreShadow ? unshadow : Blending.normal);
             if (water || restoreShadow) {
-                if (!restoreShadow) drawExhaust(units, false);
+                if (!restoreShadow && !armed) drawExhaust(units, false);
                 if (armed) drawArms(false);
                 pass = restoreShadow ? lift : silhouette;
-                for (Unit u : units) project(u);
+                for (Unit u : units) {
+                    project(u);
+                    if (!restoreShadow) projectMechFeet(u);
+                }
                 Draw.flush();
             }
             if (ice && !restoreShadow) {
-                drawExhaust(units, true);
+                if (!armed) drawExhaust(units, true);
                 if (armed) drawArms(true);
                 pass = mirror;
-                for (Unit u : units) project(u);
+                for (Unit u : units) {
+                    project(u);
+                    projectMechFeet(u);
+                }
                 Draw.flush();
             }
         } finally {
             Draw.shader();
-            sprite = cellSprite = null;
+            sprite = cellSprite = underShadow = null;
             cover = null;
             Draw.blend(original);
             original.apply();
@@ -274,7 +542,7 @@ final class WaterReflection extends Shader {
         if (!circle.found()) return;
         pass = frozen ? frozenExhaust : exhaust;
         sprite = circle;
-        cellSprite = null;
+        cellSprite = underShadow = null;
         for (Unit u : units) if (!u.type.engines.isEmpty()) project(u);
         Draw.flush();
     }
@@ -287,10 +555,12 @@ final class WaterReflection extends Shader {
             Tile t = world.tile(x, y);
             if (!receives(t, frozen)) continue;
             int n = frozen ? 1 : density(x, y), shore = shore(x, y, frozen);
-            float gloss = !frozen ? 0.49f : t.floor() == Blocks.iceSnow ? 0.38f : 0.54f;
+            SurfaceEffects.IceSurface iceSpec = frozen ? SurfaceEffects.iceSurface(t) : null;
+            float gloss = !frozen ? 0.49f : iceSpec != null ? iceSpec.gloss : SurfaceEffects.defaultIceGloss;
             float tint = Color.toFloatBits(1f, 1f, 1f, gloss);
+            int iceSlot = frozen ? iceSurface.slot(t) : -1;
             for (int cell = 0; cell < n * n; cell++) {
-                grid(x, y, n, cell, 0, 0, shore);
+                grid(x, y, n, cell, 0, 0, shore, iceSlot);
                 for (int q = 0; q < quad.length; q += 6) {
                     quad[q + 2] = tint;
                     quad[q + 3] = (quad[q] - weapons.x0) / weapons.width;
@@ -331,61 +601,168 @@ final class WaterReflection extends Shader {
         int side = shade(index - sunKey - 2, t);
         int cos = 127 + Math.round(c * 127f), sin = 127 + Math.round(s * 127f);
         boolean aircraft = WaterUnderside.aircraft(type);
-        int finish = !aircraft ? 0 : (undo || underside.layered(type) ? 255 : 128);
+        boolean dedicated = underside.dedicated(type);
+        boolean layered = underside.layered(type);
+        int finish = undo ? (aircraft ? 255 : 0) : (dedicated ? 128 : (aircraft ? 255 : 0));
         TextureRegion lamp = undo ? null : underside.cell(u);
+        TextureRegion shadow = undo ? null : underside.shadow(type);
 
-        // A cell can extend beyond the hull. Expand the tile search, keeping
-        // the original body coordinates for rotation and wave displacement.
-        // Keep body opacity independent of the size of the cell canvas.
+        // In compatible fallback, a wing light can extend beyond the hull.
+        // Dedicated undersides keep cell lighting strictly inside hull cutouts.
         float bodyRy = (Math.abs(s) * w + Math.abs(c) * h) / 2f;
-        float width = lamp == null ? w : Math.max(w, lamp.width * lamp.scl());
-        float height = lamp == null ? h : Math.max(h, lamp.height * lamp.scl());
-        // Allow space for both components of the normal and stretched lights.
-        float pad = !frozen && !undo && (field.active() || !waves.isEmpty()) ? 5f : 0f;
-        boolean split = undo && sun.binary();
-        if (split) {
-            float tx = UnitType.shadowTX, ty = UnitType.shadowTY;
-            float dx = Math.max(Math.abs(tx - ty * sun.castA.x), Math.abs(tx - ty * sun.castB.x));
-            float dy = Math.max(Math.abs(ty - ty * sun.castA.y), Math.abs(ty - ty * sun.castB.y));
-            pad = 2f + Math.max(dx, dy) * elevation;
-        }
+        float width = !layered || lamp == null ? w : Math.max(w, lamp.width * lamp.scl());
+        float height = !layered || lamp == null ? h : Math.max(h, lamp.height * lamp.scl());
+        // Allow space for both components of the normal and stretched lights,
+        // plus optional crystal micro-refraction offset on ice.
+        float pad = !frozen && !undo && (field.active() || !waves.isEmpty()) ? 5f
+            : (frozen && iceRefract ? 1f : 0f);
+        boolean layerShadow = undo && sun.enabled();
+        float zCast = layerShadow ? Sunlight.shadowAltitude(u) : 0f;
         float rx = (Math.abs(c) * width + Math.abs(s) * height) / 2f + Math.max(2f, pad);
         float ry = (Math.abs(s) * width + Math.abs(c) * height) / 2f + pad;
-        int left = World.toTile(x - rx), right = World.toTile(x + rx);
-        int bottom = World.toTile(y - ry), top = World.toTile(y + ry);
+        float minX = x - rx, maxX = x + rx, minY = y - ry, maxY = y + ry;
+        if (layerShadow) {
+            float castScale = (zCast / Sunlight.highFlightHeight) * UnitType.shadowTY * sun.scale();
+            // Cover u itself (roof pullback), stock shadow (erase) and shifted sun shadow(s).
+            minX = Math.min(minX, u.x - rx);
+            maxX = Math.max(maxX, u.x + rx);
+            minY = Math.min(minY, u.y - ry);
+            maxY = Math.max(maxY, u.y + ry);
+            if (sun.shares.x > 0f) {
+                float ax = u.x + sun.castA.x * castScale, ay = u.y + sun.castA.y * castScale;
+                minX = Math.min(minX, ax - rx);
+                maxX = Math.max(maxX, ax + rx);
+                minY = Math.min(minY, ay - ry);
+                maxY = Math.max(maxY, ay + ry);
+            }
+            if (sun.shares.y > 0f) {
+                float bx = u.x + sun.castB.x * castScale, by = u.y + sun.castB.y * castScale;
+                minX = Math.min(minX, bx - rx);
+                maxX = Math.max(maxX, bx + rx);
+                minY = Math.min(minY, by - ry);
+                maxY = Math.max(maxY, by + ry);
+            }
+        }
+        int left = World.toTile(minX), right = World.toTile(maxX);
+        int bottom = World.toTile(minY), top = World.toTile(maxY);
         boolean prepared = false;
         for (int j = bottom; j <= top; j++) for (int i = left; i <= right; i++) {
             Tile tile = world.tile(i, j);
             boolean wet = water && !frozen && body != null && receives(tile, false);
-            if (split && !wet) {
+            if (layerShadow && !wet) {
                 if (tile == null || !tile.floor().canShadow ||
                     (state.rules.fog && !fogControl.isVisibleTile(viewer, i, j))) continue;
             } else if (frozen ? !receives(tile, true) : !wet) continue;
+            int roofH = layerShadow ? Sunlight.height(tile, viewer) : 0;
             if (undo) {
-                Building roof = wet && WaterVisibility.buildings() ? tile.build : null;
+                boolean shapedCover = tile.build != null && WaterVisibility.buildings()
+                    && Sunlight.shaped(tile) && Sunlight.profile(tile) != null && (wet || roofH > 0);
+                Building roof = shapedCover ? tile.build : null;
                 if (cover != roof) {
                     Draw.flush();
                     cover = roof;
                 }
             }
             if (!prepared) {
-                material(r, lamp, u);
+                material(r, lamp, shadow, u);
                 prepared = true;
             }
-            int n = frozen || undo ? 1 : density(i, j), shore = split && !wet ? 0 : shore(i, j, frozen);
-            // The lift pass has no hull lighting. Use RG for height and coast coverage.
+            int n = frozen || undo ? 1 : density(i, j), shore = layerShadow && !wet ? 0 : shore(i, j, frozen);
+            // In lift pass: R = stock elevation, G = Layer altitude z_cast, B = wet/aircraft flags,
+            // and mix.a carries the receiving roof/cliff height (even byte = height * 100).
             int red = undo ? Math.round(Mathf.clamp(elevation / 4f) * 255f) : fore;
-            int green = undo ? (wet ? 255 : 0) : side;
-            float gloss = undo ? Pal.shadow.a : !frozen ? 0.49f :
-                world.tile(i, j).floor() == Blocks.iceSnow ? 0.38f : 0.54f;
+            int green = undo ? Math.round(Mathf.clamp(zCast / 4f) * 255f) : side;
+            int blueFinish = undo ? (wet ? (aircraft ? 255 : 128) : 0) : finish;
+            SurfaceEffects.IceSurface iceSpec = frozen ? SurfaceEffects.iceSurface(tile) : null;
+            float gloss = undo ? Pal.shadow.a : !frozen ? 0.49f
+                : iceSpec != null ? iceSpec.gloss : SurfaceEffects.defaultIceGloss;
+            int iceSlot = frozen ? iceSurface.slot(tile) : -1;
+            int liftRoof = undo ? Math.min(254, roofH & ~1) : -1;
             for (int cell = 0; cell < n * n; cell++) {
-                grid(i, j, n, cell, cos, sin, shore);
+                grid(i, j, n, cell, cos, sin, shore, iceSlot, liftRoof);
                 for (int q = 0; q < quad.length; q += 6) {
                     float dx = quad[q] - x, dy = quad[q + 1] - y;
                     // The reflecting plane reverses altitude, not map Y. Translate
                     // the footprint without changing its bearing or aspect ratio.
                     float fade = undo ? 1f : Mathf.clamp(0.87f + 0.24f * dy / bodyRy);
-                    quad[q + 2] = Color.toFloatBits(red, green, finish, (int)(255f * gloss * fade * alpha));
+                    quad[q + 2] = Color.toFloatBits(red, green, blueFinish, (int)(255f * gloss * fade * alpha));
+                    quad[q + 3] = 0.5f + (dx * c + dy * s) / w;
+                    quad[q + 4] = 0.5f + (dx * s - dy * c) / h;
+                }
+                Draw.vert(r.texture, quad, 0, quad.length);
+            }
+        }
+    }
+
+    /** Draw animated underside feet and pelvis for boosting support mechs (canBoost = true). */
+    private void projectMechFeet(Unit u) {
+        if (!(u instanceof Mechc mech) || !u.type.canBoost) return;
+        var type = u.type;
+        boolean stock = u.isFlying() || type.shadowElevation > 0f;
+        float alpha = stock ? u.shadowAlpha : 1f;
+        if (alpha <= 0f) return;
+        float y = u.y - WaterUnderside.drop(u);
+        float e = u.elevation;
+        float baseRot = mech.baseRotation();
+        TextureRegion baseRegion = underside.base(type);
+        if (baseRegion != null) {
+            projectPart(u, baseRegion, u.x, y, baseRot - 90f,
+                baseRegion.width * baseRegion.scl(), baseRegion.height * baseRegion.scl(),
+                underside.baseDedicated(type), alpha);
+        }
+        TextureRegion legRegion = underside.leg(type);
+        if (legRegion == null) return;
+        float sin = Mathf.lerp(Mathf.sin(mech.walkExtend(true), 2f / Mathf.PI, 1f), 0f, e);
+        float extension = Mathf.lerp(mech.walkExtend(false), 0f, e);
+        float boostTrns = e * 2f;
+        boolean legDedicated = underside.legDedicated(type);
+        float baseW = legRegion.width * legRegion.scl(), baseH = legRegion.height * legRegion.scl();
+        for (int side : Mathf.signs) {
+            float lx = u.x + Angles.trnsx(baseRot, extension * side - boostTrns, -boostTrns * side);
+            float ly = y + Angles.trnsy(baseRot, extension * side - boostTrns, -boostTrns * side);
+            float lh = baseH * (1f - Math.max(-sin * side, 0f) * 0.5f);
+            float rot = baseRot - 90f + 35f * side * e;
+            projectPart(u, legRegion, lx, ly, rot, baseW * side, lh, legDedicated, alpha);
+        }
+    }
+
+    private void projectPart(Unit u, TextureRegion r, float x, float y, float rot,
+                             float w, float h, boolean dedicated, float alpha) {
+        float absW = Math.abs(w), absH = Math.abs(h);
+        if (absW <= 0.01f || absH <= 0.01f) return;
+        boolean frozen = pass == mirror;
+        float c = Mathf.cosDeg(rot), s = Mathf.sinDeg(rot);
+        float turn = (rot + 90f) / 45f;
+        int index = Mathf.floor(turn);
+        float t = turn - index;
+        int fore = shade(index - sunKey, t);
+        int side = shade(index - sunKey - 2, t);
+        int cos = 127 + Math.round(c * 127f), sin = 127 + Math.round(s * 127f);
+        int finish = dedicated ? 128 : 0;
+        float bodyRy = Math.max(1f, (Math.abs(s) * absW + Math.abs(c) * absH) / 2f);
+        float pad = !frozen && (field.active() || !waves.isEmpty()) ? 5f : (frozen && iceRefract ? 1f : 0f);
+        float rx = (Math.abs(c) * absW + Math.abs(s) * absH) / 2f + Math.max(2f, pad);
+        float ry = (Math.abs(s) * absW + Math.abs(c) * absH) / 2f + pad;
+        int left = World.toTile(x - rx), right = World.toTile(x + rx);
+        int bottom = World.toTile(y - ry), top = World.toTile(y + ry);
+        boolean prepared = false;
+        for (int j = bottom; j <= top; j++) for (int i = left; i <= right; i++) {
+            Tile tile = world.tile(i, j);
+            if (!receives(tile, frozen)) continue;
+            if (!prepared) {
+                material(r, null, null, u);
+                prepared = true;
+            }
+            int n = frozen ? 1 : density(i, j), shore = shore(i, j, frozen);
+            SurfaceEffects.IceSurface iceSpec = frozen ? SurfaceEffects.iceSurface(tile) : null;
+            float gloss = !frozen ? 0.49f : iceSpec != null ? iceSpec.gloss : SurfaceEffects.defaultIceGloss;
+            int iceSlot = frozen ? iceSurface.slot(tile) : -1;
+            for (int cell = 0; cell < n * n; cell++) {
+                grid(i, j, n, cell, cos, sin, shore, iceSlot);
+                for (int q = 0; q < quad.length; q += 6) {
+                    float dx = quad[q] - x, dy = quad[q + 1] - y;
+                    float fade = Mathf.clamp(0.87f + 0.24f * dy / bodyRy);
+                    quad[q + 2] = Color.toFloatBits(fore, side, finish, (int)(255f * gloss * fade * alpha));
                     quad[q + 3] = 0.5f + (dx * c + dy * s) / w;
                     quad[q + 4] = 0.5f + (dx * s - dy * c) / h;
                 }
@@ -415,7 +792,7 @@ final class WaterReflection extends Shader {
     private void flame(float x, float y, float radius, Color color, float alpha) {
         if (radius < 0.02f || color == null || color.a <= 0f) return;
         boolean frozen = pass == frozenExhaust;
-        float extent = radius + (!frozen && (field.active() || !waves.isEmpty()) ? 5f : 0.5f);
+        float extent = radius + (!frozen && (field.active() || !waves.isEmpty()) ? 5f : (frozen && iceRefract ? 1f : 0.5f));
         int left = World.toTile(x - extent), right = World.toTile(x + extent);
         int bottom = World.toTile(y - extent), top = World.toTile(y + extent);
         // Pass the diameter in 8.8 fixed point through the unused rotation
@@ -423,10 +800,12 @@ final class WaterReflection extends Shader {
         int diameter = Math.min(65535, Math.round(radius * 512f));
         float tint = Color.toFloatBits(color.r, color.g, color.b, color.a * 0.66f * alpha);
         for (int j = bottom; j <= top; j++) for (int i = left; i <= right; i++) {
-            if (!receives(world.tile(i, j), frozen)) continue;
+            Tile tile = world.tile(i, j);
+            if (!receives(tile, frozen)) continue;
             int n = frozen ? 1 : density(i, j), shore = shore(i, j, frozen);
+            int iceSlot = frozen ? iceSurface.slot(tile) : -1;
             for (int cell = 0; cell < n * n; cell++) {
-                grid(i, j, n, cell, diameter >> 8, diameter & 255, shore);
+                grid(i, j, n, cell, diameter >> 8, diameter & 255, shore, iceSlot);
                 for (int q = 0; q < quad.length; q += 6) {
                     quad[q + 2] = tint;
                     quad[q + 3] = quad[q] - x;
@@ -438,12 +817,14 @@ final class WaterReflection extends Shader {
     }
 
     // Save the tint before flushing. UnitType.cellColor returns a temporary colour.
-    private void material(TextureRegion body, TextureRegion lamp, Unit u) {
+    private void material(TextureRegion body, TextureRegion lamp, TextureRegion shadow, Unit u) {
         int tint = lamp == null ? 0 : u.type.cellColor(u).rgba();
-        if (sprite == body && cellSprite == lamp && (lamp == null || cellTint.rgba() == tint)) return;
+        if (sprite == body && cellSprite == lamp && underShadow == shadow
+            && (lamp == null || cellTint.rgba() == tint)) return;
         Draw.flush();
         sprite = body;
         cellSprite = lamp;
+        underShadow = shadow;
         if (lamp != null) cellTint.rgba8888(tint);
     }
 
@@ -470,20 +851,33 @@ final class WaterReflection extends Shader {
 
     // Calm tiles cost one quad. Subdivide only near active impacts. Arc reserves
     // the low alpha bit, so encode zero slope at 126 and step by two.
-    private void grid(int x, int y, int n, int cell, int red, int green, int blue) {
+    // On ice tiles (iceSlot >= 0), wave slope is unused; encode 2 * iceSlot instead.
+    private void grid(int x, int y, int n, int cell, int red, int green, int blue, int iceSlot) {
+        grid(x, y, n, cell, red, green, blue, iceSlot, -1);
+    }
+
+    private void grid(int x, int y, int n, int cell, int red, int green, int blue, int iceSlot, int liftRoof) {
         float step = (float)tilesize / n;
         float left = (x - 0.5f) * tilesize + (cell % n) * step;
         float bottom = (y - 0.5f) * tilesize + (cell / n) * step;
         for (int k = 0; k < 4; k++) {
             float px = k < 2 ? left : left + step;
             float py = k == 1 || k == 2 ? bottom + step : bottom;
-            float slope = 0f;
-            if (n > 1) for (int i = 0; i < waves.size; i++) {
-                slope += waves.get(i).slope(px, py) * gains.get(i);
+            int alphaByte;
+            if (liftRoof >= 0) {
+                alphaByte = liftRoof;
+            } else if (iceSlot >= 0) {
+                alphaByte = Math.min(254, iceSlot * 2);
+            } else {
+                float slope = 0f;
+                if (n > 1) for (int i = 0; i < waves.size; i++) {
+                    slope += waves.get(i).slope(px, py) * gains.get(i);
+                }
+                alphaByte = 126 + 2 * Math.round(63f * Mathf.clamp(slope * 10f, -1f, 1f));
             }
             quad[k * 6] = px;
             quad[k * 6 + 1] = py;
-            quad[k * 6 + 5] = Color.toFloatBits(red, green, blue, 126 + 2 * Math.round(63f * Mathf.clamp(slope * 10f, -1f, 1f)));
+            quad[k * 6 + 5] = Color.toFloatBits(red, green, blue, alphaByte);
         }
     }
 
@@ -568,14 +962,16 @@ final class WaterReflection extends Shader {
                 iceOutline = block.outlineColor;
             }
             int n = frozen ? 1 : density(x, y), shore = shore(x, y, frozen);
-            int finish = !frozen ? 0 : world.tile(x, y).floor() == Blocks.iceSnow ? 8 : 4;
+            SurfaceEffects.IceSurface iceSpec = frozen ? SurfaceEffects.iceSurface(receiver) : null;
+            int finish = !frozen ? 0 : (iceSpec != null && iceSpec.gloss < 0.70f ? 8 : 4);
             // Low five bits: receiver origin in building coordinates, biased by
             // two. High bits: three possible occluders. B holds size and finish.
             int mask = blockers(tile, receiver);
             float data = Color.toFloatBits(ox - i + 2 + ((mask & 7) << 5), oy - j + 2 + ((mask >> 3) << 5),
                 (size - 1) * 16 + finish + rot, reach);
+            int iceSlot = frozen ? iceSurface.slot(receiver) : -1;
             for (int cell = 0; cell < n * n; cell++) {
-                grid(x, y, n, cell, spanU, spanV, shore);
+                grid(x, y, n, cell, spanU, spanV, shore, iceSlot);
                 for (int q = 0; q < quad.length; q += 6) {
                     quad[q + 2] = data;
                     quad[q + 3] = r.u;

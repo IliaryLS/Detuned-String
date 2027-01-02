@@ -1645,7 +1645,41 @@ public class WaveUiTest extends ClientLauncher {
             check(sources == 8, "salvo budget: " + sources);
             System.out.println("[PASS] Kept the eight strongest impacts in a salvo of eleven");
             restore();
-            if (!record) System.exit(0);
+            if (!record) {
+                map(false, false);
+                ship = UnitTypes.omura.spawn(Team.sharded, cx, cy - 3 * tilesize);
+                ship.rotation = 0f;
+                if (ship.isCommandable()) ship.command().setStance(UnitStance.holdFire);
+            }
+        }
+        if (!record && t > 18 && t <= 42) {
+            // Shove Omura straight north while its bow stays pointed east.
+            ship.rotation = 0f;
+            ship.vel.set(0f, 1.0f);
+            if (t == 42) {
+                shot("wave-sideways-push");
+                read("input");
+                int bow = 0, stern = 0;
+                float frontY = 0f, rearY = 0f, frontX = 0f;
+                for (int y = -half; y < half; y++) for (int x = -half; x < half; x++) {
+                    int i = index(x, y);
+                    int r = pixels.get(i) & 255, g = pixels.get(i + 1) & 255;
+                    float dx = cx + (x + 0.5f) * spacing - ship.x;
+                    float dy = cy + (y + 0.5f) * spacing - ship.y;
+                    bow += r;
+                    stern += g;
+                    frontY += dy * r;
+                    rearY += dy * g;
+                    frontX += dx * r;
+                }
+                System.out.printf("[SIDEWAYS] bow=%d stern=%d frontY=%.2f rearY=%.2f frontX=%.2f%n",
+                    bow, stern, bow > 0 ? frontY / bow : 0f, stern > 0 ? rearY / stern : 0f, bow > 0 ? frontX / bow : 0f);
+                check(bow > 0 && stern > 0 && frontY / bow > rearY / stern + 4f && Math.abs(frontX / bow) < 4f,
+                    "sideways push wake aligned with bow instead of travel direction");
+                System.out.println("[PASS] Sideways-pushed ship wake follows travel vector rather than bow rotation");
+                System.exit(0);
+            }
+            return;
         }
         if (t == 20) {
             map(false, false, true);

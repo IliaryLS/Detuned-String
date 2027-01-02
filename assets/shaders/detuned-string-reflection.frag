@@ -1,7 +1,12 @@
 #define HIGHP
 uniform sampler2D u_texture;
 uniform int u_pass;
-uniform vec4 u_delta;
+uniform float u_layerShadow;
+uniform float u_shadowAlpha;
+uniform float u_hasOcclusion;
+uniform sampler2D u_sunOcc;
+uniform vec2 u_stockShift;
+uniform vec4 u_sunCast;
 uniform vec2 u_shares;
 uniform float u_darkness;
 uniform vec4 u_lightArea;
@@ -12,6 +17,12 @@ uniform vec4 u_cellRect;
 uniform vec4 u_cover;
 uniform vec4 u_cellScale;
 uniform vec4 u_cellTint;
+uniform sampler2D u_undersideShadow;
+uniform vec4 u_undersideShadowRect;
+uniform vec4 u_undersideShadowScale;
+uniform sampler2D u_ice;
+uniform vec3 u_iceGrid;
+uniform float u_iceRefract;
 uniform sampler2D u_stencil;
 uniform vec4 u_edge;
 uniform float u_tileScale;
@@ -25,6 +36,7 @@ varying vec2 v_bank;
 varying vec4 v_region;
 varying vec4 v_point;
 varying float v_surge;
+varying vec2 v_screen;
 // Scale only the final reflection, leaving wave travel and shadow removal alone.
 const float reflectionStrength = 0.85;
 // WAVE_FIELD
@@ -121,21 +133,19 @@ vec4 bank(float bend, float rise, out float depth){
         }
         if(edge.a < 0.5) discard;
     }
-    depth = clamp((travel - rise * u_tileScale) / reach, 0.0, 1.0);
-    if(v_edge.z < 3.5){
-        // Sample just inside the actual waterline. Keep the first visible
-        // texel if the inset would jump over a thin lip or enter a cutout.
-        float inset = 0.04 + 0.12 * depth;
-        vec2 hit = p + ray * travel;
-        bool west = hit.x < 0.015625;
-        vec2 inner = hit + (west ? vec2(inset, 0.0) : vec2(0.0, inset));
-        // Never sample across the last visible cell into fog.
-        if(v_bank.y < 0.5 || all(equal(floor(hit), floor(inner)))){
-            vec4 pigment = facade(inner);
-            if(pigment.a >= 0.5) edge = pigment;
-        }
-        edge.rgb *= west ? 0.68 : 0.92;
+    depth = clamp((travel - clamp(rise * u_tileScale, -0.30 * reach, 0.30 * reach)) / reach, 0.0, 1.0);
+    // Sample just inside the actual waterline for both water and ice facades.
+    // Keep the first visible texel if the inset would jump over a thin lip or enter a cutout.
+    float inset = 0.04 + 0.12 * depth;
+    vec2 hit = p + ray * travel;
+    bool west = hit.x < 0.015625;
+    vec2 inner = hit + (west ? vec2(inset, 0.0) : vec2(0.0, inset));
+    // Never sample across the last visible cell into fog.
+    if(v_bank.y < 0.5 || all(equal(floor(hit), floor(inner)))){
+        vec4 pigment = facade(inner);
+        if(pigment.a >= 0.5) edge = pigment;
     }
+    edge.rgb *= west ? 0.68 : 0.92;
     return edge;
 }
 
@@ -169,17 +179,69 @@ vec4 cell(vec2 p){
     return vec4(lamp.rgb * lamp.a, lamp.a);
 }
 
+// Water-computed soft underside shadow / belly AO interface for aircraft.
+// Uses optional <unit>-underside-shadow texture when bound; otherwise computes
+// gentle, flat belly softening directly on the water surface.
+float undersideShade(vec2 p, vec2 key){
+    if(u_undersideShadowRect.z > 0.0){
+        vec2 q = (p - 0.5) * u_undersideShadowScale.xy + 0.5;
+        if(min(q.x, q.y) < 0.0 || max(q.x, q.y) >= 1.0) return 0.0;
+        q = clamp(q, u_undersideShadowScale.zw, 1.0 - u_undersideShadowScale.zw);
+        vec4 s = texture2D(u_undersideShadow, u_undersideShadowRect.xy + q * u_undersideShadowRect.zw);
+        float authored = s.a * (1.0 - dot(s.rgb, vec3(0.299, 0.587, 0.114)));
+        float dirMod = 1.0 + clamp(-0.06 * key.x - 0.08 * clamp((p.x - 0.5) * 4.0, -1.0, 1.0) * key.y, -0.10, 0.10);
+        return clamp(authored * dirMod, 0.0, 1.0);
+    }
+
+    vec2 d = u_invSize * 2.2;
+    vec2 dx = vec2(d.x, 0.0), dy = vec2(0.0, d.y);
+    float interior = (
+        iconAlpha(p - dx) + iconAlpha(p + dx) + iconAlpha(p - dy) + iconAlpha(p + dy) +
+        iconAlpha(p - d) + iconAlpha(p + d) + iconAlpha(p + dx - dy) + iconAlpha(p - dx + dy)
+    ) * 0.125;
+    float away = clamp(-0.08 * key.x - 0.10 * clamp((p.x - 0.5) * 4.0, -1.0, 1.0) * key.y, -0.10, 0.14);
+    return clamp(interior * (0.48 + away), 0.0, 0.68);
+}
+
+// Sample the packed ice material map: R=highlight band, G=gloss, B=bandCut.
+vec3 iceMaterial(){
+    if(u_iceGrid.z <= 0.0 || v_surge < 0.5){
+        return vec3(0.0, v_edge.z > 7.5 ? 0.54 : 0.86, 1.0);
+    }
+    float slot = floor(v_surge + 0.5) - 1.0;
+    float col = mod(slot, u_iceGrid.x);
+    float row = floor(slot * u_iceGrid.y);
+    vec2 cell = clamp(fract(v_point.xy * u_tileScale + 0.5), vec2(0.015625), vec2(0.984375));
+    vec2 uv = vec2((col + cell.x) * u_iceGrid.y, (row + cell.y) * u_iceGrid.z);
+    return texture2D(u_ice, uv).rgb;
+}
+
+// Surface glare cuts over diffuse reflections while emissive lights punch through.
+float iceGlare(vec3 mat, float emissive){
+    if(mat.r <= 0.001) return 1.0;
+    float cut = mix(mat.b, max(mat.b, 0.74), clamp(emissive, 0.0, 1.0));
+    return mix(1.0, cut, mat.r);
+}
+
 // Keep the authored colour boundaries. Re-light the palette instead of
 // treating the sprite as a height field. Only the hull supplies armour colours.
-vec4 underside(vec2 p, float mask, float fade, vec2 streak){
+vec4 underside(vec2 p, float mask, float fade, vec2 streak, vec3 iceMat){
+    bool dedicated = v_edge.b > 0.25 && v_edge.b < 0.75;
     // A wing light can sit entirely over a hole in the body sprite.
+    // On dedicated undersides (B=128), solid belly armour occludes dorsal cells
+    // while transparent cutouts inside the underside canvas pass live team cells.
     vec4 lamp = vec4(0.);
     if(u_cellTint.a > 0.){
-        lamp = cell(p);
-        if(dot(streak, streak) > 0.){
-            vec2 d = localShift(streak);
-            lamp = .40 * lamp + .20 * (cell(p - .5*d) + cell(p + .5*d))
-                + .10 * (cell(p - d) + cell(p + d));
+        if(!dedicated || (min(p.x, p.y) >= 0.0 && max(p.x, p.y) < 1.0)){
+            lamp = cell(p);
+            if(dot(streak, streak) > 0.){
+                vec2 d = localShift(streak);
+                lamp = .40 * lamp + .20 * (cell(p - .5*d) + cell(p + .5*d))
+                    + .10 * (cell(p - d) + cell(p + d));
+            }
+            if(dedicated){
+                lamp *= clamp(1.0 - iconAlpha(p) * 1.5, 0.0, 1.0);
+            }
         }
     }
     float coverage = lamp.a + mask * (1. - lamp.a);
@@ -187,9 +249,18 @@ vec4 underside(vec2 p, float mask, float fade, vec2 streak){
 
     vec2 inset = 0.5 / u_pixels;
     vec4 texel = texture2D(u_texture, u_icon.xy + clamp(p, inset, 1.0 - inset) * u_icon.zw);
-    // B=128 is a dedicated underside. Preserve its authored values.
-    if(v_edge.b > 0.25 && v_edge.b < 0.75){
-        return vec4(texel.rgb, mask * fade * 1.17 * reflectionStrength);
+    vec2 key = (v_edge.rg * 255. - 127.) / 127.;
+    float wing = clamp((p.x - .5) * 4., -1., 1.);
+    float glare = u_pass == 3 ? iceGlare(iceMat, lamp.a) : 1.0;
+    // B=128 is a dedicated underside. Keep authored flat belly planes, apply restrained
+    // 45° directional shift and water-computed soft belly shading, then composite cutout cells.
+    if(dedicated){
+        float belly = undersideShade(p, key);
+        vec3 hull = texel.rgb * (0.97 + 0.025 * key.x + 0.045 * wing * key.y);
+        vec3 bellyTint = mix(vec3(1.0), vec3(0.88, 0.92, 0.98), belly * 0.42);
+        hull *= bellyTint * (1.0 - 0.16 * belly);
+        vec3 surface = (hull * mask * (1. - lamp.a) + lamp.rgb) / coverage;
+        return vec4(surface, coverage * fade * glare * 1.17 * reflectionStrength);
     }
     vec3 dark = vec3(110.,112.,128.) / 255.;
     vec3 base = vec3(152.,154.,164.) / 255.;
@@ -198,26 +269,30 @@ vec4 underside(vec2 p, float mask, float fade, vec2 streak){
     float chroma = max(max(texel.r,texel.g),texel.b) - min(min(texel.r,texel.g),texel.b);
     float band = smoothstep(.50,.55,texel.g) + smoothstep(.64,.69,texel.g) - 1.;
     float paint = smoothstep(.12,.22,chroma);
-    vec2 key = (v_edge.rg * 255. - 127.) / 127.;
-    float wing = clamp((p.x - .5) * 8., -1., 1.);
-    float value = band * (.72 + .26 * key.x) + wing * key.y * (.68 - .34 * abs(band));
+    float wingFull = clamp((p.x - .5) * 8., -1., 1.);
+    float value = band * (.72 + .26 * key.x) + wingFull * key.y * (.68 - .34 * abs(band));
     vec3 steel = mix(base, dark, clamp(-value, 0., 1.));
     steel = mix(steel, light, clamp(value, 0., 1.));
     float outline = 1. - smoothstep(.32,.405,texel.g);
     steel = mix(steel, vec3(74.,75.,83.) / 255., outline);
-    vec3 pigment = texel.rgb * (.95 + .05 * key.x + .12 * wing * key.y);
+    vec3 pigment = texel.rgb * (.95 + .05 * key.x + .12 * wingFull * key.y);
     vec3 finish = mix(base, pigment, v_edge.b * texel.a);
     steel = mix(steel, finish, paint);
+    if(v_edge.b > 0.75){
+        float belly = undersideShade(p, key);
+        vec3 bellyTint = mix(vec3(1.0), vec3(0.88, 0.92, 0.98), belly * 0.42);
+        steel *= bellyTint * (1.0 - 0.16 * belly);
+    }
 
     vec3 surface = (steel * mask * (1. - lamp.a) + lamp.rgb) / coverage;
-    return vec4(surface, coverage * fade * 1.17 * reflectionStrength);
+    return vec4(surface, coverage * fade * glare * 1.17 * reflectionStrength);
 }
 
-// Transform a shadow displacement to sprite UVs, including the inverted V.
-float shifted(vec2 offset){
+// Transform a world-space shadow displacement to sprite UVs, including the inverted V.
+float shiftedWorld(vec2 offset){
     vec2 cs = v_region.zw;
     vec2 d = vec2(dot(offset, cs), dot(offset, vec2(cs.y, -cs.x)));
-    return iconAlpha(v_region.xy + d * u_invSize * (4.0 * v_edge.r));
+    return iconAlpha(v_region.xy + d * u_invSize);
 }
 
 // Weapons, mounted parts and projectiles were composed before fading. Filter
@@ -231,6 +306,28 @@ vec4 armament(vec2 offset, float fade, float spread){
 }
 
 void reflectSurface(){
+    if(u_pass == 10){
+        // Composite max-accumulated airborne occlusion once using exact per-star max darkness
+        // against Sunlight's terrain/building occlusion map: zero double-darkening inside wall shadows.
+        vec2 airOcc = texture2D(u_texture, v_region.xy).rg;
+        if(max(airOcc.x, airOcc.y) <= 0.002) discard;
+        vec2 wallOcc = u_hasOcclusion > 0.5 ? texture2D(u_sunOcc, v_region.xy).rg : vec2(0.0);
+        vec2 dWall = 0.40 * wallOcc;
+        vec2 dAir = u_shadowAlpha * airOcc;
+        float baseDark = dot(dWall, u_shares);
+        float finalDark = dot(max(dWall, dAir), u_shares);
+        float extra = max(0.0, finalDark - baseDark) / max(0.01, 1.0 - baseDark);
+        if(extra <= 0.001) discard;
+        gl_FragColor = vec4(0.0, 0.0, 0.0, extra);
+        return;
+    }
+    if(u_pass == 8){
+        // Stage 1: algebraically invert vanilla stock airborne shadow in-place.
+        float mask = iconAlpha(v_region.xy) * v_point.w;
+        float change = mask / max(0.001, 1.0 - mask);
+        gl_FragColor = vec4(vec3(change), 0.0);
+        return;
+    }
     // Most of a multi-tile building is opaque. Reject it before evaluating
     // the wave field. Unit mirrors sit below the rendered roof.
     if(u_pass == 0 && min(v_edge.x, v_edge.y) > -0.5){
@@ -238,17 +335,57 @@ void reflectSurface(){
         if(facade(p).a >= 0.5) discard;
     }
     float wet = waterWeight();
+    if(u_pass == 9){
+        // Stage 2: accumulate Layer-projected, roof-pulled-back sun occlusion per star via GL_MAX.
+        float roofMask = u_cover.z > 0.0 ? roof(v_point.xy) : (v_surge > 0.001 ? 1.0 : 0.0);
+        float wetFlag = step(0.25, v_edge.b);
+        float airFlag = step(0.75, v_edge.b);
+        float wetArea = wet * wetFlag * (1.0 - (u_cover.z > 0.0 ? roofMask : 0.0));
+        float zCast = 4.0 * v_edge.r;
+        float zRecv = v_surge * roofMask;
+        float drop = zCast - zRecv;
+        float above = smoothstep(0.0, 0.15, drop);
+        if(above <= 0.001) discard;
+        float eNew = drop / 3.2;
+        float sA = u_shares.x > 0.0 ? shiftedWorld(-u_sunCast.xy * eNew) : 0.0;
+        float sB = u_shares.y > 0.0 ? shiftedWorld(-u_sunCast.zw * eNew) : 0.0;
+        float weight = v_edge.g * above * (1.0 - wetArea * (1.0 - 0.12 * airFlag));
+        gl_FragColor = vec4(sA * weight, sB * weight, 0.0, 1.0);
+        return;
+    }
     if(u_pass == 1){
-        // Undo the stock projection in place. Fade its removal at the actual
-        // shoreline, independently of the vertical reflection's coordinates.
-        // A faint directional shadow under aircraft still indicates altitude.
-        if(u_cover.z > 0.0) wet *= 1.0 - roof(v_point.xy);
+        // Single-pass fallback (or directional shadows off): undo stock shadow and
+        // apply water attenuation / non-duplicate wall occlusion.
+        float roofMask = u_cover.z > 0.0 ? roof(v_point.xy) : (v_surge > 0.001 ? 1.0 : 0.0);
+        float wetFlag = step(0.25, v_edge.b);
+        float airFlag = step(0.75, v_edge.b);
+        float wetArea = wet * wetFlag * (1.0 - (u_cover.z > 0.0 ? roofMask : 0.0));
         float mask = iconAlpha(v_region.xy) * v_point.w;
         float target = mask;
-        if(u_shares.y > 0.0 || u_shares.x < 1.0){
-            target = dot(vec2(shifted(u_delta.xy), shifted(u_delta.zw)), u_shares) * v_point.w;
+        if(u_layerShadow > 0.5){
+            float zCast = 4.0 * v_edge.g;
+            float zRecv = v_surge * roofMask;
+            float drop = zCast - zRecv;
+            float above = smoothstep(0.0, 0.15, drop);
+            if(above <= 0.001){
+                target = 0.0;
+            }else{
+                float eStock = 4.0 * v_edge.r;
+                float eNew = max(0.0, drop) / 3.2;
+                vec2 stockVec = u_stockShift * eStock;
+                vec2 wallOcc = u_hasOcclusion > 0.5 ? texture2D(u_sunOcc, v_screen).rg : vec2(0.0);
+                vec2 airOcc = vec2(
+                    u_shares.x > 0.0 ? shiftedWorld(stockVec - u_sunCast.xy * eNew) : 0.0,
+                    u_shares.y > 0.0 ? shiftedWorld(stockVec - u_sunCast.zw * eNew) : 0.0
+                ) * above;
+                vec2 dWall = 0.40 * wallOcc;
+                vec2 dAir = v_point.w * airOcc;
+                float baseDark = dot(dWall, u_shares);
+                float finalDark = dot(max(dWall, dAir), u_shares);
+                target = max(0.0, finalDark - baseDark) / max(0.01, 1.0 - baseDark);
+            }
         }
-        target *= 1.0 - v_edge.g * wet * (1.0 - 0.12 * v_edge.b);
+        target *= 1.0 - wetArea * (1.0 - 0.12 * airFlag);
         // Destination already contains (1-mask). Correct that factor once,
         // before drawing the aircraft. Neither light duplicates the reflection.
         float change = (mask - target) / (1.0 - mask);
@@ -256,27 +393,40 @@ void reflectSurface(){
         return;
     }
     if(u_pass == 7){
-        float flame = iconAlpha(.5 + v_region.xy * v_region.z);
-        gl_FragColor = vec4(v_edge.rgb, flame * v_point.w * wet * reflectionStrength);
+        vec3 iceMat = iceMaterial();
+        vec2 shift = vec2(-0.38, -0.38) * (iceMat.r * u_iceRefract);
+        float flame = iconAlpha(.5 + (v_region.xy + shift) * v_region.z);
+        float glare = iceGlare(iceMat, 1.0);
+        gl_FragColor = vec4(v_edge.rgb, flame * v_point.w * wet * glare * reflectionStrength);
         return;
     }
     if(u_pass == 6){
-        gl_FragColor = armament(vec2(0.), wet, 0.);
+        vec3 iceMat = iceMaterial();
+        vec2 shift = vec2(-0.38, -0.38) * (iceMat.r * u_iceRefract);
+        vec4 arm = armament(shift, wet, 0.);
+        float hi = max(arm.r, max(arm.g, arm.b));
+        float lo = min(arm.r, min(arm.g, arm.b));
+        float glow = smoothstep(0.76, 0.94, hi) * max(smoothstep(0.35, 0.65, hi - lo), smoothstep(0.86, 0.96, lo));
+        arm.a *= iceGlare(iceMat, glow);
+        gl_FragColor = arm;
         return;
     }
     if(u_pass == 3){
-        // A single sprite texel of antialiasing, no wave displacement on ice.
-        float mask = softMask(v_region.xy, 0.25, 0.45);
-        gl_FragColor = underside(v_region.xy, mask, wet * v_point.w, vec2(0.));
+        // Crisp 1:1 silhouette with highlight-band cut-over and optional diagonal crystal refraction.
+        vec3 iceMat = iceMaterial();
+        vec2 uv = v_region.xy + localShift(vec2(-0.38, -0.38) * (iceMat.r * u_iceRefract));
+        float mask = iconAlpha(uv);
+        gl_FragColor = underside(uv, mask, wet * v_point.w, vec2(0.), iceMat);
         return;
     }
     if(u_pass == 0 && v_edge.z > 3.5){
         float distance;
-        // The hit test already resolved coverage. Stretching the alpha of
-        // the first filtered texel down the mirror would stripe the bevel.
-        bank(0.0, 0.0, distance);
-        float gloss = v_edge.z > 7.5 ? 0.38 : 0.54;
-        gl_FragColor = vec4(u_outline, reflectionStrength * gloss * wet * (1.0 - smoothstep(0.69, 1.0, distance)));
+        vec3 iceMat = iceMaterial();
+        // Reflect the real building facade on ice, with highlight-band cut-over and optional micro-refraction.
+        vec4 edge = bank(0.28 * iceMat.r * u_iceRefract, 0.0, distance);
+        float fade = 1.0 - smoothstep(0.45, 1.0, distance);
+        float glare = iceGlare(iceMat, 0.0);
+        gl_FragColor = vec4(edge.rgb, reflectionStrength * iceMat.g * glare * wet * edge.a * fade);
         return;
     }
 
@@ -319,7 +469,7 @@ void reflectSurface(){
         }
         vec2 uv = v_region.xy + localShift(drift);
         float mask = softMask(uv, 0.42 + 0.23 * rough, 0.60 + 0.18 * rough);
-        gl_FragColor = underside(uv, mask, v_point.w * wet * visibility, streak);
+        gl_FragColor = underside(uv, mask, v_point.w * wet * visibility, streak, vec3(0.0, 1.0, 1.0));
         return;
     }
     float depth;
@@ -335,7 +485,7 @@ void reflectSurface(){
 // Apply that same factor to the mirror only, never to the shadow correction.
 void main(){
     reflectSurface();
-    if(u_pass != 1 && u_darkness > 0.0){
+    if(u_pass != 1 && u_pass < 8 && u_darkness > 0.0){
         vec2 uv = (v_point.xy - u_lightArea.xy) * u_lightArea.zw;
         float local = 0.0;
         if(u_lightArea.z > 0.0 && all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))){

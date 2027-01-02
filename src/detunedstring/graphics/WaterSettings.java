@@ -17,6 +17,7 @@ import mindustry.ui.dialogs.SettingsMenuDialog.SettingsTable.SliderSetting;
 final class WaterSettings {
     static final String waterReflections = "detuned-string-reflections";
     static final String iceReflections = "detuned-string-ice-reflections";
+    static final String iceRefraction = "detuned-string-ice-refraction";
     static final String airCompat = "detuned-string-air-reflection-compat";
     static final String bulletReflections = "detuned-string-bullet-reflections";
     static final String bankLength = "detuned-string-building-reflection-length";
@@ -82,6 +83,7 @@ final class WaterSettings {
         }
         panel.reflectionCheck(table, waterReflections, true);
         panel.reflectionCheck(table, iceReflections, true);
+        panel.reflectionCheck(table, iceRefraction, false);
         panel.reflectionCheck(table, airCompat, true);
         panel.reflectionCheck(table, bulletReflections, true);
         panel.reflectionCheck(table, WaterLight.setting, false);

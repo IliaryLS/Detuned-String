@@ -14,6 +14,8 @@ import arc.math.Mat;
 import arc.math.Mathf;
 import arc.math.geom.Point2;
 import arc.math.geom.Rect;
+import arc.struct.IntFloatMap;
+import arc.struct.IntSeq;
 import arc.struct.IntSet;
 import arc.struct.Seq;
 import arc.util.Log;
@@ -25,6 +27,7 @@ import mindustry.entities.part.RegionPart;
 import mindustry.entities.part.ShapePart;
 import mindustry.entities.units.WeaponMount;
 import mindustry.game.Team;
+import mindustry.gen.Building;
 import mindustry.gen.Bullet;
 import mindustry.gen.Groups;
 import mindustry.gen.Unit;
@@ -42,7 +45,12 @@ final class WaterArmament {
     private final Mat saved = new Mat();
     private final Rect view = new Rect();
     private final Seq<Unit> armed = new Seq<>();
+    private final Seq<Unit> propelled = new Seq<>();
     private final Seq<Bullet> rounds = new Seq<>();
+    private final IntFloatMap bulletDrops = new IntFloatMap();
+    private final IntSet liveBullets = new IntSet();
+    private final IntSeq staleBullets = new IntSeq();
+    private TextureRegion circle;
     final IntSet tiles = new IntSet();
     private boolean unavailable;
     private int left, right, bottom, top;
@@ -57,12 +65,61 @@ final class WaterArmament {
         if (buffer != null) buffer.dispose();
         buffer = null;
         armed.clear();
+        propelled.clear();
         rounds.clear();
+        bulletDrops.clear();
+        liveBullets.clear();
+        staleBullets.clear();
         tiles.clear();
     }
 
-    private static float drop(BasicBulletType type) {
-        return Mathf.clamp(type.width * 0.6f, 1.5f, 4f);
+    private static float defaultDrop(BasicBulletType type) {
+        float w = type instanceof LaserBoltBulletType bolt ? bolt.width : type.width;
+        return Mathf.clamp(w * 0.6f, 1.5f, 4f);
+    }
+
+    private float launchDrop(Bullet b, BasicBulletType t) {
+        float drop0 = bulletDrops.get(b.id, -1f);
+        if (drop0 >= 0f) return drop0;
+        if (b.owner instanceof Unit shooter && shooter.type != null) {
+            drop0 = Math.max(0f, WaterUnderside.drop(shooter));
+        } else if (b.owner instanceof Building bld && bld.block != null) {
+            drop0 = Mathf.clamp(Math.max(defaultDrop(t), bld.block.size * 1.4f), 1.5f, 5.5f);
+        } else {
+            drop0 = defaultDrop(t);
+        }
+        bulletDrops.put(b.id, drop0);
+        return drop0;
+    }
+
+    private float drop(Bullet b, BasicBulletType t) {
+        float drop0 = launchDrop(b, t);
+        // Pure anti-air shots stay at the shooter's reflection offset; ground-capable
+        // shots (including dual air+ground) converge onto the projectile over lifetime.
+        if (t.collidesAir && !t.collidesGround) return drop0;
+        return b.lifetime > 0f ? drop0 * Mathf.clamp(b.fout()) : 0f;
+    }
+
+    private void pruneBulletDrops() {
+        if (bulletDrops.isEmpty()) return;
+        if (Groups.bullet.isEmpty()) {
+            bulletDrops.clear();
+            return;
+        }
+        if (bulletDrops.size <= Math.max(128, Groups.bullet.size() * 2)) return;
+        liveBullets.clear();
+        Groups.bullet.each(b -> liveBullets.add(b.id));
+        staleBullets.clear();
+        var keys = bulletDrops.keys();
+        while (keys.hasNext) {
+            int id = keys.next();
+            if (!liveBullets.contains(id)) staleBullets.add(id);
+        }
+        for (int i = 0; i < staleBullets.size; i++) {
+            bulletDrops.remove(staleBullets.get(i), 0f);
+        }
+        liveBullets.clear();
+        staleBullets.clear();
     }
 
     private boolean collect(float x, float y, float radius, boolean water, boolean ice) {
@@ -95,31 +152,52 @@ final class WaterArmament {
         right = Math.min(world.width() - 1, World.toTile(view.x + view.width) + 1);
         top = Math.min(world.height() - 1, World.toTile(view.y + view.height) + 1);
         armed.clear();
+        propelled.clear();
         rounds.clear();
         tiles.clear();
         for (Unit u : units) {
-            if (u.mounts.length == 0 || u.dead || !underside.layered(u.type)) continue;
+            if (u.dead || underside.body(u.type) == null) continue;
+            float drop = WaterUnderside.drop(u);
+            if (!u.type.engines.isEmpty()) {
+                boolean stock = u.isFlying() || u.type.shadowElevation > 0f;
+                float alpha = stock ? u.shadowAlpha : 1f;
+                float scale = u.type.useEngineElevation ? u.elevation : 1f;
+                if (alpha > 0f && scale > 0.0001f) {
+                    float ext = 0f;
+                    for (var e : u.type.engines) {
+                        ext = Math.max(ext, Mathf.len(e.x, e.y) + e.radius * 1.35f * scale);
+                    }
+                    if (ext > 0f && collect(u.x, u.y - drop, ext + 4f, water, ice)) propelled.add(u);
+                }
+            }
+            if (u.mounts.length == 0) continue;
+            boolean skipTop = WaterUnderside.aircraft(u.type) && underside.dedicated(u.type);
             float extent = 0f;
             for (WeaponMount m : u.mounts) {
                 var w = m.weapon;
+                if (skipTop && w.top) continue;
                 float r = Math.max(radius(w.region), Math.max(radius(w.outlineRegion), radius(w.cellRegion)));
                 if (!w.parts.isEmpty()) r = Math.max(r, u.hitSize);
                 if (r > 0f) extent = Math.max(extent, Mathf.len(w.x, w.y) + r + Math.abs(w.recoil));
             }
-            if (extent > 0f && collect(u.x, u.y - WaterUnderside.drop(u), extent + 4f, water, ice)) armed.add(u);
+            if (extent > 0f && collect(u.x, u.y - drop, extent + 4f, water, ice)) armed.add(u);
         }
         // A shot can cross the camera after the shooter has left the screen.
         // Use the live spatial index, never replay a shoot effect or draw callback.
         if (Core.settings.getBool(WaterSettings.bulletReflections, true) && !Groups.bullet.isEmpty()) {
             view.grow(32f);
+            view.height += 48f;
             Groups.bullet.intersect(view.x, view.y, view.width, view.height, b -> {
                 if (!(b.type instanceof BasicBulletType t) || t.underwater || !b.isAdded() || b.absorbed
                     || b.inFogTo(viewer) || (state.rules.fog && !fogControl.isVisible(viewer, b.x, b.y))) return;
                 if (!(t instanceof LaserBoltBulletType) && !found(t.frontRegion) && !found(t.backRegion)) return;
-                float radius = Mathf.len(t.width, t.height) * 0.5f + 4f;
-                if (collect(b.x, b.y - drop(t), radius, water, ice)) rounds.add(b);
+                float bw = t instanceof LaserBoltBulletType bolt ? Math.max(t.width, bolt.width) : t.width;
+                float bh = t instanceof LaserBoltBulletType bolt ? Math.max(t.height, bolt.height) : t.height;
+                float radius = Mathf.len(bw, bh) * 0.5f + 4f;
+                if (collect(b.x, b.y - drop(b, t), radius, water, ice)) rounds.add(b);
             });
         }
+        pruneBulletDrops();
         if (tiles.isEmpty()) return false;
 
         // Snap to world pixels, limit the offscreen texture to one 2048² page.
@@ -159,6 +237,7 @@ final class WaterArmament {
         height = buffer.getHeight() * tilesize / pitch;
         render(units);
         armed.clear();
+        propelled.clear();
         rounds.clear();
         return true;
     }
@@ -173,9 +252,14 @@ final class WaterArmament {
             Draw.proj(x0, y0, width, height);
             Draw.reset();
             Draw.blend();
+            if (circle == null) circle = Core.atlas.find("circle");
+            if (found(circle)) {
+                for (Unit u : propelled) exhaust(u, u.y - WaterUnderside.drop(u));
+            }
             for (Unit u : armed) {
                 float y = u.y - WaterUnderside.drop(u);
-                for (WeaponMount m : u.mounts) weapon(u, m, y);
+                boolean skipTop = WaterUnderside.aircraft(u.type) && underside.dedicated(u.type);
+                for (WeaponMount m : u.mounts) if (!skipTop || !m.weapon.top) weapon(u, m, y);
             }
             for (Bullet b : rounds) projectile(b, (BasicBulletType)b.type);
             // Sorted SpriteBatch does not flush on blend changes inside a
@@ -183,10 +267,14 @@ final class WaterArmament {
             Draw.flush();
             Draw.blend(erase);
             for (Unit u : units) {
+                var body = underside.body(u.type);
+                if (body == null) continue;
                 float y = u.y - WaterUnderside.drop(u);
-                Draw.rect(underside.body(u.type), u.x, y, u.rotation - 90f);
-                var cell = underside.cell(u);
-                if (cell != null) Draw.rect(cell, u.x, y, u.rotation - 90f);
+                Draw.rect(body, u.x, y, u.rotation - 90f);
+                if (underside.layered(u.type)) {
+                    var cell = underside.cell(u);
+                    if (cell != null) Draw.rect(cell, u.x, y, u.rotation - 90f);
+                }
             }
             Draw.flush();
         } finally {
@@ -201,9 +289,36 @@ final class WaterArmament {
         }
     }
 
+    private void exhaust(Unit u, float y) {
+        var type = u.type;
+        boolean stock = u.isFlying() || type.shadowElevation > 0f;
+        float alpha = stock ? u.shadowAlpha : 1f;
+        float scale = type.useEngineElevation ? u.elevation : 1f;
+        if (alpha <= 0f || scale <= 0.0001f) return;
+        float angle = u.rotation - 90f, c = Mathf.cosDeg(angle), s = Mathf.sinDeg(angle);
+        Color outer = type.engineColor == null ? u.team.color : type.engineColor;
+        for (var e : type.engines) {
+            float radius = (e.radius + Mathf.absin(arc.util.Time.time, 2f, e.radius / 4f)) * scale;
+            if (radius < 0.02f) continue;
+            float px = u.x + c * e.x - s * e.y, py = y + s * e.x + c * e.y;
+            Color col = e.color == null ? outer : e.color;
+            if (col != null && col.a > 0f) {
+                Draw.color(col, col.a * alpha);
+                Draw.rect(circle, px, py, radius * 2f, radius * 2f);
+            }
+            if (type.engineColorInner != null && type.engineColorInner.a > 0f) {
+                float ix = px - Mathf.cosDeg(angle + e.rotation) * radius / 4f;
+                float iy = py - Mathf.sinDeg(angle + e.rotation) * radius / 4f;
+                Draw.color(type.engineColorInner, type.engineColorInner.a * alpha);
+                Draw.rect(circle, ix, iy, radius, radius);
+            }
+        }
+        Draw.reset();
+    }
+
     // Only the two sprite layers and bolt core. No trails, lights or muzzle flashes.
     private void projectile(Bullet b, BasicBulletType t) {
-        float y = b.y - drop(t);
+        float y = b.y - drop(b, t);
         float remaining = t.shrinkInterp.apply(b.fout());
         float w = t.width * Mathf.lerp(1f, remaining, t.shrinkX);
         float h = t.height * Mathf.lerp(1f, remaining, t.shrinkY);
@@ -220,12 +335,12 @@ final class WaterArmament {
             Draw.rect(t.frontRegion, b.x, y, w, h, angle);
         }
         Draw.reset();
-        if (t instanceof LaserBoltBulletType) {
+        if (t instanceof LaserBoltBulletType bolt) {
             Draw.color(t.backColor);
-            Lines.stroke(t.width);
-            Lines.lineAngleCenter(b.x, y, b.rotation(), t.height);
+            Lines.stroke(bolt.width);
+            Lines.lineAngleCenter(b.x, y, b.rotation(), bolt.height);
             Draw.color(t.frontColor);
-            Lines.lineAngleCenter(b.x, y, b.rotation(), t.height * 0.5f);
+            Lines.lineAngleCenter(b.x, y, b.rotation(), bolt.height * 0.5f);
             Draw.reset();
         }
     }

@@ -41,6 +41,7 @@ public final class WaterRenderer {
     private final Rand drops = new Rand(0L);
     private Shader wake;
     private final Sunlight sunlight;
+    private final WaterSkybox skybox = new WaterSkybox();
     private final WaterLightRays rays = new WaterLightRays();
     private final WaterLight light = new WaterLight();
     private final WaterBounce bounce;
@@ -77,7 +78,8 @@ public final class WaterRenderer {
         this.submerged = submerged;
         this.concealed = concealed;
         sunlight = new Sunlight(sky);
-        waves = new WaterWaves(surface, contacts, sunlight);
+        sunlight.setSkybox(skybox);
+        waves = new WaterWaves(surface, contacts, sunlight, skybox);
         bounce = new WaterBounce(waves, sunlight, light);
         Events.on(EventType.ClientLoadEvent.class, e -> {
             WaterVisibility.install();
@@ -99,6 +101,7 @@ public final class WaterRenderer {
                 Log.warn("[detuned-string] Using simple wreck fragments: @", ex.getMessage());
             }
             sunlight.load();
+            skybox.load();
             try {
                 reflection = new WaterReflection(surface, waves, sunlight, light);
             } catch (RuntimeException ex) {
@@ -114,16 +117,25 @@ public final class WaterRenderer {
                     table.sliderPref(Sunlight.lengthSetting, 100, 50, 150, 5, value -> value + "%");
                     table.checkPref(Sunlight.solarSetting, true);
                     if (sunlight.lightingPack) table.checkPref(Sunlight.binarySetting, false);
+                    table.checkPref(WaterSkybox.setting, true);
+                    table.sliderPref(WaterSkybox.strengthSetting, 100, 25, 150, 5, value -> value + "%");
+                    table.checkPref(WaterSkybox.backdropSetting, true);
                 });
         });
         Events.on(EventType.UnitDestroyEvent.class, e -> impact(e.unit));
         Events.on(EventType.ResetEvent.class, e -> clear());
-        Events.on(EventType.WorldLoadEvent.class, e -> clear());
+        Events.on(EventType.WorldLoadEvent.class, e -> {
+            clear();
+            rays.onWorldLoad();
+        });
+        Events.on(EventType.TilePreChangeEvent.class, e -> rays.onTilePreChange(e.tile));
+        Events.on(EventType.TileChangeEvent.class, e -> rays.onTileChange(e.tile));
         Events.on(EventType.DisposeEvent.class, e -> {
             restoreTrails();
             clear();
             crash.dispose();
             if (wreckShader != null) wreckShader.dispose();
+            skybox.dispose();
             sunlight.dispose();
             waves.dispose();
             if (reflection != null) reflection.dispose();
@@ -167,6 +179,7 @@ public final class WaterRenderer {
         light.clear();
         bounce.dispose();
         rays.dispose();
+        skybox.clear();
         sunlight.clear();
         waves.clear();
         ordnance.clear();
@@ -257,6 +270,7 @@ public final class WaterRenderer {
 
     private void draw() {
         if (player == null || !state.isGame()) return;
+        skybox.updateSpaceBackdrop();
         if (!WaterSettings.enabled()) {
             if (viewer != null) clear();
             return;
@@ -270,11 +284,12 @@ public final class WaterRenderer {
         ice = reflection != null && Core.settings.getBool(WaterSettings.iceReflections, true);
         float z = Draw.z(), stroke = Lines.getStroke();
         Draw.z(Layer.debris - 1.2f);
+        skybox.update(sunlight, skybox.enabled());
         sunlight.schedule(viewer, reflect ? reflection::replaces : null);
         rays.schedule(viewer);
         boolean indirect = bounce.schedule(viewer);
-        light.begin(reflect || ice, indirect);
-        if (reflection != null && (reflect || ice || sunlight.binary())) reflection.schedule(viewer, reflect, ice);
+        light.begin(reflect || ice || skybox.enabled(), indirect);
+        if (reflection != null && (reflect || ice || sunlight.enabled() || sunlight.binary())) reflection.schedule(viewer, reflect, ice);
         contacts.begin(now);
         if (WaterVisibility.units()) {
             Groups.unit.intersect(view.x, view.y, view.width, view.height, this::unit);
@@ -317,7 +332,11 @@ public final class WaterRenderer {
         if (!wrecks.isEmpty()) Draw.draw(Layer.debris - 0.4f, this::drawWrecks);
         if (Fx.ripple.shouldCreate()) Events.fire(WaterInteraction.class, contacts);
         ordnance.flush(this);
-        boolean gpu = waves.schedule(now, sailing);
+        boolean gpu = waves.schedule(now, sailing, reflect);
+        boolean waterSkyFallback = !waves.available();
+        if (skybox.enabled()) {
+            skybox.scheduleSurface(viewer, surface, waterSkyFallback, true, reflection != null ? reflection.iceSurface : null, light);
+        }
         if (!gpu && sailing && wake != null) Draw.draw(Layer.debris - 0.65f, this::drawWakes);
         if (aerated && wake != null) Draw.draw(Layer.debris - 0.66f, this::drawWash);
         Draw.z(Layer.debris - 0.54f);
@@ -391,7 +410,7 @@ public final class WaterRenderer {
             // Native aircraft remain drawable from death until ground contact.
             if (!u.inFogTo(viewer) && !concealed.get(u, viewer)) {
                 if (u.dead && u.type.flying) rays.unit(u);
-                if (reflection != null && (reflect || ice || sunlight.binary())) reflection.falling(u);
+                if (reflection != null && (reflect || ice || sunlight.enabled() || sunlight.binary())) reflection.falling(u);
             }
             return;
         }
@@ -417,7 +436,7 @@ public final class WaterRenderer {
         if (dived || !visible) return;
         rays.unit(u);
         sunlight.unit(u);
-        if (reflection != null && (reflect || ice || sunlight.binary())) reflection.add(u);
+        if (reflection != null && (reflect || ice || sunlight.enabled() || sunlight.binary())) reflection.add(u);
     }
 
     /** Sample in world space. Old samples stay behind when a ship turns or stops. */
@@ -429,7 +448,7 @@ public final class WaterRenderer {
         final float[] xs = new float[count], ys = new float[count], headings = new float[count],
             turns = new float[count], strengths = new float[count], births = new float[count];
         int cursor, seen;
-        float last, angle, moving, bank;
+        float last, angle, travelAngle, travelCos, travelSin, effLength, effHalfBeam, sailWeight, moving, bank;
         float prevX, prevY, measured;
         float lost = -1f;
         int samples;
@@ -441,7 +460,12 @@ public final class WaterRenderer {
             length = hull == null ? unit.hitSize : Mathf.clamp(hull.height * hull.scl(), unit.hitSize, unit.hitSize * 2.35f);
             halfBeam = hull == null ? unit.hitSize * 0.5f : Mathf.clamp(hull.width * hull.scl() * 0.5f, unit.hitSize * 0.29f, unit.hitSize * 0.72f);
             last = now - 4f;
-            angle = unit.rotation;
+            angle = travelAngle = unit.rotation;
+            travelCos = Mathf.cosDeg(travelAngle);
+            travelSin = Mathf.sinDeg(travelAngle);
+            effLength = length;
+            effHalfBeam = halfBeam;
+            sailWeight = 1f;
             prevX = unit.x;
             prevY = unit.y;
             measured = now;
@@ -456,7 +480,8 @@ public final class WaterRenderer {
             float dt = now - measured;
             if (dt <= 0f) return;
             float fullSpeed = Math.max(0.1f, unit.speed());
-            float distance = Mathf.dst(prevX, prevY, unit.x, unit.y);
+            float dx = unit.x - prevX, dy = unit.y - prevY;
+            float distance = Mathf.len(dx, dy);
             measured = now;
             prevX = unit.x;
             prevY = unit.y;
@@ -465,25 +490,40 @@ public final class WaterRenderer {
                 moving = 0f;
                 return;
             }
+            // Follow the actual displacement vector so sideways or reverse shoves
+            // form wakes along the direction of travel rather than fixed to the bow.
+            travelAngle = Mathf.angle(dx, dy);
+            travelCos = dx / distance;
+            travelSin = dy / distance;
+            float bowCos = Mathf.cosDeg(unit.rotation), bowSin = Mathf.sinDeg(unit.rotation);
+            float forwardDot = travelCos * bowCos + travelSin * bowSin;
+            float slip = Math.abs(forwardDot);
+            float cross = Mathf.sqrt(Math.max(0f, 1f - slip * slip));
+            effLength = slip * length + cross * (halfBeam * 2f);
+            effHalfBeam = slip * halfBeam + cross * (length * 0.5f);
+            sailWeight = Mathf.clamp((forwardDot - 0.25f) / 0.60f);
+
             float interval = now - last;
             if (interval < 4f) return;
-            float turn = Mathf.clamp(Mathf.mod(unit.rotation - angle + 180f, 360f) - 180f, -24f, 24f);
-            angle = unit.rotation;
+            float turn = Mathf.clamp(Mathf.mod(travelAngle - angle + 180f, 360f) - 180f, -24f, 24f);
+            angle = travelAngle;
             last = now;
             bank = Mathf.lerp(bank, turn / 24f, 0.48f);
             if (!dived && interval <= 9f && distance < Math.max(12f, length * 0.62f)
                 && wake != null && waves.available()) {
-                waves.packets.emit(unit.x, unit.y, angle, length, halfBeam, fullSpeed * moving, moving, interval, now);
+                // Keep full Kelvin arms during forward sailing and soften them gently on broadside pushes.
+                waves.packets.emit(unit.x, unit.y, travelAngle, effLength, effHalfBeam,
+                    fullSpeed * moving, moving * (0.50f + 0.50f * sailWeight), interval, now);
             }
             if (now - births[cursor] > 100f) samples = 0;
             samples = Math.min(samples + 1, count);
             cursor = (cursor + 1) % count;
-            float stern = dived ? unit.hitSize * 0.54f : length * 0.38f;
-            xs[cursor] = unit.x - Mathf.cosDeg(angle) * stern;
-            ys[cursor] = unit.y - Mathf.sinDeg(angle) * stern;
-            headings[cursor] = angle;
+            float stern = dived ? unit.hitSize * 0.54f : effLength * 0.38f;
+            xs[cursor] = unit.x - travelCos * stern;
+            ys[cursor] = unit.y - travelSin * stern;
+            headings[cursor] = travelAngle;
             turns[cursor] = turn / 24f;
-            strengths[cursor] = moving;
+            strengths[cursor] = moving * (0.55f + 0.45f * sailWeight);
             births[cursor] = now;
         }
 
@@ -539,8 +579,8 @@ public final class WaterRenderer {
                     for (int j = 0; j < n; j++) {
                         float t = age / drops.random(8f, 13f);
                         float y = (j + drops.nextFloat()) * 0.30f / n;
-                        float f = (0.88f - y) * length + age * speed * drops.random(0.34f, 0.82f);
-                        float w = side * (halfBeam * 1.50f * Mathf.sqrt(y + 0.021f) + age * speed * drops.random(0.28f, 0.72f));
+                        float f = (0.88f - y) * effLength + age * speed * drops.random(0.34f, 0.82f);
+                        float w = side * (effHalfBeam * 1.50f * Mathf.sqrt(y + 0.021f) + age * speed * drops.random(0.28f, 0.72f));
                         float size = drops.random(0.62f, 1.30f) * Mathf.clamp(halfBeam / 13f, 0.60f, 1.12f);
                         if (t >= 1f) continue;
                         float arc = 4f * t * (1f - t);
@@ -566,7 +606,7 @@ public final class WaterRenderer {
             float pressure = moving * moving;
             // The pressure depends on hull speed, never on the clock.
             Draw.color(pressure * (2f - pressure), 0.5f + bank * 0.5f, WaterSettings.hull() / 1.5f, 1f);
-            surface.hull(unit.x, unit.y, Mathf.cosDeg(unit.rotation), Mathf.sinDeg(unit.rotation), length, halfBeam);
+            surface.hull(unit.x, unit.y, travelCos, travelSin, effLength, effHalfBeam);
         }
 
         void draw() {

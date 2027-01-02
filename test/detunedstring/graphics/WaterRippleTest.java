@@ -105,8 +105,37 @@ public final class WaterRippleTest {
             world.tile(x + 2, row).setFloor(Blocks.stone.asFloor());
         }
         observe(ripple, edge - 0.125f, top - 0.125f, edge + 1f, top + 1f).checkBlocked("diagonal bank");
+        checkIceRegistry(loader);
         System.out.println("[PASS] Ripple delay and decay, steps near=" + open.near.arrival() + " far="
             + open.far.arrival() + " detour=" + around.far.arrival() + " dry bank and diagonal corner sealed");
+    }
+
+    private static void checkIceRegistry(ClassLoader loader) throws ReflectiveOperationException {
+        Class<?> surfaces = loader.loadClass("detunedstring.graphics.SurfaceEffects");
+        var iceMethod = surfaces.getMethod("ice", mindustry.world.Tile.class);
+        var surfaceMethod = surfaces.getMethod("iceSurface", mindustry.world.blocks.environment.Floor.class);
+        var registerMethod = surfaces.getMethod("registerIce", mindustry.world.blocks.environment.Floor.class, float.class, boolean.class);
+        var unregisterMethod = surfaces.getMethod("unregisterIce", mindustry.world.blocks.environment.Floor.class);
+
+        var iceSpec = surfaceMethod.invoke(null, Blocks.ice.asFloor());
+        var redSpec = surfaceMethod.invoke(null, Blocks.redIce.asFloor());
+        var snowSpec = surfaceMethod.invoke(null, Blocks.iceSnow.asFloor());
+        check(iceSpec != null && redSpec != null && snowSpec != null, "default vanilla ice surfaces missing");
+        check(iceSpec.getClass().getField("highlightBands").getBoolean(iceSpec), "ice should enable highlight bands");
+        check(!snowSpec.getClass().getField("highlightBands").getBoolean(snowSpec), "iceSnow should stay smooth frosted");
+
+        var stone = Blocks.stone.asFloor();
+        world.tile(12, 12).setFloor(stone);
+        check(!(boolean)iceMethod.invoke(null, world.tile(12, 12)), "stone must not default to ice");
+        registerMethod.invoke(null, stone, 0.72f, true);
+        try {
+            check((boolean)iceMethod.invoke(null, world.tile(12, 12)), "registered custom floor must reflect as ice");
+            var custom = surfaceMethod.invoke(null, stone);
+            check(Math.abs(custom.getClass().getField("gloss").getFloat(custom) - 0.72f) < 0.001f, "custom ice gloss");
+        } finally {
+            unregisterMethod.invoke(null, stone);
+        }
+        check(!(boolean)iceMethod.invoke(null, world.tile(12, 12)), "unregistered custom floor still reflected");
     }
 
     private static void check(boolean ok, String message) {

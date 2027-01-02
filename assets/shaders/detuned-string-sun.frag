@@ -6,6 +6,9 @@ uniform float u_length;
 uniform sampler2D u_footprint;
 varying vec3 v_profile;
 uniform bool u_unit;
+uniform int u_mode;
+uniform float u_hasOcclusion;
+uniform sampler2D u_sunOcc;
 uniform sampler2D u_texture;
 uniform vec4 u_region;
 uniform vec2 u_tile;
@@ -15,6 +18,7 @@ varying float v_corner;
 varying vec4 v_near;
 varying vec4 v_far;
 varying vec2 v_cell;
+varying vec2 v_screen;
 
 // t is vertical travel along a ray towards the sun, in tiles. A box blocks the ray
 // between entry and exit, provided the ray has not yet passed over its top.
@@ -79,7 +83,18 @@ vec2 castShape(vec2 dir, vec2 reach){
 // The penumbra spreads with distance, without a second contact shadow.
 float buildings(vec2 ray){
     if(v_profile.z <= 0.0) return 0.0;
-    float open = 1.0 - smoothstep(0.10, 0.60, texture2D(u_footprint, v_profile.xy).a);
+    // Tuck the shadow ~0.06 tiles beneath south/west opaque building rims so non-integer
+    // zoom scales and bilinear footprint filtering never leave a 1px bright seam, while
+    // keeping building roof interiors open for airborne shadows.
+    vec2 tuck = u_map.zw * 0.062;
+    float core = min(
+        texture2D(u_footprint, v_profile.xy).a,
+        min(
+            texture2D(u_footprint, v_profile.xy - vec2(tuck.x, 0.0)).a,
+            texture2D(u_footprint, v_profile.xy - vec2(0.0, tuck.y)).a
+        )
+    );
+    float open = 1.0 - smoothstep(0.70, 0.94, core);
     if(open <= 0.0) return 0.0;
     vec2 d = ray * u_map.zw;
     vec2 side = vec2(ray.y, -ray.x) * u_map.zw * 0.116;
@@ -112,18 +127,28 @@ float silhouette(){
 }
 
 void main(){
-    float shade;
-    if(u_unit) shade = silhouette() * (v_near.a / 2.04);
-    else{
-        float loss = 0.0;
-        if(u_shares.x > 0.0){
-            loss = max(visibilityLoss(u_rays.xy), buildings(u_rays.xy)) * u_shares.x;
-        }
-        if(u_shares.y > 0.0){
-            float second = max(visibilityLoss(u_rays.zw), buildings(u_rays.zw));
-            loss += second * u_shares.y;
-        }
-        shade = 0.40 * loss;
+    if(u_mode == 2){
+        vec2 occ = texture2D(u_texture, v_cell).rg;
+        float shade = 0.40 * (occ.r * u_shares.x + occ.g * u_shares.y);
+        gl_FragColor = vec4(0.0, 0.0, 0.0, shade);
+        return;
     }
+    if(u_unit){
+        float shade = silhouette() * (v_near.a / 2.04);
+        if(u_hasOcclusion > 0.5){
+            vec2 occ = texture2D(u_sunOcc, clamp(v_screen, 0.0, 1.0)).rg;
+            float blocked = v_near.g > 0.5 ? occ.g : occ.r;
+            shade *= 1.0 - clamp(blocked, 0.0, 1.0);
+        }
+        gl_FragColor = vec4(0.0, 0.0, 0.0, shade);
+        return;
+    }
+    float lossA = u_shares.x > 0.0 ? max(visibilityLoss(u_rays.xy), buildings(u_rays.xy)) : 0.0;
+    float lossB = u_shares.y > 0.0 ? max(visibilityLoss(u_rays.zw), buildings(u_rays.zw)) : 0.0;
+    if(u_mode == 1){
+        gl_FragColor = vec4(clamp(lossA, 0.0, 1.0), clamp(lossB, 0.0, 1.0), 0.0, 1.0);
+        return;
+    }
+    float shade = 0.40 * (lossA * u_shares.x + lossB * u_shares.y);
     gl_FragColor = vec4(0.0, 0.0, 0.0, shade);
 }

@@ -42,12 +42,20 @@ public class DetunedPlanets {
     public static Planet chorda;
     public static Planet tideMoon;
     public static Planet frostMoon;
+    private static SkyRingMesh chordaRing;
 
     private static final class ChordaMesh extends MultiMesh {
         final Mesh atmosphere;
+        final SkyRingMesh skyRing;
 
         ChordaMesh(Planet planet) {
-            super(RingShadowShader.surface(planet), new SkyRingMesh(planet));
+            this(planet, new SkyRingMesh(planet));
+        }
+
+        private ChordaMesh(Planet planet, SkyRingMesh skyRing) {
+            super(RingShadowShader.surface(planet), skyRing);
+            this.skyRing = skyRing;
+            chordaRing = skyRing;
             // The stock 1.5 R shell lies in front of the near side of both inner rings.
             // Keep the proxy just outside the scattering volume, including its flat facets.
             atmosphere = MeshBuilder.buildHex(Color.white, 3, planet.radius + planet.atmosphereRadOut + .025f);
@@ -57,6 +65,12 @@ public class DetunedPlanets {
             super.dispose();
             atmosphere.dispose();
         }
+    }
+
+    public static SkyRingMesh chordaSkyRing() {
+        if (chorda == null) return null;
+        if (chorda.mesh instanceof ChordaMesh body) return body.skyRing;
+        return chordaRing;
     }
 
     public static void load() {
